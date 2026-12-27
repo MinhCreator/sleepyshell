@@ -234,6 +234,9 @@ def fold_cool(hex_colour):
     return "#%02X%02X%02X" % (round(nr * 255), round(ng * 255), round(nb * 255))
 
 
+HEX_COLOUR = re.compile(r"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?")
+
+
 def load_presets():
     """{family: toml dict}, files that do not parse are skipped."""
     found = {}
@@ -277,6 +280,10 @@ def pick_preset(spec, mode):
         if not var:
             raise SystemExit(f"theme: preset '{fam}' has no variants")
     roles = {k: v for k, v in variants[var].items() if k not in ("mode", "derived")}
+    # the values are pasted into the files the templates name, Lua among them: a theme gives colours and nothing else
+    for k, v in roles.items():
+        if not (isinstance(v, str) and HEX_COLOUR.fullmatch(v)):
+            raise SystemExit(f"theme: preset '{fam}': '{k}' is not a colour like \"#1a2b3c\", so nothing was written")
     return fam, var, roles
 
 
