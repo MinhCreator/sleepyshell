@@ -51,7 +51,7 @@ PLAN=$WORK/plan.json
 LOG=$WORK/steps.log
 
 # ---------------------------------------------------------------------------------------------------------------------
-# Checks that need no question: who, where, which system, which compositor. Each one stops with a plain sentence.
+# Checks that need no question: who, where, which system, is this Hyprland. Each one stops with a plain sentence.
 die() {
     printf '\n%s\n\n' "$*" >&2
     exit 1
