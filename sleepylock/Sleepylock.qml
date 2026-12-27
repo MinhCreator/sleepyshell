@@ -4,6 +4,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Services.Pam
 import qs
+import "LockMessage.js" as LockMessage
 
 // Session lock (ext-session-lock), so no hyprlock or hypridle is needed. It is
 // hosted by its own Quickshell instance, sleepylock.qml (`qs -n -p ~/.config/quickshell/sleepyshell/sleepylock.qml`),
@@ -34,8 +35,11 @@ Scope {
     property string checkingText: ""
     property bool unlockInProgress: false
     property bool showFailure: false
-    // what the face says on a failed check: a wrong password, or a check that hung (checkTimeout)
+    // what the face says on a failed check: a wrong password, PAM's own reason (LockMessage.js), or a check that hung
+    // (checkTimeout)
     property string failureText: "Wrong password"
+    // what PAM said during the running check, emptied when the next one starts
+    property var pamSaid: []
     // Caps Lock state, polled from the keyboard LEDs only while locked and shown by every screen
     property bool capsLock: false
     // Black over every screen while logind prepares to sleep (the before-sleep lock), so the lock face does not
@@ -85,6 +89,7 @@ Scope {
         if (currentText === "" || unlockInProgress)
             return;
         checkingText = currentText;
+        pamSaid = [];
         unlockInProgress = true;
         if (!pam.start()) {
             // the typed text is not kept when the check could not even start
@@ -181,7 +186,9 @@ Scope {
     PamContext {
         id: pam
         config: "login"
+        // collected here: PamContext has emptied message by the time completed fires
         onPamMessage: {
+            root.pamSaid = LockMessage.heard(root.pamSaid, pam.message, pam.responseRequired);
             if (pam.responseRequired)
                 pam.respond(root.checkingText);
         }
@@ -194,7 +201,7 @@ Scope {
             if (result == PamResult.Success) {
                 root.unlock();
             } else {
-                root.failureText = "Wrong password";
+                root.failureText = LockMessage.failureText(root.pamSaid);
                 root.showFailure = true;
             }
         }
