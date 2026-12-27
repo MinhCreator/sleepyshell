@@ -289,7 +289,7 @@ page() {
 COMPONENTS=(
     "core|Sleepy Shell|Always installed: Quickshell, the Nerd Font for text and icons, Python 3, polkit for the password prompt, and the clocks' font IBM 3270 (from its own project; see the summary).|quickshell ttf-jetbrains-mono-nerd python polkit|on"
     "theme|Wallpaper theming|Colours from your wallpaper, the wallpaper picker and Shuffle colours.|matugen imagemagick awww"
-    "idle|Idle timers|Dim, lock and sleep after a while. Without it the screen never locks by itself.|hypridle"
+    "idle|Idle timers|Dim, lock and sleep after a while. Without it the screen does not lock by itself, also not before sleep.|hypridle|on"
     "audio|Audio|The audio pill and panels, and the microphone, camera and screen-share indicators.|pipewire wireplumber|on"
     "network|Network|The network widget and the Wi-Fi tile.|networkmanager|on"
     "bluetooth|Bluetooth|The Bluetooth tile and widget.|bluez"
@@ -452,7 +452,7 @@ picker() {
 
 # ---------------------------------------------------------------------------------------------------------------------
 # What will be done: filled by the questions, shown in the summary, done in order.
-REPO_PKGS=() AUR_PKGS=() AUR_LEFT=() SERVICES=() TODO=() DECLINED=()
+REPO_PKGS=() AUR_PKGS=() AUR_WANTED=() AUR_LEFT=() SERVICES=() TODO=() DECLINED=()
 BOOTSTRAP=0 HELPER="" I2C=0 START=0
 # who answers password prompts: "shell", or the name of the user's own polkit agent; its user units to switch off
 POLKIT=shell POLKIT_UNITS=()
@@ -552,11 +552,11 @@ main() {
             say n "These picked packages come from the AUR, and no AUR helper (paru or yay) is installed:"
             say a "  ${AUR_PKGS[*]}"
             blank
-            say n "Build paru now? The installer would install git and base-devel from the repositories, download paru-bin's build files from aur.archlinux.org into a temporary folder, build it with makepkg and install it (makepkg asks for sudo). AUR packages are made by users, not by your distribution; paru-bin is published by paru's author."
+            say n "Build paru now? The installer would install git and base-devel from the repositories, download paru-bin's build files from aur.archlinux.org into a temporary folder and show you every one of them. Only after another yes does makepkg build and install it (makepkg asks for sudo). AUR packages are made by users, not by your distribution; paru-bin is published by paru's author."
             blank
             say n "No: the AUR packages are left out, and the features that need them stay greyed out. You can install them later."
             if ask "AUR helper" n "Build paru" "Leave them out"; then
-                BOOTSTRAP=1 HELPER=paru
+                BOOTSTRAP=1 HELPER=paru AUR_WANTED=("${AUR_PKGS[@]}")
                 for p in git base-devel; do pacman -T "$p" >/dev/null 2>&1 || REPO_PKGS+=("$p"); done
                 local rest=()
                 for p in "${AUR_PKGS[@]}"; do [ "$p" = paru ] || rest+=("$p"); done
@@ -704,8 +704,8 @@ for o in m["outputs"]:
     fi
 
     # system services and the i2c-dev module: asked one by one, No unless you say yes
-    service_q() { # UNIT SCOPE(system|user) LABEL WHY
-        local unit=$1 scope=$2 label=$3 why=$4 flag=()
+    service_q() { # UNIT SCOPE(system|user) LABEL WHY [DEFAULT]
+        local unit=$1 scope=$2 label=$3 why=$4 def=${5:-n} flag=()
         [ "$scope" = user ] && flag=(--user)
         active "${flag[@]}" "$unit" && return 0
         local cmd="sudo systemctl enable --now $unit"
@@ -715,7 +715,7 @@ for o in m["outputs"]:
         blank
         say d "Enable it now and start it with every boot$([ "$scope" = user ] && echo " (your user's service)"):"
         say a "  $cmd"
-        if ask "Service: $unit" n "Enable it" "Not now"; then SERVICES+=("$scope $unit"); else
+        if ask "Service: $unit" "$def" "Enable it" "Not now"; then SERVICES+=("$scope $unit"); else
             DECLINED+=("$unit is not enabled. To start it now and at every boot: $cmd")
         fi
     }
@@ -738,8 +738,11 @@ for o in m["outputs"]:
             service_q power-profiles-daemon.service system "the power profile tile" ""
         fi
     fi
-    if picked idle && ! running hypridle && [ "$(jget hypr.startsHypridle)" != true ]; then
-        service_q hypridle.service user "the idle timers (dim, lock, sleep)" "Hyprland's config does not start it either."
+    # only hypridle locks before sleep, so this question starts on Yes, and going without it is said plainly
+    if ! running hypridle && [ "$(jget hypr.startsHypridle)" != true ]; then
+        picked idle && service_q hypridle.service user "the idle timers (dim, lock, sleep)" "Hyprland's config does not start it either. Without it the screen does not lock by itself, also not before sleep." y
+        [[ " ${SERVICES[*]} " == *" user hypridle.service "* ]] ||
+            TODO+=("The screen will not lock by itself, also not before sleep, because hypridle is not set to run. Lock it yourself before you use Sleep.")
     fi
     local devdir=${SLEEPYSHELL_DEV:-/dev} mload=${SLEEPYSHELL_MODULES_LOAD:-/etc/modules-load.d}
     if ! ls "$devdir"/i2c-* >/dev/null 2>&1 && ! grep -qsx 'i2c[-_]dev' "$mload"/*.conf; then
@@ -823,7 +826,7 @@ summary() {
     body_clear
     say b "Packages"
     if [ ${#REPO_PKGS[@]} -gt 0 ]; then say n "From your distribution's repositories (sudo pacman -S --needed):"; say a "  ${REPO_PKGS[*]}"; fi
-    [ "$BOOTSTRAP" = 1 ] && { say n "Build the AUR helper paru from the AUR (makepkg)."; }
+    [ "$BOOTSTRAP" = 1 ] && { say n "Build the AUR helper paru from the AUR (makepkg), after showing you its build files and asking."; }
     if [ ${#AUR_PKGS[@]} -gt 0 ]; then say n "From the AUR ($HELPER -S --needed):"; say a "  ${AUR_PKGS[*]}"; fi
     [ ${#AUR_LEFT[@]} -gt 0 ] && say y "Left out (AUR, no helper): ${AUR_LEFT[*]}"
     [ ${#REPO_PKGS[@]} -eq 0 ] && [ ${#AUR_PKGS[@]} -eq 0 ] && [ "$BOOTSTRAP" = 0 ] && say d "  Nothing to install: everything picked is already there."
@@ -917,12 +920,13 @@ run_steps() {
     [ ${#REPO_PKGS[@]} -gt 0 ] && plan_steps+=("repo|Install packages from the repositories")
     [ "$BOOTSTRAP" = 1 ] && plan_steps+=("paru|Build paru from the AUR")
     [ ${#AUR_PKGS[@]} -gt 0 ] && plan_steps+=("aur|Install packages from the AUR")
-    { [ ${#SERVICES[@]} -gt 0 ] || [ "$I2C" = 1 ] || [ ${#POLKIT_UNITS[@]} -gt 0 ]; } && plan_steps+=("services|Enable services")
     [ -n "$DO_LINK" ] && plan_steps+=("link|Link the shell where Quickshell finds it")
     [ "$DO_FONT" = 1 ] && plan_steps+=("font|The clocks' font (IBM 3270)")
     [ "$DO_SETTINGS" = 1 ] && plan_steps+=("settings|Default settings")
     [ -n "$DO_MODULE" ] || [ "$DO_REQUIRE" = 1 ] || [ "$DO_BINDS" = 1 ] && plan_steps+=("hypr|Hyprland: module, keys and require line")
     [ "$DO_IDLE" = 1 ] && plan_steps+=("idle|Idle timers file")
+    # after the idle timers file: hypridle stops at once without it, and is not started again
+    { [ ${#SERVICES[@]} -gt 0 ] || [ "$I2C" = 1 ] || [ ${#POLKIT_UNITS[@]} -gt 0 ]; } && plan_steps+=("services|Enable services")
     [ -n "$DO_MATUGEN" ] && plan_steps+=("matugen|Theme colours template")
     [ "$DO_THEME" = 1 ] && plan_steps+=("theme|First theme run")
     [ "$START" = 1 ] && plan_steps+=("start|Start the shell")
@@ -934,9 +938,10 @@ run_steps() {
         id=${i%%|*}
         if [ "$core_ok" = 0 ] && [ "$id" != repo ]; then step $n skip; n=$((n + 1)); continue; fi
         step $n run
-        if "do_$id"; then st=ok; else st=fail; fi
+        # 3: left out because the user said no, which is not a failure
+        if "do_$id"; then st=ok; elif [ $? = 3 ]; then st=skip; else st=fail; fi
         case $id in repo | paru | aur) record_packages ;; esac
-        if [ "$st" = ok ]; then step $n ok; else
+        if [ "$st" != fail ]; then step $n $st; else
             step $n fail
             FAILED+=("${STEPS[n]}${FAIL_WHY:+: $FAIL_WHY}")
             # without the shell's own packages nothing else makes sense
@@ -964,14 +969,54 @@ record_packages() {
 do_repo() {
     in_terminal "Packages from the repositories" sudo pacman -S --needed "${REPO_PKGS[@]}" || { FAIL_WHY="pacman stopped; nothing more was installed from the repositories"; return 1; }
 }
+# show_build_files DIR: every file of the cloned repository, to be read before anything of it runs. Its content and
+# names are untrusted: control characters and anything beyond ASCII are written out (cat -v, %q), and every line of a
+# file starts with "| ", so none can pass for a heading of the installer.
+show_build_files() {
+    local d=$1 f line width=90 files=()
+    mapfile -d '' -t files < <(git -C "$d" ls-files -z)
+    [ -f "$d/PKGBUILD" ] && [ ${#files[@]} -gt 0 ] || return 1
+    [ "$TUI" = 1 ] && { size; width=$((COLS - 8)); }
+    body_clear
+    say n "These are all the files of paru-bin's repository, at commit $(git -C "$d" rev-parse HEAD). makepkg runs what PKGBUILD and any .install file say, with your rights. Read them; you are asked after this."
+    for f in "${files[@]}"; do
+        [ -f "$d/$f" ] && [ ! -L "$d/$f" ] && [ -r "$d/$f" ] || return 1
+        blank
+        say b "==== $(LC_ALL=C; printf '%q' "$f") ===="
+        while IFS= read -r line || [ -n "$line" ]; do say n "| $line"; done < <(LC_ALL=C cat -v -- "$d/$f" | expand | fold -w "$width")
+    done
+    # the full screen scrolls by itself; plain questions in a terminal get less
+    if [ "$TUI" = 0 ] && [ -t 0 ] && [ -t 1 ] && [ "${TERM:-dumb}" != dumb ] && command -v less >/dev/null; then
+        printf '\n== paru'\''s build files (q closes) ==\n'
+        plain_body | LESS='' LESSOPEN='' less
+    else
+        page "paru's build files"
+    fi
+}
 do_paru() {
-    local d=$WORK/paru
-    mkdir -p "$d"
-    in_terminal "Building paru from the AUR" sh -c 'git clone --depth 1 https://aur.archlinux.org/paru-bin.git "$1/paru-bin" && cd "$1/paru-bin" && makepkg -si --needed' sh "$d" ||
+    local d=$WORK/paru/paru-bin
+    mkdir -p "$WORK/paru"
+    # without the user's and the system's git config, templates and hooks, which can rewrite files on checkout; a link
+    # in the repository becomes a text file, so what is shown is all there is
+    in_terminal "Downloading paru's build files from the AUR" env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+        git -c core.hooksPath=/dev/null -c core.symlinks=false clone --depth 1 --template='' https://aur.archlinux.org/paru-bin.git "$d" ||
+        { FAIL_WHY="paru's build files could not be downloaded"; return 1; }
+    show_build_files "$d" || { FAIL_WHY="paru's build files could not all be shown, so nothing was built"; return 1; }
+    body_clear
+    say n "Build paru from exactly the files you were just shown, and install it? (makepkg -si, which asks for sudo)"
+    blank
+    say n "No: nothing is built, and the AUR packages are left out."
+    if ! ask "Build paru" n "Build it" "Leave it out"; then
+        AUR_LEFT=("${AUR_WANTED[@]}") AUR_PKGS=()
+        DECLINED+=("The AUR packages (${AUR_LEFT[*]}): paru was not built. Install an AUR helper (paru or yay) yourself, then: paru -S ${AUR_LEFT[*]}")
+        return 3
+    fi
+    in_terminal "Building paru from the AUR" sh -c 'cd "$1" && makepkg -si --needed' sh "$d" ||
         { FAIL_WHY="paru could not be built"; return 1; }
     command -v paru >/dev/null || { FAIL_WHY="paru is not installed after the build"; return 1; }
 }
 do_aur() {
+    [ ${#AUR_PKGS[@]} -gt 0 ] || return 3
     command -v "$HELPER" >/dev/null || { FAIL_WHY="no AUR helper"; AUR_LEFT+=("${AUR_PKGS[@]}"); return 1; }
     in_terminal "Packages from the AUR" "$HELPER" -S --needed "${AUR_PKGS[@]}" || { FAIL_WHY="$HELPER stopped"; return 1; }
 }
@@ -1274,6 +1319,8 @@ report() {
     [ ${#FAILED[@]} -eq 0 ]
 }
 
+# sourced (tests/installer_security.py): the functions only
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 main
 rc=$?
 tui_leave

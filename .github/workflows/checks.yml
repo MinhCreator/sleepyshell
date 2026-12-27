@@ -56,3 +56,10 @@ jobs:
           [[ -f tests/save_failure.py ]] || { echo "tests/save_failure.py is not there: skipped"; exit 0; }
           useradd --system ci
           setpriv --reuid=ci --regid=ci --clear-groups python3 -I tests/save_failure.py
+      # as a normal user: install.sh refuses root
+      - name: Installer test
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: |
+          [[ -f tests/installer_security.py ]] || { echo "tests/installer_security.py is not there: skipped"; exit 0; }
+          id ci >/dev/null 2>&1 || useradd --system ci
+          setpriv --reuid=ci --regid=ci --clear-groups python3 -I tests/installer_security.py

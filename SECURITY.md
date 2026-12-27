@@ -210,13 +210,16 @@ the installer's helpers need it.
 
 - **Packages:** `sudo pacman -S --needed` for the repository packages of the parts picked; AUR packages only
   through an AUR helper the user already has, or through paru built from the AUR (`paru-bin`, `makepkg`) after a
-  question that says what will be downloaded and built. Which packages are in the repositories is read from
+  question that says what will be downloaded and built, and a second one (default No) after every file of the
+  repository was shown, with control characters and anything beyond ASCII written out. The clone ignores the git
+  config and hooks. Which packages are in the repositories is read from
   pacman's local database; the AUR is never queried.
 - **One download of its own:** when no font named "IBM 3270" is installed (the clocks' font; no Arch package
   has it under that name), the 3270font project's release archive is fetched over HTTPS from GitHub, used only
   if its SHA-256 is the one fixed in `install.sh`, and only its three font files are copied into
   `~/.local/share/fonts` (an existing file there is left alone). The summary names the download first.
-- **System changes, each after its own question (default No):** enabling NetworkManager, bluetooth,
+- **System changes, each after its own question (default No; hypridle's starts on Yes, because only it locks
+  the screen before sleep):** enabling NetworkManager, bluetooth,
   power-profiles-daemon (system units, through sudo) and hypridle (a user unit); NetworkManager is not offered
   while iwd, systemd-networkd or connman runs, nor power-profiles-daemon while TLP, tuned or auto-cpufreq does.
   The i2c-dev module is loaded at boot only through a new `/etc/modules-load.d/i2c-dev.conf` after a question; an

@@ -336,15 +336,16 @@ git clone https://github.com/nninkovic95/sleepyshell ~/dev/sleepyshell
 ```
 
 1. **Pick the parts.** Each optional dependency from [Dependencies](#dependencies) is a part with a line saying
-   what it enables. Audio, network, screenshots and the system tools start picked, and so does any part whose
+   what it enables. Idle timers, audio, network, screenshots and the system tools start picked, and so does any part whose
    packages you have already; the rest is off until you pick it. Without the idle timers (hypridle) the screen
-   never locks by itself. The shell, Quickshell, JetBrainsMono Nerd Font, Python 3 and
+   does not lock by itself, also not before sleep. The shell, Quickshell, JetBrainsMono Nerd Font, Python 3 and
    polkit are always installed, and the clocks' font IBM 3270 when it is missing: no Arch package has it, so it
    comes from the 3270font project's release on GitHub, checked against a fixed SHA-256.
 2. **Answer the questions.** On plain Arch, paru, walker, elephant and pwvucontrol come from the AUR; without
-   paru or yay the installer asks whether to build paru or leave them out. Each system service it could
-   enable (NetworkManager, bluetooth, power-profiles-daemon, hypridle) and the i2c-dev module for monitor
-   brightness is a question of its own, No unless you say yes. Each file of yours it would change is shown
+   paru or yay the installer asks whether to build paru or leave them out, and before building it shows you every
+   build file and asks again. Each system service it could enable (NetworkManager, bluetooth,
+   power-profiles-daemon, hypridle) and the i2c-dev module for monitor brightness is a question of its own, No
+   unless you say yes; only hypridle's starts on Yes, because without it the screen does not lock before sleep. Each file of yours it would change is shown
    with the exact change first.
 3. **Read the summary.** Everything it will install, create, change and enable, before anything happens.
    `--dry-run` stops here.
