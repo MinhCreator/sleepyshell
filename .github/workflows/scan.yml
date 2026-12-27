@@ -1,0 +1,37 @@
+# Looks for signs of a malicious change in a pull request (scan_pr.py says which). No secrets, no API cost.
+# pull_request_target: GitHub takes this file and the script from the default branch, so a pull request cannot switch
+# off its own scan. That event is dangerous when code of the pull request runs. Here none does: only the default
+# branch is checked out, the pull request is fetched as git objects, and the token can only read.
+# Never add a step here that checks out, builds or runs the pull request.
+name: scan
+
+on:
+  pull_request_target:
+    branches: [dev, main]
+
+permissions: {}
+
+concurrency:
+  group: scan-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan the pull request
+        env:
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --quiet --no-tags origin "$BASE" "refs/pull/$NUMBER/head"
+          python3 -I .github/scripts/scan_pr.py "$(git merge-base "$BASE" "$HEAD")" "$HEAD"

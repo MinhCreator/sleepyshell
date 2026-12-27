@@ -39,6 +39,8 @@ jobs:
         id: checkout
         with:
           persist-credentials: false
+          # the pull request's test merge and its parents: the first one is the base branch
+          fetch-depth: 2
       # the checkout belongs to the runner's user, the container runs as root
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -52,3 +54,10 @@ jobs:
           useradd --system ci
           install -d -o ci -g ci -m 700 /var/lib/ci
           HOME=/var/lib/ci SOCKET_TEST_DIR=/var/lib/ci setpriv --reuid=ci --regid=ci --clear-groups tests/run.sh
+      # a test that depends on timing passes most of the time, so one green run says little about a new one
+      - name: Changed tests, 40 times each
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: |
+          changed=$(git diff --name-only --diff-filter=d HEAD^1 HEAD -- tests)
+          mapfile -t files <<<"$changed"
+          HOME=/var/lib/ci SOCKET_TEST_DIR=/var/lib/ci setpriv --reuid=ci --regid=ci --clear-groups tests/run.sh --repeat 40 "${files[@]}"
