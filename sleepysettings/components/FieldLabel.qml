@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import qs
+import qs.services
 
 // The label column of a SettingRow, fixed width so every tab's controls start at the same x.
 // With `info` set (and a Tooltip to show it in) a "!" badge follows the text and explains the
@@ -53,7 +54,8 @@ Item {
             enabled: label.truncated && fl.tooltip !== null
             onHoveredChanged: {
                 if (hovered)
-                    fl.tooltip.show(label, fl.text, false);
+                    // the tooltip is StyledText, and a label can be a device's name (a USB stick's mount folder)
+                    fl.tooltip.show(label, FileChecks.esc(fl.text), false); // qmllint disable unqualified
                 else
                     fl.tooltip.hide(label);
             }
