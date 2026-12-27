@@ -22,8 +22,9 @@ IslandDropdown {
     // and repeats `extra`, and its Cancel, which cancels nothing); the separators they leave leading, trailing or doubled go
     // with them. Other menus are drawn as they are.
     property var hideLabels: []
-    readonly property var entries: root.visibleEntries(opener.children.values)
-    readonly property var current: path.length > 0 ? path[path.length - 1] : handle
+    // the opener of the menu on show: the app's own menu, or the last submenu of `path`
+    property QsMenuOpener level: mainOpener
+    readonly property var entries: root.path.length === 0 ? root.visibleEntries(mainOpener.children.values) : root.level.children.values
     pad: 6
     fixedWidth: 230
 
@@ -32,9 +33,32 @@ IslandDropdown {
             path = [];
     }
 
+    function pickLevel() {
+        root.level = (root.path.length > 0 ? submenus.objectAt(root.path.length - 1) : null) ?? mainOpener;
+    }
+
+    // Each open level keeps its own opener: Quickshell drops a menu, with its submenus, once no opener holds it, so
+    // one opener that moved on to a submenu lost that submenu with it ("No menu").
     QsMenuOpener {
-        id: opener
-        menu: root.current
+        id: mainOpener
+        menu: root.handle
+    }
+    Instantiator {
+        id: submenus
+        model: ScriptModel {
+            values: root.path
+        }
+        delegate: QsMenuOpener {
+            required property var modelData
+            menu: modelData
+            // the app rebuilt its menu, and this submenu went with the old one: back to the top
+            onMenuChanged: {
+                if (!menu)
+                    Qt.callLater(() => root.path = []); // qmllint disable unqualified
+            }
+        }
+        onObjectAdded: root.pickLevel()
+        onObjectRemoved: root.pickLevel()
     }
 
     // only icons the theme actually has (a missing one would draw Quickshell's placeholder), and only
@@ -203,7 +227,7 @@ IslandDropdown {
     }
 
     Repeater {
-        model: root.path.length === 0 ? root.entries : opener.children.values
+        model: root.entries
 
         Item {
             id: entry
@@ -309,7 +333,7 @@ IslandDropdown {
     }
 
     Text {
-        visible: root.entries.length === 0 && root.extra.length === 0
+        visible: root.entries.length === 0 && (root.path.length > 0 || root.extra.length === 0)
         Layout.margins: 8
         text: "No menu"
         font.family: Theme.font
