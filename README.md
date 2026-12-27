@@ -393,7 +393,7 @@ hl.bind(mainMod .. " + slash", hl.dsp.event("sleepyshell:keybinds"))
 ```
 
 `sleepyshell:toggle:<name>` opens any popup: `clock`, `audio`, `network`, `privacy`, `wallpaper`, `sysinfo`,
-`updates`, `notifications`, `settings`, `session`, `calendar`, `keyboard`. `sleepyshell:keybinds` opens and closes the
+`updates`, `notifications`, `settings`, `session`, `calendar`, `keyboard`; the popup of a hidden widget stays closed. `sleepyshell:keybinds` opens and closes the
 Keybinds window. Lid switches send `sleepyshell:lid:closed` and `sleepyshell:lid:open`; hypridle sends
 `sleepyshell:dim` and `sleepyshell:undim`. `sleepyshell:keys` and `sleepyshell:clicks` switch the keybind overlay
 and the click circles.

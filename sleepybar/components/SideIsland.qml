@@ -26,9 +26,6 @@ import qs.services
 //   drawsPanel, dropLayer   true when the island draws the dropdown's fill itself as part of its own outline (the
 //                centre island); the dropdown's content then goes into dropLayer, in the island's own coordinates,
 //                and the dropdown draws no fill (false and null here: the bar draws a side island's dropdowns)
-//   needsAnchor  true when a dropdown hangs from its widget rather than from the island (the centre island's slots):
-//                one whose widget is hidden is refused at open, and an open one closes when its widget hides; false
-//                here, a hidden widget's dropdown still opens and stays open
 //   straightEdge()           the straight part of the bottom edge on screen, {l, r}, without any extension (asked
 //                            only while canExtend is false)
 //   fitPanel(panelX, panelW, drop)  widen the island over the dropdown `drop`'s panel at panelX..panelX+panelW;
@@ -54,7 +51,6 @@ Item {
     readonly property bool canExtend: Settings.dropdownFit !== "float"
     readonly property bool drawsPanel: false
     readonly property Item dropLayer: null
-    readonly property bool needsAnchor: false
 
     function straightEdge() {
         const x = mapToItem(null, 0, 0).x + hostX + extendLeft;
