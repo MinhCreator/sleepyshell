@@ -16,7 +16,7 @@ ShellRoot {
 
         KeybindShare {
             id: share
-            width: parent.width
+            width: parent.width // qmllint disable unqualified
         }
     }
 

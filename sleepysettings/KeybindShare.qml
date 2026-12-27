@@ -265,7 +265,7 @@ ColumnLayout {
                     Layout.leftMargin: 104
                     visible: item.modelData.run !== ""
                     wrapMode: Text.WrapAnywhere
-                    color: Theme.fg
+                    color: Theme.fg // qmllint disable unqualified
                     text: item.modelData.run
                 }
 
