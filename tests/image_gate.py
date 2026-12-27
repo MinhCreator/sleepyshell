@@ -35,6 +35,11 @@ def svg(inner):
             f'width="8" height="8">{inner}</svg>').encode()
 
 
+def bomb(ref, tag="g"):
+    levels = "".join(f'<{tag} id="a{i}">{ref.format(i - 1) * 10}</{tag}>' for i in range(1, 10))
+    return f'<{tag} id="a0"><rect/></{tag}>{levels}{ref.format(9)}'
+
+
 failures = []
 
 
@@ -58,12 +63,23 @@ def script(files, env):
         "file-entity.svg": b'<!DOCTYPE svg [<!ENTITY a SYSTEM "file:///etc/passwd">]><svg>&a;</svg>',
         "hidden.svg": f"<!DOCTYPE svg [<!ENTITY a '<image href=\"{files}/fifo.png\"/>'>]><svg>&a;</svg>".encode(),
         "nested.svg": svg('<image href="data:image/svg+xml;base64,PHN2Zy8+"/>'), "page.svg": b"<html><svg/></html>",
+        # Qt would draw these for minutes: 10^9 squares in 2 KB, by <use>, by nested patterns and by markers
+        "bomb.svg": svg(bomb('<use xlink:href="#a{}"/>')), "bomb.svgz": gzip.compress(svg(bomb('<use xlink:href="#a{}"/>'))),
+        "patterns.svg": svg(bomb('<rect fill="url(#a{})"/>', "pattern")),
+        "markers.svg": svg(bomb('<path style="marker-mid: url( \'#a{}\' )" d="M0 0L1 1L2 2L3 3"/>', "marker")),
+        "filters.svg": svg('<filter id="f"/>' + '<rect filter="url(#f)"/>' * 2000),
+        "circle.svg": svg('<g id="a"><use href="#a"/></g>'),
+        "sheet.svg": svg('<style>rect{mask:url(#m)}</style><mask id="m"/><rect/>'),
+        "escape.svg": svg('<g id="m"/><rect style="mask:u\\72l(#m)"/>'),
+        "font.svg": svg('<font id="f"><font-face font-family="X"/></font>'),
     }
     passing = {
         "good #.png": png(8), "shape.svg": svg('<defs><rect id="r" width="8" height="8"/></defs><use href="#r"/>'),
         "packed.svgz": gzip.compress(svg("<rect width='8' height='8'/>")),
         "inline.svg": svg('<image href="data:image/png;base64,AAAA"/><a href="https://example.org"/>'),
         "drawn.svg": b'<!DOCTYPE svg [<!ENTITY st "fill:#000">]><svg><rect style="&st;"/></svg>',
+        "sheet-gradient.svg": svg('<style>.a{fill:url(#g)}</style><linearGradient id="g"/><rect class="a"/>'),
+        "used-often.svg": svg('<g id="r"><rect/></g>' + '<use href="#r"/>' * 500 + '<rect filter="url(#f)"/><filter id="f"/>'),
         "photo.jpg": b"\xff\xd8\xff\xe0rest", "moving.gif": b"GIF89a rest",
     }
     for name, data in (refused | passing).items():
