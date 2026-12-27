@@ -29,11 +29,13 @@ Item {
     // the pointing hand over the button; off where hovering already opens what a click would
     // (the readouts beside the clock)
     property bool handCursor: true
+    // the button uses the wheel itself; off, the wheel goes on to what is behind it, such as the list it sits in
+    property bool scrolls: false
     readonly property bool hovered: mouse.containsMouse
     readonly property color currentFg: hovered ? hoverFg : fg
 
     signal clicked(int button)   // Qt.LeftButton / RightButton / MiddleButton
-    signal scrolled(int delta)
+    signal scrolled(int delta)   // only with `scrolls`
 
     implicitWidth: Math.max(minWidth, content.implicitWidth + hpad * 2)
     implicitHeight: Theme.buttonHeight
@@ -121,7 +123,8 @@ Item {
         onClicked: m => root.clicked(m.button)
         // a tilt-wheel or horizontal scroll event has y == 0; it must not count as "down"
         onWheel: w => {
-            if (w.angleDelta.y !== 0)
+            w.accepted = root.scrolls;
+            if (root.scrolls && w.angleDelta.y !== 0)
                 root.scrolled(w.angleDelta.y);
         }
     }

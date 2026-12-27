@@ -63,6 +63,7 @@ Item {
                 else
                     root.primary();
             }
+            scrolls: true
             onScrolled: d => Audio.step(d > 0 ? 0.05 : -0.05)
         }
 
@@ -83,6 +84,7 @@ Item {
                 else
                     root.primary();
             }
+            scrolls: true
             onScrolled: d => Audio.stepMic(d > 0 ? 0.05 : -0.05)
         }
     }
