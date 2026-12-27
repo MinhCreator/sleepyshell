@@ -12,6 +12,7 @@ import qs.sleepybar.widgets.power
 import qs.sleepybar.widgets.privacy
 import qs.sleepybar.widgets.recording
 import qs.sleepybar.widgets.tray
+// stays below qs.services: `Updates` here is the Widget, not the service of the same name
 import qs.sleepybar.widgets.updates
 import qs.sleepybar.components
 
