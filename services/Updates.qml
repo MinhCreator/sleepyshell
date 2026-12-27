@@ -12,6 +12,7 @@ import Quickshell.Io
 // Nothing is checked while `users` is 0 (the Widget is off on every Bar).
 // It needs pacman, paru and fakeroot (scripts/checkupdates.sh); without them (services/Deps.qml) it never checks.
 // The script gives up on a hung mirror or AUR (exit 124): `timedOut`, and the last good counts stay.
+// A failed check prints nothing; a failed AUR query alone prints the repository lines without an "AUR" line.
 // The linter does not see the members of a singleton of this folder (there is no qmldir), so the lines that read one
 // are marked; they are not missing
 Singleton {
@@ -51,7 +52,7 @@ Singleton {
         if (!out.includes("REPO "))
             return;
         const pkgs = [];
-        let r = 0, a = 0;
+        let r = 0, a = -1;
         for (const line of out.split("\n")) {
             if (line.startsWith("REPO "))
                 r = parseInt(line.slice(5)) || 0;
@@ -69,8 +70,10 @@ Singleton {
             }
         }
         repo = r;
-        aur = a;
-        packages = pkgs;
+        // no "AUR" line: the AUR query failed, so what it last found stays
+        packages = a < 0 ? pkgs.concat(root.packages.filter(p => p.where === "@aur")) : pkgs;
+        if (a >= 0)
+            aur = a;
     }
 
     Process {

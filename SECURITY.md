@@ -90,7 +90,8 @@ Install hints for a missing program are shown with a copy button and never run. 
 probed with `command -v` and the name as an argument; whether a package exists is asked of the local package
 database, read only. "Update now" opens a terminal running `scripts/update.sh` (`paru -Syu`); the password
 prompt belongs to that terminal and the shell never sees it. The update check syncs a private copy of the
-package databases under `$XDG_RUNTIME_DIR` (without it, in a fresh `mktemp -d` folder removed after the check).
+package databases under `$XDG_RUNTIME_DIR` (without it, in a fresh `mktemp -d` folder removed after the check); a lock there keeps
+two checks from running at once, and a query that fails is never counted as "nothing pending".
 The shell itself makes no network connections.
 
 ## Boundaries between the parts
