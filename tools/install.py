@@ -322,10 +322,6 @@ def matugen_plan(colors, preset=""):
         out["snippet"] = ("\n# Sleepy Shell: the bar's colours, from the same palette as your other templates (added by its installer)\n"
                           f"[templates.{name}]\ninput_path = \"{template}\"\noutput_path = \"{tilde(colors)}\"\n")
         outputs.append(colors)
-    # a community theme (themePreset) is rendered by theme.py itself, which also writes this file when no template does
-    fixed = expand(COLORS_DEFAULT)
-    if preset and not any(p.name == "colors.json" and p.parent.name == "quickshell" for p in outputs):
-        outputs.append(fixed)
     seen = []
     for p in outputs:
         if p not in seen:
