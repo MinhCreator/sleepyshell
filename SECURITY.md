@@ -117,15 +117,18 @@ run a command of the caller's choosing.
 `$XDG_RUNTIME_DIR/sleepyshell-settings-<hash>.sock`, where the hash comes from the shell's folder (links
 resolved): each copy of the shell has its own socket, so a second copy (a test copy) never reaches the running
 bar. The code does not authenticate the peer; the protection is the runtime directory, which the
-system makes per user and mode 0700. The shell only refuses a runtime directory that is unset, relative or one of
-the shared folders by name; it does not check the directory's owner or mode, nor follow links. The
+system makes per user and mode 0700. Before either end opens the socket, the shell checks that directory: it
+refuses one that is unset, relative or one of the shared folders by name, and then one that, with links resolved,
+is not a directory owned by the user with no rights for group or others (or lies in one of the shared folders
+after all). The socket is opened under the resolved path. A check that cannot run refuses too. The directory's
+parents are not checked, and the check is made once, when the process starts. The
 messages only stage, commit or toggle: `preview`, `commit` (the bar writes `sleepysettings.toml`) and `toggle`
 (open a popup), plus `chime` (play the urgent-notification sound file chosen in the settings, for the Play button). No message can run a command or write a Hyprland file; a commit may store a custom lid or
 battery command, which runs on that event, never on receipt. Every `preview` and `commit` is checked against the
 settings schema before anything is applied: an unknown key or a value of the wrong kind refuses the whole
 message, and numbers are clamped to their range. Any process that can open the socket can change the shell's
-settings, which is why it must stay in the private runtime directory: if `XDG_RUNTIME_DIR` is unset, relative
-or under `/tmp`, `/var/tmp` or `/dev/shm`, neither end opens the socket; the bar logs one line, Sleepysettings says it has no link to the
+settings, which is why it must stay in the private runtime directory: if `XDG_RUNTIME_DIR` fails the check
+above, neither end opens the socket; the bar logs one line, Sleepysettings says it has no link to the
 bar and saves the file itself on Apply, without a live preview. The
 lock's flock file has no such fallback: it is used only inside a runtime directory the user owns, and without
 one the lock starts without it rather than not at all.

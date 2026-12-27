@@ -75,7 +75,7 @@ QtObject {
         }
     }
 
-    // the socket's path is known once Settings has resolved the shell folder, a moment after start
+    // the socket's path is known once Settings has resolved and checked its folders, a moment after start
     Component.onCompleted: {
         Settings.link = root;
         if (Settings.socketPath !== "")
