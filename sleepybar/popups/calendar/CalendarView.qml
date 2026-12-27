@@ -472,6 +472,7 @@ Item {
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
                     visible: !Calendar.available || Calendar.reason !== "" || root.dayEvents.length === 0
+                    textFormat: Text.PlainText
                     text: !Calendar.available || Calendar.reason !== "" ? Calendar.reason : "No events"
                     font.family: Theme.font
                     font.pixelSize: Theme.fontSize

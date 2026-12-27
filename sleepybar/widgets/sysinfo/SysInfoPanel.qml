@@ -86,6 +86,7 @@ ColumnLayout {
     }
 
     component Cell: Text {
+        textFormat: Text.PlainText   // process and device names
         font.family: Theme.font
         font.pixelSize: Theme.fontSize
         color: Theme.fg

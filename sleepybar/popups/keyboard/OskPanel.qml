@@ -587,6 +587,7 @@ PanelWindow {
                     columnSpacing: Math.round(5 * root.textScale)
                     verticalItemAlignment: Grid.AlignBottom
                     Text {
+                        textFormat: Text.PlainText
                         text: key.cp ? String.fromCodePoint(key.cp) : root.capLabel(key.name)
                         font.family: key.cp ? Theme.iconFont : root.capFont
                         font.bold: !key.cp && root.capBold
@@ -621,6 +622,7 @@ PanelWindow {
                     visible: !!key.upper
                     spacing: Math.round(5 * root.textScale)
                     Text {
+                        textFormat: Text.PlainText
                         text: key.name
                         font.family: root.capFont
                         font.bold: root.capBold
@@ -628,6 +630,7 @@ PanelWindow {
                         color: root.shifted ? key.dim : key.lit
                     }
                     Text {
+                        textFormat: Text.PlainText
                         text: key.upper
                         font.family: root.capFont
                         font.bold: root.capBold
@@ -645,6 +648,7 @@ PanelWindow {
                     spacing: Math.round(3 * root.textScale)
                     Text {
                         x: Math.round((fCol.width - width) / 2)
+                        textFormat: Text.PlainText
                         text: root.capLabel(key.name)
                         font.family: root.capFont
                         font.bold: root.capBold
@@ -1043,6 +1047,7 @@ PanelWindow {
                         required property string modelData
                         required property int index
                         // the keys in the keyboard's own font and red; what they do in the theme's
+                        textFormat: Text.PlainText
                         text: modelData
                         width: index % 2 ? Math.min(implicitWidth, 520) : implicitWidth
                         wrapMode: Text.WordWrap

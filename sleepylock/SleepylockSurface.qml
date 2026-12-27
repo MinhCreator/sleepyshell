@@ -119,6 +119,7 @@ Rectangle {
 
                 Text {
                     anchors.centerIn: parent
+                    textFormat: Text.PlainText
                     text: root.user.charAt(0).toUpperCase()
                     font.family: Theme.font
                     font.pixelSize: Theme.fontSize + 1
@@ -129,6 +130,7 @@ Rectangle {
 
             Text {
                 anchors.verticalCenter: parent.verticalCenter
+                textFormat: Text.PlainText
                 text: root.user
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize + 1
@@ -242,6 +244,7 @@ Rectangle {
                 Text {
                     anchors.centerIn: parent
                     visible: input.text === ""
+                    textFormat: Text.PlainText
                     text: root.context.unlockInProgress ? "Checking…" : pill.failed ? root.context.failureText : "Password"
                     font.family: Theme.font
                     font.pixelSize: Theme.fontSize + 1

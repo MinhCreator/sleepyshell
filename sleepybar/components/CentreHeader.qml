@@ -50,6 +50,7 @@ Row {
             // the clock, in the lock screen clock's font and weight
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
+                textFormat: Text.PlainText
                 text: root.title
                 font.family: root.titleFont
                 font.pixelSize: root.titleSize
@@ -59,6 +60,7 @@ Row {
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 visible: root.subtitle !== ""
+                textFormat: Text.PlainText
                 text: root.subtitle
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize - 3

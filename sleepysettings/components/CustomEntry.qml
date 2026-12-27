@@ -88,6 +88,7 @@ ColumnLayout {
                 Text {
                     id: chipText
                     anchors.centerIn: parent
+                    textFormat: Text.PlainText
                     text: chip.modelData
                     font.family: chip.modelData
                     font.pixelSize: Theme.fontSize - 1

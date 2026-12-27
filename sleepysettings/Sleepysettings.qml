@@ -657,7 +657,7 @@ FloatingWindow {
             onClicked: if (openToml.ready) DefaultApps.openInEditor(Settings.path)
             onContainsMouseChanged: {
                 if (containsMouse)
-                    tooltip.show(openToml, "Opens your settings file in your text editor. Changes you save there show up here and on the bar.<br><font color='" + Theme.fgMuted + "'>" + Settings.tilde(Settings.path) + "</font>", false);
+                    tooltip.show(openToml, "Opens your settings file in your text editor. Changes you save there show up here and on the bar.<br><font color='" + Theme.fgMuted + "'>" + FileChecks.esc(Settings.tilde(Settings.path)) + "</font>", false);
                 else
                     tooltip.hide(openToml);
             }
@@ -698,6 +698,7 @@ FloatingWindow {
             Text {
                 objectName: "setupDone"
                 visible: FileChecks.setupNote.text !== "" && FileChecks.setupNote.ok
+                textFormat: Text.PlainText
                 text: FileChecks.setupNote.text
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize - 1

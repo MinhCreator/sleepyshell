@@ -115,6 +115,7 @@ Rectangle {
                 Text {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
+                    textFormat: Text.PlainText
                     text: ab.vPending ? ab.vPendingText : ab.vBusy ? "Applying…" : ab.vDirty ? ab.vDirtyText : ab.vIdleText
                     font.family: Theme.font
                     font.pixelSize: Theme.fontSize
@@ -182,6 +183,7 @@ Rectangle {
                 Layout.preferredHeight: 20
                 verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight
+                textFormat: Text.PlainText
                 text: ab.vAfterNote
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize - 1

@@ -85,6 +85,7 @@ Rectangle {
         Text {
             anchors.centerIn: parent
             z: face.z   // the Lift raises the face while hovered
+            textFormat: Text.PlainText
             text: key.cp ? String.fromCodePoint(key.cp) : key.label
             font.family: key.cp ? Theme.iconFont : Theme.font
             font.pixelSize: Theme.fontSize + 4

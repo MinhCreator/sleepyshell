@@ -154,6 +154,7 @@ FloatingWindow {
 
                                     Text {
                                         Layout.bottomMargin: 4
+                                        textFormat: Text.PlainText
                                         text: card.modelData.name
                                         font.family: Theme.font
                                         font.pixelSize: Theme.fontSize

@@ -61,6 +61,7 @@ Item {
         anchors.leftMargin: 10
         anchors.verticalCenter: parent.verticalCenter
         elide: Text.ElideRight
+        textFormat: Text.PlainText
         text: cb.current
         font.family: cb.shown && cb.shown.fontFamily ? cb.shown.fontFamily : Theme.font
         font.pixelSize: Theme.fontSize

@@ -77,6 +77,7 @@ Rectangle {
                 Text {
                     id: segText
                     anchors.centerIn: parent
+                    textFormat: Text.PlainText
                     text: seg.modelData.label
                     font.family: Theme.font
                     font.pixelSize: Theme.fontSize - 1

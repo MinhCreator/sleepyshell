@@ -198,6 +198,7 @@ Item {
                 Text {
                     objectName: "toolTitle"
                     Layout.fillWidth: true
+                    textFormat: Text.PlainText
                     text: dlg.picking ? "Choose an icon" : dlg.adding ? "Add a tool" : dlg.builtin ? "Change " + dlg.ownLabel : "Edit " + dlg.label
                     elide: Text.ElideRight
                     font.family: Theme.font

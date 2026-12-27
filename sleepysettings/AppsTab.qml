@@ -195,6 +195,7 @@ TabPage {
                         Text {
                             Layout.fillWidth: true
                             elide: Text.ElideRight
+                            textFormat: Text.PlainText
                             text: DefaultApps.bindNote + "."
                             font.family: Theme.font
                             font.pixelSize: Theme.fontSize - 1
@@ -336,6 +337,7 @@ TabPage {
                                     required property var modelData
                                     Layout.fillWidth: true
                                     elide: Text.ElideRight
+                                    textFormat: Text.PlainText
                                     text: modelData.raw
                                     font.family: Theme.font
                                     font.pixelSize: Theme.fontSize - 1

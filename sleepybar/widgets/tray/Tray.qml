@@ -154,6 +154,7 @@ RowLayout {
                     // the ink's top-left corner (relative to the baseline) goes to the inner corner of the pill
                     x: parent.border.width + 1 - badgeInk.tightBoundingRect.x
                     y: parent.border.width + 1 - badgeText.baselineOffset - badgeInk.tightBoundingRect.y
+                    textFormat: Text.PlainText
                     text: VoxtypeLang.language.toUpperCase()
                     font.family: Theme.font
                     // the dropdown text size minus a step: it stays legible at the smallest setting, where half the icon would not

@@ -51,6 +51,7 @@ Rectangle {
         verticalAlignment: Text.AlignVCenter
         visible: field.text === ""
         elide: Text.ElideRight
+        textFormat: Text.PlainText
         text: tb.placeholder
         font.family: Theme.font
         font.pixelSize: Theme.fontSize

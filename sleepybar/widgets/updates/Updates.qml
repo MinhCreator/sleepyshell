@@ -143,6 +143,7 @@ BarButton {
 
             Text {
                 Layout.fillWidth: true
+                textFormat: Text.PlainText
                 text: root.needsText !== "" ? root.needsText : root.checking ? "Checking…" : root.timedOut ? "Check timed out, try again later" : root.failed ? "Check failed" : root.total === 0 ? "System is up to date" : root.total + " updates  (" + root.repo + " repo, " + root.aur + " AUR)"
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize

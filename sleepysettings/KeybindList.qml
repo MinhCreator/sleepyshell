@@ -41,7 +41,7 @@ ListView {
                 if (!list.tooltip || row.isHeader || !row.modelData.file)
                     return;
                 if (hovered)
-                    list.tooltip.show(row, Settings.tilde(row.modelData.file) + (row.modelData.line ? ":" + row.modelData.line : ""), false);
+                    list.tooltip.show(row, FileChecks.esc(Settings.tilde(row.modelData.file)) + (row.modelData.line ? ":" + row.modelData.line : ""), false);
                 else
                     list.tooltip.hide(row);
             }
@@ -62,6 +62,7 @@ ListView {
 
             Text {
                 anchors.verticalCenter: parent.verticalCenter
+                textFormat: Text.PlainText
                 text: row.isHeader ? row.modelData.group : ""
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize - 1
@@ -107,6 +108,7 @@ ListView {
                     Text {
                         id: chipText
                         anchors.centerIn: parent
+                        textFormat: Text.PlainText
                         text: KeyNames.key(parent.modelData)
                         font.family: Theme.font
                         font.pixelSize: Theme.fontSize - 2

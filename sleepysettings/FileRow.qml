@@ -254,6 +254,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     width: Math.min(implicitWidth, 160)
                     elide: Text.ElideRight
+                    textFormat: Text.PlainText
                     text: row.label
                     font.family: Theme.font
                     font.pixelSize: Theme.fontSize
@@ -267,6 +268,7 @@ Item {
                     width: Math.max(0, parent.width - x)
                     elide: Text.ElideMiddle
                     visible: !row.listCard
+                    textFormat: Text.PlainText
                     text: row.fileName
                     font.family: Theme.font
                     font.pixelSize: Theme.fontSize - 1
@@ -310,6 +312,7 @@ Item {
                 Text {
                     id: badgeText
                     anchors.centerIn: parent
+                    textFormat: Text.PlainText
                     text: row.badge
                     font.family: Theme.font
                     font.pixelSize: Theme.fontSize - 2
@@ -448,6 +451,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: parent.width
                             elide: Text.ElideMiddle
+                            textFormat: Text.PlainText
                             text: sub.modelData.slice(sub.modelData.lastIndexOf("/") + 1)
                             font.family: Theme.font
                             font.pixelSize: Theme.fontSize - 1
@@ -482,6 +486,7 @@ Item {
                         objectName: "keybindCount"
                         Layout.fillWidth: true
                         elide: Text.ElideRight
+                        textFormat: Text.PlainText
                         text: (subName.missing ? "Not found · " : "") + row.countText(sub.modelData)
                         font.family: Theme.font
                         font.pixelSize: Theme.fontSize - 2

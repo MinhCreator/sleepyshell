@@ -266,6 +266,7 @@ Item {
                 id: numText
                 visible: root.number
                 anchors.centerIn: parent
+                textFormat: Text.PlainText
                 text: root.customGlyph !== "" ? root.customGlyph : btn.isSpecial ? root.special : btn.wsId
                 font.family: Theme.font
                 font.pixelSize: Theme.barFontSize

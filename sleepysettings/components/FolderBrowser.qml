@@ -267,6 +267,7 @@ Item {
 
             Text {
                 objectName: "browserTitle"
+                textFormat: Text.PlainText
                 text: fb.title
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize + 1
@@ -392,6 +393,7 @@ Item {
                         anchors.leftMargin: 4
                         y: 32
                         elide: Text.ElideRight
+                        textFormat: Text.PlainText
                         text: fb.createError
                         font.family: Theme.font
                         font.pixelSize: Theme.fontSize - 2
@@ -485,6 +487,7 @@ Item {
                 Layout.fillWidth: true
                 visible: fb.newFile && text !== ""
                 wrapMode: Text.WordWrap
+                textFormat: Text.PlainText
                 text: fb.pickName === "" ? "Type a file name, or click a file." : !fb.validName(fb.pickName) ? "A file name has no slash and is not . or .." : fb.kindOfName(fb.pickName) < 0 ? "That name is a folder here." : fb.createError !== "" ? fb.createError : ""
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize - 2
@@ -513,6 +516,7 @@ Item {
                     Layout.fillWidth: true
                     Layout.leftMargin: 8
                     visible: fb.mode === "file" && fb.filters.length > 0
+                    textFormat: Text.PlainText
                     text: "Files: " + fb.filters.join(", ")
                     elide: Text.ElideRight
                     font.family: Theme.font

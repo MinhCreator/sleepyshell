@@ -153,6 +153,7 @@ Repeater {
 
             Text {
                 Layout.fillWidth: true
+                textFormat: Text.PlainText
                 text: wrow.label
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize
