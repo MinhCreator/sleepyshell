@@ -199,7 +199,9 @@ named under `hypridle.conf`.
   `xdg-settings` (Apps tab), and the icon theme, interface font and light or dark style through `gsettings`
   (Theme tab). The Apply bar names these before anything is written.
 - Theming writes the colour files the user's own matugen config lists as outputs: matugen does this for the
-  wallpaper's colours, and for a community theme the shell renders the same templates into the same files.
+  wallpaper's colours, and for a community theme the shell renders the same templates into the same files. A community theme
+  also writes the shell's palette to the file the shell reads (`pathColors`) when no template does; a path other than
+  the default only when it is a full path to a palette file or to no file yet.
 - Over DDC/CI, only VCP codes on an allow-list (brightness, contrast, colour preset, input source) and only
   values the monitor lists in its capabilities. Factory reset and power mode are refused twice, once when asked
   and once before the write leaves the queue. The udev rule that grants access to the display buses is shown

@@ -26,7 +26,9 @@ A preset skips matugen: the script reads matugen's config (templates, [config.cu
 {{custom.<key>}} in every template itself and writes each output_path atomically (a link is written through: the
 link stays and the file it points to is replaced). The variant defaults to the first one of the Theme tab's
 dark/light mode. An unknown placeholder, or an output_path that is a link to a missing file, stops the run before
-anything is written. THEME_SETTINGS (a .toml, or a .json by its suffix) and THEME_MATUGEN_CONFIG point it at other files (tests).
+anything is written. The shell's palette goes to the file the shell reads (settings key pathColors), from a built-in list
+of roles when no template writes that file. A pathColors other than the default must be a full path to a palette file
+or to no file yet, else nothing is written. THEME_SETTINGS (a .toml, or a .json by its suffix) and THEME_MATUGEN_CONFIG point it at other files (tests).
 A settings file that exists but does not parse stops every run but --list-presets (exit 9, with a notification
 saying why): the wallpaper and the colours would otherwise come from the defaults.
 """
@@ -55,6 +57,8 @@ EXIT_BROKEN = 9
 # Hyprland's own wallpapers, used when the wallpaper folder has no images;
 # installed with Hyprland, so they are there without shipping any here
 FALLBACK = Path("/usr/share/hypr")
+# the shell's palette file while pathColors is empty (Theme.qml, colorsPath)
+COLORS_DEFAULT = "~/.local/state/quickshell/colors.json"
 
 
 class SettingsBroken(Exception):
@@ -113,7 +117,13 @@ def settings():
         "contrast": d.get("themeContrast", 0),
         "cool": d.get("themeCoolHues", True),
         "main": d.get("mainMonitor") or "",
+        "colors": shell_path(d.get("pathColors") or COLORS_DEFAULT),
     }
+
+
+def shell_path(value):
+    """A path of the settings as the shell reads it (Settings.expand): only a leading ~ alone is the home folder."""
+    return Path(re.sub(r"^~(?=/|$)", lambda _: str(Path.home()), str(value)))
 
 
 def wallpaper_daemon():
@@ -371,6 +381,22 @@ def write_atomic(path, text):
         raise
 
 
+def palette_or_free(path):
+    """True when a palette written to path costs no other content: no file yet, an empty one or a palette."""
+    if path.exists() and not path.is_file():
+        return False
+    try:
+        text = path.read_text()
+        if not text.strip():
+            return True
+        data = json.loads(text)
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and "surface" in data
+
+
 def apply_preset(spec, cfg, dry):
     fam, var, roles = pick_preset(spec, cfg["mode"])
     templates, custom = matugen_setup(MATUGEN_CONFIG)
@@ -387,10 +413,15 @@ def apply_preset(spec, cfg, dry):
         out, errs = render(text, roles, custom, f"{name} ({src})")
         problems += errs
         jobs.append((name, dest, out))
-    # the shell's own palette file is written even when the config has no template for it
-    colors_path = Path(os.path.expanduser("~/.local/state/quickshell/colors.json"))
-    if not any(d == colors_path for _, d, _ in jobs) and not any(
-            d.name == "colors.json" and d.parent.name == "quickshell" for _, d, _ in jobs):
+    # the palette file the shell reads is written even when the config has no template for it
+    colors_path = cfg["colors"]
+    if not any(os.path.realpath(d) == os.path.realpath(colors_path) for _, d, _ in jobs):
+        # the settings may name any path: the default is the shell's own file, another one must not cost other content
+        if colors_path != shell_path(COLORS_DEFAULT):
+            if not colors_path.is_absolute():
+                problems.append(f"pathColors: {colors_path} is not a full path")
+            elif not palette_or_free(colors_path):
+                problems.append(f"pathColors: {colors_path} is not a palette file, so it was left alone")
         body = {k: roles[k] for k in PALETTE_ROLES if k in roles}
         for k in PALETTE_OPTIONAL:
             if k in custom:
