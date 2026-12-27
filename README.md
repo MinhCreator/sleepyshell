@@ -321,7 +321,6 @@ everything else works.
 | uwsm (optional) | Log out from the session menu |
 | walker with its elephant service (optional) | The clipboard button (walker's clipboard mode; hidden without walker) |
 | khal (optional) | The calendar popup and the Calendar tool (hidden without it) |
-| pciutils (optional) | GPU names in the System tab instead of PCI ids |
 | pwvucontrol, hyprpicker (optional) | The Audio mixer tool, and the Colour picker tool once switched on |
 | wtype (optional) | The on-screen keyboard (the Keyboard tool, once switched on) |
 | A terminal, file manager, editor and browser (optional) | Your own choice, set in the Apps tab (the installer offers kitty, the tab's default terminal); the file manager (a terminal one such as Yazi works) opens Show in folder for screenshots. A missing one is reported, never assumed |
@@ -337,7 +336,9 @@ git clone https://github.com/nninkovic95/sleepyshell ~/dev/sleepyshell
 ```
 
 1. **Pick the parts.** Each optional dependency from [Dependencies](#dependencies) is a part with a line saying
-   what it enables, and all of them start picked. The shell, Quickshell, JetBrainsMono Nerd Font, Python 3 and
+   what it enables. Audio, network, screenshots and the system tools start picked, and so does any part whose
+   packages you have already; the rest is off until you pick it. Without the idle timers (hypridle) the screen
+   never locks by itself. The shell, Quickshell, JetBrainsMono Nerd Font, Python 3 and
    polkit are always installed, and the clocks' font IBM 3270 when it is missing: no Arch package has it, so it
    comes from the 3270font project's release on GitHub, checked against a fixed SHA-256.
 2. **Answer the questions.** On plain Arch, paru, walker, elephant and pwvucontrol come from the AUR; without
