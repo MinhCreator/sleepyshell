@@ -1085,7 +1085,7 @@ do_font() {
         want=${SLEEPYSHELL_FONT_SHA256:-$FONT_SHA}
     else
         command -v curl >/dev/null || { FAIL_WHY="curl is not installed, so the font could not be downloaded"; return 1; }
-        quiet curl -L --fail --proto '=https' --tlsv1.2 --max-time 120 -o "$zip" -- "$FONT_URL" ||
+        quiet curl -L --fail --proto '=https' --tlsv1.2 --max-time 120 --max-filesize 100M -o "$zip" -- "$FONT_URL" ||
             { FAIL_WHY="the download failed ($FONT_URL)"; return 1; }
     fi
     sum=$(sha256sum -- "$zip" | cut -d' ' -f1)

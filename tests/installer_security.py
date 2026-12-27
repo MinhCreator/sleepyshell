@@ -219,6 +219,14 @@ class Font(Box):
         self.fake("fc-list", 'echo "IBM 3270"\nexec seq 200000')
         self.assertIn(b"PRESENT", self.sh("font_present && echo PRESENT || echo ABSENT"))
 
+    def test_download_is_https_only_and_bounded(self):
+        self.fake("fc-list", "exit 0")  # the machine may have the font
+        self.fake("curl", 'echo "curl $*" >>"$T/calls"; exit 1')
+        self.sh("do_font")
+        call = self.calls("curl")[0]
+        self.assertIn("--proto =https", call)
+        self.assertIn("--max-filesize 100M", call)
+
 
 class Folders(Box):
     def test_relative_xdg_folders_count_as_unset(self):
