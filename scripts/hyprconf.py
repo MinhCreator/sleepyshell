@@ -1839,6 +1839,7 @@ def set_programs(pairs, root_arg=None, dry=False):
 
 IMPORT_MAX_BYTES = 256 * 1024
 IMPORT_MAX_COMMAND = 2000
+IMPORT_MAX_LINE = 4 * IMPORT_MAX_COMMAND  # a .conf bind line once its $variables are filled in
 IMPORT_MODS = {"SUPER": "SUPER", "CTRL": "CTRL", "CONTROL": "CTRL", "ALT": "ALT", "SHIFT": "SHIFT"}
 IMPORT_FLAGS = ("locked", "repeating", "release", "mouse")  # the options an imported keybind may carry
 IMPORT_KEY = re.compile(r"[A-Za-z0-9_:]+")
@@ -2116,9 +2117,18 @@ def parse_conf_binds(text, resolve):
         if not re.fullmatch(r"bind[a-z]*", k):
             ignored += 1
             continue
-        for name in sorted(variables, key=len, reverse=True):
-            v = v.replace("$" + name, variables[name])
         raw = clip(orig)
+        # the length is worked out before each replace: variables that hold each other grow past any memory
+        for name in sorted(variables, key=len, reverse=True):
+            used = v.count("$" + name)
+            if used:
+                if len(v) + used * (len(variables[name]) - len(name) - 1) > IMPORT_MAX_LINE:
+                    v = None
+                    break
+                v = v.replace("$" + name, variables[name])
+        if v is None:
+            errors.append({"line": no, "raw": raw, "reason": "the line is too long once its $variables are filled in"})
+            continue
         letters = k[4:]
         if any(ch not in CONF_FLAGS and ch != "d" for ch in letters):
             errors.append({"line": no, "raw": raw, "reason": "unknown option letters in %s" % k})
