@@ -174,6 +174,18 @@ PanelWindow {
     readonly property bool capFontReady: capFontFile.status === FontLoader.Ready
     readonly property string capFont: capFontReady ? capFontFile.name : Theme.font
     readonly property bool capBold: !capFontReady
+    // a word wider than its key (Pause; more of them with a larger font size) is drawn smaller, so it stays on the cap:
+    // measured at 100 px, as a word's width follows its pixel size
+    FontMetrics {
+        id: capMetrics
+        font.family: root.capFont
+        font.bold: root.capBold
+        font.pixelSize: 100
+    }
+    function fitPx(text, px, room) {
+        const w = capMetrics.font.family !== "" ? capMetrics.advanceWidth(text) : 0;
+        return w > 0 && room > 0 ? Math.max(1, Math.min(px, Math.floor(100 * room / w))) : px;
+    }
 
     // the K557's backlight, which shows through the legends and glows around them, in the rainbow of its photo, row
     // by row from the function row down: red, green, green, blue, blue, pink. Each key's legends are lit in its row's
@@ -591,7 +603,8 @@ PanelWindow {
                         text: key.cp ? String.fromCodePoint(key.cp) : root.capLabel(key.name)
                         font.family: key.cp ? Theme.iconFont : root.capFont
                         font.bold: !key.cp && root.capBold
-                        font.pixelSize: Math.round((key.cp ? Theme.fontSize + 2 : Theme.fontSize) * root.textScale)
+                        font.pixelSize: key.cp ? Math.round((Theme.fontSize + 2) * root.textScale)
+                            : root.fitPx(text, Math.round(Theme.fontSize * root.textScale), legend.width)
                         color: key.lit
                     }
                     Text {
@@ -599,7 +612,8 @@ PanelWindow {
                         text: root.kpNavLabels[key.name] ?? ""
                         font.family: root.capFont
                         font.bold: root.capBold
-                        font.pixelSize: Math.round((Theme.fontSize - 4) * root.textScale)
+                        // beside the point on the numpad's Del key it has about two thirds of the cap
+                        font.pixelSize: root.fitPx(text, Math.round((Theme.fontSize - 4) * root.textScale), legend.width * (key.name === "kpdecimal" ? 0.65 : 1))
                         color: root.numLock ? key.dim : key.lit
                     }
                 }
