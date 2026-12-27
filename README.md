@@ -235,7 +235,7 @@ clamped to their ranges; several rows take a custom value.
 
 - Its own process, started by hypridle, `loginctl lock-session`, the session menu, a keybind or IPC. It locks
   on start, exits after the unlock, and exits with an error if the compositor does not confirm the lock within
-  3 s. One lock at a time; a new instance can take over a dead one.
+  8 s. One lock at a time; a new instance can take over a dead one.
 - Every screen shows its own blurred wallpaper, the time and date, your name, a frosted password field with
   dots as you type, a Caps Lock notice, "Checking…" and a shake on a wrong password. A check that hangs is
   stopped after 30 s.

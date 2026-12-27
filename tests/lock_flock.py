@@ -78,6 +78,18 @@ def main():
             quiet = not (tmp / "noted").exists() and not (tmp / "pid").exists()
             print(f"lock_flock: {name}: quiet while another lock runs: {'PASS' if quiet else 'FAIL'}")
             bad |= not quiet
+            # a guard that cannot be opened must not keep the lock from starting
+            guard = tmp / "run" / "sleepylock.lock"
+            guard.unlink()
+            guard.mkdir()
+            guard.chmod(0)
+            subprocess.run(command, env=env, timeout=30)
+            started = (tmp / "pid").exists()
+            if started:
+                os.kill(int((tmp / "pid").read_text()), signal.SIGKILL)
+            guard.rmdir()
+            print(f"lock_flock: {name}: starts without a usable guard: {'PASS' if started else 'FAIL'}")
+            bad |= not started
     return bad
 
 

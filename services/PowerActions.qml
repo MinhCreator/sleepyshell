@@ -36,10 +36,11 @@ Singleton {
     }
 
     // rewrite hypridle.conf for a power source: "battery" | "ac". In the background, so only the shell's own file
-    // (idle.py --background): nothing until it is set up, and a file the user wrote is left for the Idle tab's Apply
+    // (idle.py --background): nothing until it is set up, and a file the user wrote is left for the Idle tab's Apply.
+    // "" (no battery) writes nothing: a notification when the shell's own file has the lock command of an older version
     function runIdle(source) {
-        if (!Settings.okToRun("The idle timers weren't switched to the new power source"))
+        if (source !== "" && !Settings.okToRun("The idle timers weren't switched to the new power source"))
             return;
-        Quickshell.execDetached([Quickshell.shellPath("scripts/idle.py"), "--background", source === "battery" ? "--battery" : "--ac"]);
+        Quickshell.execDetached([Quickshell.shellPath("scripts/idle.py"), ...(source === "" ? ["--remind"] : ["--background", source === "battery" ? "--battery" : "--ac"])]);
     }
 }

@@ -38,11 +38,13 @@ ShellRoot {
 
     // never acknowledged and never refused: end, so that -n does not keep the next launch out
     Timer {
-        interval: 3000
+        // longer than the 5 s Hyprland waits at most for every monitor to draw the lock: it hides the session at once,
+        // and ending before it confirms left a hidden screen without a password field
+        interval: 8000
         running: true
         onTriggered: {
             if (!lock.secure && !root.taken) {
-                console.warn("lock: the compositor did not take the lock within 3 s");
+                console.warn("lock: the compositor did not take the lock within 8 s");
                 Qt.exit(1);
             }
         }

@@ -14,16 +14,18 @@ QtObject {
     id: root
 
     // hypridle's lock_cmd answers the same Lock signal in the same instant, and qs -n alone loses that
-    // race (both start, one is refused by the compositor and fails its 3 s check): both take
+    // race (both start, one is refused by the compositor): both take
     // $XDG_RUNTIME_DIR/sleepylock.lock with flock first, and the one that finds it taken exits 75 quietly.
     // -o keeps the file from the lock's own helpers, which outlive a lock that is killed or crashes and would hold it.
     // Only a runtime folder the user owns holds that file (in a shared /tmp another user could hold it and keep
     // the lock from starting); without one the lock starts unguarded, never refused.
+    // Any other exit code from 64 to 78 is flock's own trouble (a file it cannot open, a full runtime folder), before
+    // the lock ran: it starts unguarded too.
     // -n still keeps out a second lock while the SUPER+L one runs. A lock that fails to start (qs exits
     // 255 on a load error) says so in a notification, since the bar no longer loads the lock
     // files and would not notice otherwise.
     function lock() {
-        Quickshell.execDetached(["sh", "-c", 'd="${XDG_RUNTIME_DIR:-}"; if [ -O "$d" ] && [ -d "$d" ] && command -v flock >/dev/null; then flock -o -n -E 75 "$d/sleepylock.lock" qs -n -p "$1"; else qs -n -p "$1"; fi; rc=$?; [ "$rc" -eq 0 ] || [ "$rc" -eq 75 ] || notify-send -u critical -a "Sleepylock" "The lock screen did not start" "See: qs -p $1 log"', "sh", Quickshell.shellDir + "/sleepylock.qml"]);
+        Quickshell.execDetached(["sh", "-c", 'd="${XDG_RUNTIME_DIR:-}"; if [ -O "$d" ] && [ -d "$d" ] && command -v flock >/dev/null; then flock -o -n -E 75 "$d/sleepylock.lock" qs -n -p "$1"; else qs -n -p "$1"; fi; rc=$?; case $rc in 75) ;; 6[4-9]|7[0-8]) qs -n -p "$1"; rc=$? ;; esac; [ "$rc" -eq 0 ] || [ "$rc" -eq 75 ] || notify-send -u critical -a "Sleepylock" "The lock screen did not start" "See: qs -p $1 log"', "sh", Quickshell.shellDir + "/sleepylock.qml"]);
     }
 
     // only this session's Lock signal starts the lock (logind sends one per session on the machine; security
