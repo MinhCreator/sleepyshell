@@ -140,10 +140,14 @@ ShellRoot {
 
         // a window the user or the compositor made shorter: the page gives way, the rest stays
         t.steps.push(() => win.tab = "centre");
-        t.steps.push(() => win.contentItem.Window.window.height = 560);
         t.steps.push(() => {
+            // the file checks answer at their own time and can make a page taller; the window then takes its new
+            // preferred height, so the resize is asked again until it holds
+            if (win.height !== 560) {
+                win.contentItem.Window.window.height = 560;
+                return false;
+            }
             const f = flick();
-            t.expect(win.height === 560, "the window did not resize");
             t.expect(f !== null && f.scrolls, "a short window does not scroll");
             t.expect(t.bottom(page()) <= 560, "the page ends at " + t.bottom(page()) + " of 560");
         });
