@@ -1,0 +1,57 @@
+# The linter ratchet and the QML tests on each PR into dev or main. No secrets, no API cost.
+# Arch, because the counts in .github/ratchet.txt depend on the qmllint version and the installed QML modules.
+# The image and the package snapshot are pinned, so a count only moves when someone moves them: take a newer
+# image tag and digest, set ARCH_SNAPSHOT to the same date, and fix or account for new findings in that PR.
+name: checks
+
+on:
+  pull_request:
+    branches: [dev, main]
+
+permissions: {}
+
+concurrency:
+  group: checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    container:
+      image: archlinux:base-20261220.0.641360@sha256:ff915a70e9b20e35d4bd0b596df4d5955ad252c3df03b9fcc8f71890ea5ae334
+    defaults:
+      run:
+        shell: bash
+    env:
+      ARCH_SNAPSHOT: 2026/12/20
+    steps:
+      # before the checkout: without git, actions/checkout downloads an archive and ratchet.py has no repository
+      - name: Install packages
+        run: |
+          echo "Server=https://archive.archlinux.org/repos/$ARCH_SNAPSHOT/\$repo/os/\$arch" > /etc/pacman.d/mirrorlist
+          pacman -Syyuu --noconfirm --needed git python qt6-declarative quickshell
+          pacman -Q qt6-base qt6-declarative quickshell
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        with:
+          persist-credentials: false
+      # the checkout belongs to the runner's user, the container runs as root
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Linter ratchet
+        run: python3 -I .github/scripts/ratchet.py
+      - name: QML tests
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: /usr/lib/qt6/bin/qmltestrunner -input tests
+      # as a normal user: the test makes a folder read-only, which does not stop root
+      - name: Save failure test
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: |
+          [[ -f tests/save_failure.py ]] || { echo "tests/save_failure.py is not there: skipped"; exit 0; }
+          useradd --system ci
+          setpriv --reuid=ci --regid=ci --clear-groups python3 -I tests/save_failure.py
