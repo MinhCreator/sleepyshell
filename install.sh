@@ -1068,7 +1068,7 @@ do_link() {
 # font_present: is IBM 3270 installed (fontconfig knows the family, or its three files are in the user's font folder)
 font_present() {
     local f dir=${XDG_DATA_HOME:-$HOME/.local/share}/fonts all=1
-    command -v fc-list >/dev/null && fc-list : family | grep -qxF 'IBM 3270' && return 0
+    command -v fc-list >/dev/null && grep -qxF 'IBM 3270' <(fc-list : family) && return 0
     for f in "${FONT_FILES[@]}"; do [ -f "$dir/$f" ] || all=0; done
     [ "$all" = 1 ]
 }

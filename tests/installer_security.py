@@ -208,5 +208,17 @@ class ParuBuildFiles(Box):
         self.assertEqual((self.t / "built/PKGBUILD").read_bytes(), self.PKGBUILD)
 
 
+class Font(Box):
+    def fake(self, name, body):
+        f = self.t / "bin" / name
+        f.write_text("#!/bin/sh\n" + body + "\n")
+        f.chmod(0o755)
+
+    def test_installed_font_is_found_in_a_long_list(self):
+        # grep -q stops reading at the match: with pipefail the writer's SIGPIPE then reads as "not installed"
+        self.fake("fc-list", 'echo "IBM 3270"\nexec seq 200000')
+        self.assertIn(b"PRESENT", self.sh("font_present && echo PRESENT || echo ABSENT"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
