@@ -227,5 +227,16 @@ class Folders(Box):
         self.assertEqual(out, [f"{home}/.local/state/sleepyshell/install/manifest.tsv", f"{home}/.local/share"])
 
 
+    def test_copies_are_for_the_user_alone(self):
+        private = self.t / "home/.config/app"
+        private.mkdir(mode=0o700)
+        (private / "conf").write_text("token")
+        self.sh('umask 022; run_steps; write_file "$HOME/.config/app/conf" '
+                '"$(python3 -I "$SRC/tools/install.py" sha "$HOME/.config/app/conf")" echo new')
+        record = self.t / "home/.local/state/sleepyshell/install"
+        self.assertEqual(len(list(record.glob("backups/*/**/app/conf"))), 1)
+        self.assertEqual(record.stat().st_mode & 0o077, 0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

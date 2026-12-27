@@ -934,7 +934,8 @@ run_steps() {
     [ "$DO_THEME" = 1 ] && plan_steps+=("theme|First theme run")
     [ "$START" = 1 ] && plan_steps+=("start|Start the shell")
     for i in "${plan_steps[@]}"; do STEPS+=("${i#*|}") STEP_ST+=(wait); done
-    mkdir -p "$STATE_BASE"
+    # the copies of the user's files lie below: a copy must not be easier to reach than the file was
+    mkdir -p "$STATE_BASE" && chmod 700 "$STATE_BASE"
     pacman -Qq >"$WORK/before" 2>/dev/null
     local core_ok=1 n=0 id st
     for i in "${plan_steps[@]}"; do

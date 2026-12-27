@@ -255,7 +255,8 @@ the installer's helpers need it.
   keys the config already binds; the final report names them instead.
 - **The record:** every package installed (explicit or a dependency, repository or AUR), service enabled, link,
   file created, moved or changed, with the copies, goes into `$XDG_STATE_HOME/sleepyshell/install/manifest.tsv`;
-  the copies are under `backups/<run>/` beside it, and each run's report is kept there.
+  the copies are under `backups/<run>/` beside it, and each run's report is kept there. That folder is for the
+  user alone (mode 0700).
 
 ## Known limitations
 
