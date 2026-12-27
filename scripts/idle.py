@@ -650,9 +650,14 @@ def main(argv):
         write_through(target, text)
         # restart only a running hypridle: enabling it is the user's choice
         if shutil.which("systemctl"):
-            active = subprocess.run(["systemctl", "--user", "is-active", "--quiet", UNIT]).returncode == 0
-            if active:
-                subprocess.run(["systemctl", "--user", "restart", UNIT])
+            # limits, so a hung systemd does not keep the lock: longer than the unit's own stop timeout of 90 s
+            try:
+                active = subprocess.run(["systemctl", "--user", "is-active", "--quiet", UNIT], timeout=30).returncode == 0
+                if active:
+                    subprocess.run(["systemctl", "--user", "restart", UNIT], timeout=120)
+            except subprocess.TimeoutExpired:
+                print(f"wrote {target}, but systemd gave no answer: restart {UNIT} yourself" + (f"; the old file is {saved}" if saved else ""))
+                return 1
     print(f"wrote {target} ({'battery' if battery else 'plugged in'} set)" + (f"; the old file is {saved}" if saved else ""))
     return 0
 

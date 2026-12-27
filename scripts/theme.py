@@ -55,8 +55,11 @@ LAST = xdgdirs.cache_home() / "theme-last-source"
 IMAGES = {".png", ".jpg", ".jpeg", ".webp"}
 # a settings file that does not parse: nothing is changed (the defaults would be applied)
 EXIT_BROKEN = 9
-# seconds ImageMagick gets for one wallpaper
+# seconds the outside programs get, generous for a slow computer: the point is that a hung one does not stay for ever
 MAGICK_TIMEOUT = 120
+QUERY_TIMEOUT = 15      # awww query
+IMG_TIMEOUT = 60        # awww img
+MATUGEN_TIMEOUT = 300   # matugen runs the user's post hooks too
 # Hyprland's own wallpapers, used when the wallpaper folder has no images;
 # installed with Hyprland, so they are there without shipping any here
 FALLBACK = Path("/usr/share/hypr")
@@ -141,7 +144,11 @@ def on_screen(main=""):
     daemon = wallpaper_daemon()
     if not daemon:
         return None
-    out = subprocess.run([daemon, "query"], capture_output=True, text=True).stdout
+    try:
+        out = subprocess.run([daemon, "query"], capture_output=True, text=True, timeout=QUERY_TIMEOUT).stdout
+    except subprocess.TimeoutExpired:
+        print(f"theme: the wallpaper daemon gave no answer in {QUERY_TIMEOUT} s", file=sys.stderr)
+        return None
     # one line per output: ": HDMI-A-1: 2560x1440, scale: 1, currently displaying: image: /path"
     outputs = []
     for line in out.splitlines():
@@ -563,8 +570,12 @@ def run(argv):
     # (awww-daemon runs from autostart; the wallpaper picker and SUPER+SHIFT+W call this script)
     daemon = wallpaper_daemon()
     if not keep and daemon:
-        subprocess.run([daemon, "img", wall, "-t", "fade", "--transition-duration", "0.6",
-                        "--transition-fps", "60"])
+        try:
+            subprocess.run([daemon, "img", wall, "-t", "fade", "--transition-duration", "0.6",
+                            "--transition-fps", "60"], timeout=IMG_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            # the colours do not need the daemon
+            print(f"theme: the wallpaper was not set: no answer in {IMG_TIMEOUT} s", file=sys.stderr)
 
     # a community theme keeps its colours when the wallpaper changes: render it again (the templates may
     # have changed) and leave matugen alone; --palette is the way back to matugen's colours
@@ -580,8 +591,12 @@ def run(argv):
 
     print(f"wallpaper: {wall}")
     print(f"source: {src} -> seed: {seed} ({cfg['scheme']}, {cfg['mode']}, contrast {cfg['contrast']})")
-    return subprocess.run(["matugen", "--type", cfg["scheme"], "--mode", cfg["mode"],
-                           f"--contrast={cfg['contrast']}", "color", "hex", seed]).returncode
+    try:
+        return subprocess.run(["matugen", "--type", cfg["scheme"], "--mode", cfg["mode"],
+                               f"--contrast={cfg['contrast']}", "color", "hex", seed], timeout=MATUGEN_TIMEOUT).returncode
+    except subprocess.TimeoutExpired:
+        print(f"theme: matugen did not finish in {MATUGEN_TIMEOUT} s", file=sys.stderr)
+        return 124
 
 
 if __name__ == "__main__":
