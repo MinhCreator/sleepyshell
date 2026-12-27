@@ -4,13 +4,14 @@ own into the helpers.
 
 Reads the repository's QML, shell and Python files (not the tests and CI helpers, which tests/run.sh and the workflows
 start), checks the shebang of every script, and writes the web mail handler into a throwaway folder to read its Exec
-line. Needs python. Exits 0 when nothing starts Python without -I.
+line. Needs python and git. Exits 0 when nothing starts Python without -I.
 
     python3 tests/python_isolated.py
 """
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -28,8 +29,15 @@ STARTS = [
 
 def main():
     failures = []
-    for path in sorted(ROOT.rglob("*")):
-        name = path.relative_to(ROOT)
+    # only the files Git tracks: a git-ignored script in the project folder is not part of the shell
+    listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True, text=True, check=True).stdout
+    names = [Path(n) for n in listed.split("\0") if n]
+    if not names:
+        sys.exit("python_isolated: Git lists no files")
+    for name in names:
+        path = ROOT / name
+        if not path.is_file():
+            continue
         if name.parts[0] in ("tests", ".github", ".git", "docs") or path.suffix not in (".qml", ".js", ".py", ".sh"):
             continue
         text = path.read_text()
