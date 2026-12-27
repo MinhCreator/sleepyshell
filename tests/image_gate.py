@@ -7,6 +7,7 @@ with the real card, toast and tray. Needs qs, dbus-run-session. Exits 0 when eve
 
     python3 tests/image_gate.py
 """
+import base64
 import gzip
 import json
 import os
@@ -34,6 +35,10 @@ def png(side):
 def svg(inner):
     return (f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
             f'width="8" height="8">{inner}</svg>').encode()
+
+
+def inline(kind, data):
+    return svg(f'<image href="data:image/{kind};base64,{base64.b64encode(data).decode()}"/>')
 
 
 def bomb(ref, tag="g"):
@@ -93,12 +98,22 @@ def script(files, env):
         "entity-space.svgz": gzip.compress(entities(" " * 4000, "<g>&e4;</g>")),
         "entity-attribute.svgz": gzip.compress(entities("x" * 4000, '<rect class="&e4;"/>')),
         "encoding.svg": b'<?xml version="1.0" encoding="utf-7"?>' + svg("<rect/>"),
+        # Qt opens the style sheet that a line above the drawing names
+        "sheet-line.svg": f'<?xml-stylesheet type="text/css" href="{files}/fifo.png"?>'.encode() + svg("<rect/>"),
+        "sheet-inside.svg": svg(f'<?xml-stylesheet type="text/css" href="{files}/fifo.png"?><rect/>'),
+        # Qt looks at the bytes of a picture inside the file as well, not at the type it is given
+        "inline-svg.svg": inline("png", svg(outside)), "inline-svgz.svg": inline("jpeg", gzip.compress(svg(outside))),
+        "inline-comment.svg": inline("png", b"<!--\x89PNG-->" + svg(outside)),
+        "inline-twice.svg": inline("png", png(8)).replace(b'"/></svg>', b"base64," + base64.b64encode(svg(outside)) + b'"/></svg>'),
+        "inline-plain.svg": svg('<image href="data:image/png;,AAAA"/>'),
         "font.svg": svg('<font id="f"><font-face font-family="X"/></font>'),
     }
     passing = {
         "good #.png": png(8), "shape.svg": svg('<defs><rect id="r" width="8" height="8"/></defs><use href="#r"/>'),
         "packed.svgz": gzip.compress(svg("<rect width='8' height='8'/>")),
-        "inline.svg": svg('<image href="data:image/png;base64,AAAA"/><a href="https://example.org"/>'),
+        "inline.svg": inline("png", png(8)).replace(b"</svg>", b'<a href="https://example.org"/></svg>'),
+        "inline-lines.svg": inline("png", png(8)).replace(b"base64,", b"base64,\n  "),
+        "inline-jpeg.svg": inline("jpeg", b"\xff\xd8\xff\xe0rest"),
         "drawn.svg": b'<!DOCTYPE svg [<!ENTITY st "fill:#000">]><svg><rect style="&st;"/></svg>',
         "sheet-gradient.svg": svg('<style>.a{fill:url(#g)}</style><linearGradient id="g"/><rect class="a"/>'),
         "used-often.svg": svg('<g id="r"><rect/></g>' + '<use href="#r"/>' * 500 + '<rect filter="url(#f)"/><filter id="f"/>'),
