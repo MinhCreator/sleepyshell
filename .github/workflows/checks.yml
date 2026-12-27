@@ -44,30 +44,11 @@ jobs:
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Linter ratchet
         run: python3 -I .github/scripts/ratchet.py
-      - name: QML tests
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: /usr/lib/qt6/bin/qmltestrunner -input tests
-      # as a normal user: the test makes a folder read-only, which does not stop root
-      - name: Save failure test
+      # tests/run.sh finds the tests itself. As a normal user: install.sh refuses root, and a read-only folder
+      # does not stop root. The home is outside /tmp: there the settings socket is refused by name.
+      - name: Tests
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: |
-          [[ -f tests/save_failure.py ]] || { echo "tests/save_failure.py is not there: skipped"; exit 0; }
           useradd --system ci
-          setpriv --reuid=ci --regid=ci --clear-groups python3 -I tests/save_failure.py
-      # as a normal user: install.sh refuses root
-      - name: Installer test
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        run: |
-          [[ -f tests/installer_security.py ]] || { echo "tests/installer_security.py is not there: skipped"; exit 0; }
-          id ci >/dev/null 2>&1 || useradd --system ci
-          setpriv --reuid=ci --regid=ci --clear-groups python3 -I tests/installer_security.py
-      # as a normal user, in a folder outside /tmp: there the socket is refused by name
-      - name: Socket folder test
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        run: |
-          [[ -f tests/socket_folder.py ]] || { echo "tests/socket_folder.py is not there: skipped"; exit 0; }
-          id ci >/dev/null 2>&1 || useradd --system ci
-          install -d -o ci -g ci -m 700 /var/lib/socket-test
-          SOCKET_TEST_DIR=/var/lib/socket-test setpriv --reuid=ci --regid=ci --clear-groups python3 -I tests/socket_folder.py
+          install -d -o ci -g ci -m 700 /var/lib/ci
+          HOME=/var/lib/ci SOCKET_TEST_DIR=/var/lib/ci setpriv --reuid=ci --regid=ci --clear-groups tests/run.sh
