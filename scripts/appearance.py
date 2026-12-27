@@ -28,7 +28,7 @@ matugen (or theme.py --preset) renders from ../templates/folders. With the optio
 overlay; off, it is the chosen theme itself.
 
 Every outside program is a name in BIN, which APPEARANCE_GSETTINGS and APPEARANCE_FCLIST can point
-elsewhere (the test kit's fakes); HOME can point at a test folder, APPEARANCE_ICON_DIRS (colon separated) replaces
+elsewhere (at fakes, for a test); HOME can point at a test folder, APPEARANCE_ICON_DIRS (colon separated) replaces
 the three icon folders and APPEARANCE_CACHE the cache folder.
 """
 import datetime

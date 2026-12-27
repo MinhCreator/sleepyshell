@@ -321,7 +321,6 @@ everything else works.
 | uwsm (optional) | Log out from the session menu |
 | walker with its elephant service (optional) | The clipboard button (walker's clipboard mode; hidden without walker) |
 | khal (optional) | The calendar popup and the Calendar tool (hidden without it) |
-| pciutils (optional) | GPU names in the System tab instead of PCI ids |
 | pwvucontrol, hyprpicker (optional) | The Audio mixer tool, and the Colour picker tool once switched on |
 | wtype (optional) | The on-screen keyboard (the Keyboard tool, once switched on) |
 | A terminal, file manager, editor and browser (optional) | Your own choice, set in the Apps tab (the installer offers kitty, the tab's default terminal); the file manager (a terminal one such as Yazi works) opens Show in folder for screenshots. A missing one is reported, never assumed |
@@ -337,7 +336,9 @@ git clone https://github.com/nninkovic95/sleepyshell ~/dev/sleepyshell
 ```
 
 1. **Pick the parts.** Each optional dependency from [Dependencies](#dependencies) is a part with a line saying
-   what it enables, and all of them start picked. The shell, Quickshell, JetBrainsMono Nerd Font, Python 3 and
+   what it enables. Audio, network, screenshots and the system tools start picked, and so does any part whose
+   packages you have already; the rest is off until you pick it. Without the idle timers (hypridle) the screen
+   never locks by itself. The shell, Quickshell, JetBrainsMono Nerd Font, Python 3 and
    polkit are always installed, and the clocks' font IBM 3270 when it is missing: no Arch package has it, so it
    comes from the 3270font project's release on GitHub, checked against a fixed SHA-256.
 2. **Answer the questions.** On plain Arch, paru, walker, elephant and pwvucontrol come from the AUR; without
@@ -393,8 +394,9 @@ hl.bind(mainMod .. " + slash", hl.dsp.event("sleepyshell:keybinds"))
 ```
 
 `sleepyshell:toggle:<name>` opens any popup: `clock`, `audio`, `network`, `privacy`, `wallpaper`, `sysinfo`,
-`updates`, `notifications`, `settings`, `session`, `calendar`, `keyboard`; the popup of a hidden widget stays closed. `sleepyshell:keybinds` opens and closes the
-Keybinds window. Lid switches send `sleepyshell:lid:closed` and `sleepyshell:lid:open`; hypridle sends
+`updates`, `notifications`, `settings`, `session`, `calendar`, `keyboard`; the dropdown of a hidden widget stays
+closed. `sleepyshell:keybinds` opens and closes the Keybinds window. Lid switches send
+`sleepyshell:lid:closed` and `sleepyshell:lid:open`; hypridle sends
 `sleepyshell:dim` and `sleepyshell:undim`. `sleepyshell:keys` and `sleepyshell:clicks` switch the keybind overlay
 and the click circles.
 
@@ -494,11 +496,12 @@ sleepyshell/
 
 - Edit a file; Quickshell reloads the bar. Sleepysettings, Sleepylock and the Keybinds window are separate
   processes, so editing their files never touches the bar.
-- Branches: work happens on `dev`; `main` is what users get. Paths listed in `.github/dev-only` would exist only
-  on `dev` and never reach `main`; the list holds only a placeholder at the moment. `tools/merge-dev.sh` is the
-  only way between the two: it merges `dev` into `main` without the listed paths, and first brings any commit
-  made straight on `main` back into `dev`. A plain `git merge` between the branches could carry listed paths
-  into `main` or delete them from `dev`, so the hooks refuse it. Enable them once per clone:
+- Branches: work happens on `dev`; `main` is what users get. Features reach `dev` through a pull request, and
+  `dev` reaches `main` through a pull request merged with a merge commit, never squashed; GitHub refuses a
+  direct push to `main`. Paths listed in `.github/dev-only` must never reach `main`; the list holds only a placeholder at
+  the moment. A pull request does not leave them out. `tools/merge-dev.sh` does, but GitHub refuses its `--push`.
+  A plain `git merge` between the branches could carry listed paths into `main` or delete them from `dev`, so the
+  hooks refuse it. Enable them once per clone:
   ```sh
   git config core.hooksPath .github/hooks
   git config branch.main.mergeoptions --no-ff

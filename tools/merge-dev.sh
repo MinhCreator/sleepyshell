@@ -12,6 +12,8 @@
 #      dev-only paths, committed with parents (main, dev). It is built, not merged, so it cannot conflict,
 #      and repeated merges never accumulate anything.
 # A plain "git merge main" on dev would delete the dev-only paths from dev; use this script instead.
+# On GitHub, `dev` reaches `main` through a pull request with a merge commit:
+# GitHub refuses this script's --push.
 set -euo pipefail
 
 DRY=0 PUSH=0 FETCH=1

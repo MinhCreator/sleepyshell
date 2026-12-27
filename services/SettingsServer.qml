@@ -16,9 +16,11 @@ import qs.services
 //                   {type: "chime"}   the Play button of the urgent sound: the bar plays it with the staged
 //                                     values, through its own connection to the audio server
 //   bar to window   {type: "committed", keys: [...]}   the written keys are on disk
-//                   {type: "refused", keys: [...], key: "...", why: "unknown"|"kind"}   a commit with a key the bar does
-//                                     not know or a value of the wrong kind: none of its keys was written. A window
-//                                     that predates it ignores it as an unknown message, as before (no answer).
+//                   {type: "refused", keys: [...], key: "...", why: "unknown"|"kind"|"write"}   none of these keys was
+//                                     written: a commit with a key the bar does not know or a value of the wrong kind,
+//                                     or ("write", key "") a file the bar could not write; then `keys` has one entry per
+//                                     commit, as `committed` does. A window that predates "write" says the bar refused
+//                                     the settings sent; one that predates the message ignores it (no answer).
 //                   {type: "close"}   toggle while the window is up: it closes (asking about unapplied changes first)
 //                   {type: "show"}    toggle while it is up but hidden: it shows again
 //                   {type: "tab", name: "power"}   open this tab (the battery widget); sent after "show"
@@ -219,11 +221,14 @@ QtObject {
         }
     }
 
-    // a commit is on disk (also the bell's do-not-disturb switch, which the window may ignore)
+    // a commit is on disk, or could not be written (also the bell's do-not-disturb switch, which the window may ignore)
     readonly property Connections ack: Connections {
         target: Settings
         function onCommitted(keys) {
             root.send({ type: "committed", keys: keys });
+        }
+        function onWriteFailed(keys) {
+            root.send({ type: "refused", keys: keys, key: "", why: "write" });
         }
     }
 }

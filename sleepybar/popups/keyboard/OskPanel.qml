@@ -182,6 +182,7 @@ PanelWindow {
         font.bold: root.capBold
         font.pixelSize: 100
     }
+    // a binding does not watch what advanceWidth() reads: reading the family too measures again when the font changes
     function fitPx(text, px, room) {
         const w = capMetrics.font.family !== "" ? capMetrics.advanceWidth(text) : 0;
         return w > 0 && room > 0 ? Math.max(1, Math.min(px, Math.floor(100 * room / w))) : px;

@@ -231,7 +231,7 @@ Singleton {
     // ---- the verdict for one file ----
     // the detail behind a notice's "!": a sentence or two in plain words, then the path on a muted line of its own
     function tipOf(sentences, path) {
-        return sentences + "<br><font color='" + Theme.fgMuted + "'>" + String(path).replace(/</g, "&lt;") + "</font>";
+        return sentences + "<br><font color='" + Theme.fgMuted + "'>" + root.esc(path) + "</font>";
     }
 
     function make(id, kind, grey, text, tip, extra) {
@@ -267,7 +267,7 @@ Singleton {
     }
 
     function b(s) {
-        return "<b>" + String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;") + "</b>";
+        return "<b>" + root.esc(s) + "</b>";
     }
 
     function problem(id) {
@@ -293,7 +293,7 @@ Singleton {
                 const copy = Settings.brokenCopy !== "" ? root.base(Settings.brokenCopy) : "sleepysettings.toml.broken";
                 const at = Settings.brokenLine > 0 ? " on line " + Settings.brokenLine + (Settings.brokenLineText.trim() !== "" ? " (" + root.b(Settings.brokenLineText.trim()) + ")" : "") : "";
                 return root.make(id, "damaged", false, "The " + ab.name.toLowerCase() + " (" + file + ") has a mistake" + at + ", so your last working settings are used. Open it to fix the mistake (a copy was kept as " + root.b(copy) + ").",
-                    root.tipOf("Sleepysettings can't read the file you saved your settings in" + (Settings.brokenWhy !== "" ? ": " + String(Settings.brokenWhy).replace(/&/g, "&amp;").replace(/</g, "&lt;") : "") + ". It keeps using your last working settings and leaves the file alone until you fix it.", shown),
+                    root.tipOf("Sleepysettings can't read the file you saved your settings in" + (Settings.brokenWhy !== "" ? ": " + root.esc(Settings.brokenWhy) : "") + ". It keeps using your last working settings and leaves the file alone until you fix it.", shown),
                     { action: "openSettings", actionText: "Open settings file" });
             }
             if (Settings.saveError !== "" || (r && r.exists && !r.writable) || (r && !r.exists && !r.creatable))
@@ -358,7 +358,7 @@ Singleton {
             const needed = id === "custombinds" ? Keybinds.custom.length > 0 : true;
             if (HyprConfig.ok && !HyprConfig.isLoaded(path) && needed)
                 return root.make(id, "notLoaded", !own, "Hyprland doesn't load " + file + " yet, so " + root.unloaded[id] + ". Set up adds it.",
-                    root.tipOf("Hyprland only reads the files its main config lists. Set up adds the line " + root.requireLine(path) + " to " + root.b(main) + " after you confirm, and keeps a backup. You can add it yourself instead.", shown),
+                    root.tipOf("Hyprland only reads the files its main config lists. Set up adds the line " + root.esc(root.requireLine(path)) + " to " + root.b(main) + " after you confirm, and keeps a backup. You can add it yourself instead.", shown),
                     { requireLine: root.requireLine(path), action: "setup", actionText: "Set up" });
         }
         return null;

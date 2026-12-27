@@ -17,7 +17,7 @@ Section {
     required property var host
     // test hook, never set by the window: a list of { name, model } in place of the connected screens
     property var screensOverride: null
-    readonly property var screens: ms.screensOverride ?? Array.from(Quickshell.screens).filter(s => !String(s.name).startsWith("sleepytest"))  // not the test kit's virtual monitors
+    readonly property var screens: ms.screensOverride ?? Array.from(Quickshell.screens).filter(s => !String(s.name).startsWith("sleepytest"))  // not the "sleepytest…" virtual monitors used for testing
     readonly property var names: ms.screens.map(s => s.name)
     readonly property bool several: ms.screens.length > 1
     // the stored name when it is connected, else the first screen (what MonitorPolicy does too)

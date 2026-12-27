@@ -11,7 +11,7 @@
 # else is refused before a question is asked. Run it as your user from a terminal inside Hyprland; it asks for sudo only
 # for pacman, for the system services you say yes to and for the i2c-dev module file.
 #
-# What it does, in order: checks the system, lets you pick the optional parts (all picked to start with), asks about
+# What it does, in order: checks the system, lets you pick the optional parts (a few picked to start with), asks about
 # AUR packages when there is no AUR helper, about each system service and about every file of yours it would change,
 # shows a summary of everything it will do, and only after a yes installs the packages and sets the shell up: the link
 # ~/.config/quickshell/sleepyshell to this clone, the default settings, a Hyprland module of its own
@@ -283,32 +283,41 @@ page() {
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
-# The parts. Each: id|label|what it enables|packages. "core" is always installed.
+# The parts. Each: id|label|what it enables|packages|on. "core" is always installed. "on" starts picked; the others start
+# picked only when all their packages are installed already (preset_parts), so a second run keeps what is in use.
+# Not listed: systemd, util-linux, glib2 and pciutils, which Arch's "base" brings.
 COMPONENTS=(
-    "core|Sleepy Shell|Always installed: Quickshell, the Nerd Font for text and icons, Python 3, polkit for the password prompt, and the clocks' font IBM 3270 (from its own project; see the summary).|quickshell ttf-jetbrains-mono-nerd python polkit"
+    "core|Sleepy Shell|Always installed: Quickshell, the Nerd Font for text and icons, Python 3, polkit for the password prompt, and the clocks' font IBM 3270 (from its own project; see the summary).|quickshell ttf-jetbrains-mono-nerd python polkit|on"
     "theme|Wallpaper theming|Colours from your wallpaper, the wallpaper picker and Shuffle colours.|matugen imagemagick awww"
-    "idle|Idle timers|Dim, lock and sleep after a while.|hypridle"
-    "audio|Audio|The audio pill and panels, and the microphone, camera and screen-share indicators.|pipewire wireplumber"
-    "network|Network|The network widget and the Wi-Fi tile.|networkmanager"
+    "idle|Idle timers|Dim, lock and sleep after a while. Without it the screen never locks by itself.|hypridle"
+    "audio|Audio|The audio pill and panels, and the microphone, camera and screen-share indicators.|pipewire wireplumber|on"
+    "network|Network|The network widget and the Wi-Fi tile.|networkmanager|on"
     "bluetooth|Bluetooth|The Bluetooth tile and widget.|bluez"
     "updates|Package updates|The updates widget and Update now.|paru fakeroot"
-    "screenshots|Screenshots|Hyprshot takes them (Print: an area of the screen); the shell shows each one in its notification, and a click copies it.|hyprshot wl-clipboard"
+    "screenshots|Screenshots|Hyprshot takes them (Print: an area of the screen); the shell shows each one in its notification, and a click copies it.|hyprshot wl-clipboard|on"
     "battery|Battery|The battery widget, low battery warnings and the battery details in the Power tab (laptops).|upower"
     "power|Power profiles|The power profile tile and a profile per power source.|power-profiles-daemon"
-    "system|System tools|Backlight slider, lid and session actions, default apps, icon theme and font, test notifications.|systemd util-linux glib2 xdg-utils fontconfig libnotify"
+    "system|System tools|Default apps and opening links, the font list, test notifications and battery warnings.|xdg-utils fontconfig libnotify|on"
     "logout|Log out|Log out from the session menu.|uwsm"
     "walker|Clipboard button|The clipboard button (walker's clipboard mode).|walker elephant elephant-clipboard"
     "calendar|Calendar|The calendar popup and the Calendar tool.|khal"
-    "gpu|GPU names|GPU names in the System tab instead of PCI ids.|pciutils"
     "apps|Mixer and colour picker|The Audio mixer tool and the Colour picker tool.|pwvucontrol hyprpicker"
     "terminal|Terminal|kitty, the terminal the shell opens for Update now, a new calendar event and the network settings. Untick it if you use another terminal, and pick yours in Sleepysettings' Apps tab.|kitty"
 )
 NC=${#COMPONENTS[@]}
 C_ID=() C_LABEL=() C_DESC=() C_PKGS=() C_ON=()
 for ((i = 0; i < NC; i++)); do
-    IFS='|' read -r id label desc pkgs <<<"${COMPONENTS[i]}"
-    C_ID+=("$id") C_LABEL+=("$label") C_DESC+=("$desc") C_PKGS+=("$pkgs") C_ON+=(1)
+    IFS='|' read -r id label desc pkgs on <<<"${COMPONENTS[i]}"
+    C_ID+=("$id") C_LABEL+=("$label") C_DESC+=("$desc") C_PKGS+=("$pkgs") C_ON+=("$([ "$on" = on ] && echo 1 || echo 0)")
 done
+# after refresh_packages: a part with every package installed starts picked
+preset_parts() {
+    local i p
+    for ((i = 0; i < NC; i++)); do
+        for p in ${C_PKGS[i]}; do [ -n "${MISSING[$p]:-}" ] && continue 2; done
+        C_ON[i]=1
+    done
+}
 picked() {
     local i
     for ((i = 0; i < NC; i++)); do [ "${C_ID[i]}" = "$1" ] && [ "${C_ON[i]}" = 1 ] && return 0; done
@@ -354,7 +363,7 @@ picker() {
         local ans n
         while :; do
             printf '\n== %s ==\n' "$SCREEN"
-            printf 'Everything is picked to start with. Each part enables one feature; without it, that feature is greyed out or hidden.\n\n'
+            printf 'The basics, and what you have already, are picked to start with. Each part enables one feature; without it, that feature is greyed out or hidden.\n\n'
             for ((i = 0; i < NC; i++)); do
                 local mark="[x]"
                 [ "${C_ON[i]}" = 0 ] && mark="[ ]"
@@ -408,7 +417,7 @@ picker() {
             break
         done
         out="$ESC[H$ESC[2J$S_R$(printf '%-*.*s' "$COLS" "$COLS" " Sleepy Shell installer: $SCREEN ")$S_N"$'\n'
-        out+="$S_D  All parts start picked. Without a part its feature is greyed out or hidden; the rest works.$S_N"$'\n'
+        out+="$S_D  The basics start picked. Without a part its feature is greyed out or hidden; the rest works.$S_N"$'\n'
         used=0
         for ((i = top; i < NC; i++)); do
             [ $((used + H[i])) -le "$avail" ] || break
@@ -523,6 +532,7 @@ main() {
     fi
 
     refresh_packages
+    preset_parts
     picker || return 1
 
     # packages, by source

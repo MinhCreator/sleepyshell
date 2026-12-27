@@ -7,7 +7,7 @@
 # above every key), with every value at its schema default and without the notes that describe this machine (a
 # missing program, no battery), so the file is the same on every machine. The output is data/default-settings.toml
 # of TREE (default: the folder this script belongs to); install.sh copies it into place when there is no settings file.
-# --check writes nothing and exits 1 when the file is out of date (the test kit runs it, inside its sandbox).
+# --check writes nothing and exits 1 when the file is out of date.
 # Runs Quickshell offscreen on a scratch copy without any settings file; it reads nothing of the user's.
 set -euo pipefail
 

@@ -204,7 +204,7 @@ Singleton {
             const mm = v.match(/^(\d+)x(\d+)@([\d.]+)$/);
             return mm ? [Number(mm[1]) * Number(mm[2]), Number(mm[3])] : [0, 0];
         };
-        // the test kit's virtual monitors ("sleepytest…") are left out of the Display tab
+        // virtual monitors named "sleepytest…" are for testing: left out of the Display tab
         monitors = list.filter(m => !String(m.name).startsWith("sleepytest")).map(m => {
             const modes = [];
             for (const s of m.availableModes ?? []) {
@@ -242,7 +242,7 @@ Singleton {
     }
     property string hdrAsked: ""
     readonly property string edidScript: Quickshell.shellPath("scripts/edid.py")
-    // the test kit points the script at fixture EDIDs
+    // extra arguments for the script; a test copy can put --root DIR here to read fixture EDIDs
     readonly property var edidArgs: []
 
     // ---- writing ------------------------------------------------------------------------------

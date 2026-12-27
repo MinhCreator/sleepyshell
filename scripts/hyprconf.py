@@ -1658,7 +1658,7 @@ def export_binds(path_arg, replace, text):
 
 
 def is_test_rule(r):
-    """A rule of the test kit's virtual monitor ("sleepytest…"), left out of what the Apps tab shows."""
+    """A rule of a test's virtual monitor ("sleepytest…") or sandbox, left out of what the Apps tab shows."""
     vals = [str(r.get("workspace", "")), str(r.get("name", ""))] + [str(v) for v in (r.get("rules") or {}).values()]
     return any("sleepytest" in v for v in vals) or "(sandbox)" in str(r.get("match", ""))
 
@@ -1700,7 +1700,7 @@ def programs(root_arg=None):
     if main_file is None:
         return out
     d = discover_lua(main_file, folder) if fmt == "lua" else discover_conf(main_file, folder)
-    # the test kit's virtual monitor and its rules are not the user's (sleepyshell-tests)
+    # a test's virtual monitor and its rules are not the user's
     out["workspaceRules"] = [r for r in d.workspace_rules if not is_test_rule(r)]
     out["workspaceApps"] = workspace_apps(d)
     if fmt != "lua":

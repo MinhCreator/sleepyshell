@@ -4,7 +4,7 @@
   edid.py hdr [--root DIR] [OUTPUT...]    one JSON object: { "<output>": { "hdr": bool, "pq": bool, "hlg": bool, "maxNits": number|null } }
                                           for each named output (all connectors found when none is named)
 
-The EDID is /sys/class/drm/card*-<OUTPUT>/edid (DIR replaces /sys/class/drm; the test kit points it at fixtures). HDR is advertised by the
+The EDID is /sys/class/drm/card*-<OUTPUT>/edid (DIR replaces /sys/class/drm, for example with test fixtures). HDR is advertised by the
 CTA-861 extension block (tag 0x02): its data block collection holds, as an extended block (tag 7) with extended tag 6, the "HDR static
 metadata data block": its first payload byte lists the supported EOTFs, bit 0 traditional SDR gamma, bit 1 traditional HDR gamma, bit 2 SMPTE
 ST 2084 (PQ, what HDR10 uses), bit 3 hybrid log-gamma (CTA-861-G, section 7.5.13). `hdr` is true when the PQ bit is set. An output whose file

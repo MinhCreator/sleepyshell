@@ -20,7 +20,7 @@ Singleton {
     property var mockSettings: null
     property string mockFocused: ""
 
-    // the test kit's virtual monitors ("sleepytest…", sleepyshell-tests) are not the user's: no bar there, not listed
+    // virtual monitors named "sleepytest…" are for testing, not the user's: no bar there, not listed
     readonly property var screenList: Array.from(root.mockScreens ?? Quickshell.screens).filter(s => !String(s.name).startsWith("sleepytest"))
     readonly property var names: root.screenList.map(s => s.name)
 

@@ -34,7 +34,8 @@ Item {
     readonly property string needsText: Deps.needs([Keybinds.editorProgram])
     readonly property bool available: fl.needsText === ""
     readonly property bool hovered: pathMouse.containsMouse
-    readonly property bool canReveal: Deps.has(Keybinds.openerProgram)
+    readonly property string openerNeeds: Deps.needs([Keybinds.openerProgram])
+    readonly property bool canReveal: fl.openerNeeds === ""
     // what the path area says now: the name, or "Copied" for a moment after a click (the tests read it)
     readonly property string shownText: fl.copied ? "Copied" : fl.path.slice(fl.cut)
     Layout.fillWidth: true
@@ -42,6 +43,11 @@ Item {
     implicitHeight: 20
     // above its neighbours while lifted, so the shadow is not covered
     z: chip.z
+
+    // a tip is markup: a name from outside goes in through esc()
+    function esc(s) {
+        return FileChecks.esc(s);
+    }
 
     // the same actions the icons run (the tests call them too)
     function open() {
@@ -159,7 +165,7 @@ Item {
             FileAction {
                 objectName: "editAction"
                 glyph: 0xF11E7
-                tip: fl.available ? "Open in editor" : fl.needsText
+                tip: fl.available ? "Open in editor" : fl.esc(fl.needsText)
                 tooltip: fl.tooltip
                 enabled: fl.available
                 onActivated: fl.open()
@@ -168,7 +174,7 @@ Item {
             FileAction {
                 objectName: "revealAction"
                 glyph: 0xF0DCF
-                tip: fl.canReveal ? "Show in file manager" : Deps.needs([Keybinds.openerProgram])
+                tip: fl.canReveal ? "Show in file manager" : fl.esc(fl.openerNeeds)
                 tooltip: fl.tooltip
                 enabled: fl.canReveal
                 onActivated: fl.reveal()

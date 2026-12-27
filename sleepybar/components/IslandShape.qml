@@ -12,7 +12,7 @@ import QtQuick.Shapes
 // that disappears, a column of zero width or a side as deep as the middle are the same path with other values: the
 // element list never changes and no second drawing is needed. A zero-width column must take a neighbour's depth.
 //
-// Imports only QtQuick and QtQuick.Shapes, so the outline can be tested on its own (tests/bar/islandshape.test.sh).
+// Imports only QtQuick and QtQuick.Shapes, so the outline can be tested on its own.
 //   radius     the island radius: the outer top fillets toward the screen edge and the outer bottom corners
 //   fillItem   what fills the path: a texture provider the size of this shape (the island's content, its backdrop
 //              included); with no fillTransform it is drawn in this shape's own coordinates
