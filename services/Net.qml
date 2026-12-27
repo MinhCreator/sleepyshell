@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Networking
+import "NotifText.js" as NotifText
 
 // Network state through Quickshell's NetworkManager backend; NetworkManager's scan list is read directly only for
 // the Wi-Fi link rate, and only while the network dropdown is open.
@@ -24,7 +25,7 @@ Singleton {
     readonly property bool portal: online && Networking.connectivity === NetworkConnectivity.Portal
     readonly property bool noInternet: online && (portal || Networking.connectivity === NetworkConnectivity.Limited || Networking.connectivity === NetworkConnectivity.None)
 
-    readonly property string label: (wiredUp ? "Wired" : wifiUp ? (active?.name ?? "Wi-Fi") : !wifi ? "No Wi-Fi adapter" : wifiEnabled ? "Not connected" : "Wi-Fi off") + (portal ? " · Sign-in needed" : noInternet ? " · No internet" : "")
+    readonly property string label: (wiredUp ? "Wired" : wifiUp ? NotifText.name(active?.name ?? "Wi-Fi") : !wifi ? "No Wi-Fi adapter" : wifiEnabled ? "Not connected" : "Wi-Fi off") + (portal ? " · Sign-in needed" : noInternet ? " · No internet" : "")
 
     // connected first, then saved, then by signal in three coarse bands (a raw strength sort
     // reordered the rows on every scan tick, under the pointer), then by name

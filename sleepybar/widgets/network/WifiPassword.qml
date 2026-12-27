@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import qs
 import qs.components
+import "../../../services/NotifText.js" as NotifText
 
 // Inline password prompt under the row of a Wi-Fi network that needs one. WifiList owns the state:
 // it opens this row for its `pending` network, makes the connect call and supplies the error text.
@@ -82,7 +83,7 @@ ColumnLayout {
                     width: parent.width
                     visible: field.text === ""
                     elide: Text.ElideRight
-                    text: "Password for " + root.name
+                    text: "Password for " + NotifText.name(root.name)
                     textFormat: Text.PlainText   // network name (review 4)
                     font.family: Theme.font
                     font.pixelSize: Theme.fontSize
