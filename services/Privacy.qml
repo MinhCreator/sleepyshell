@@ -10,6 +10,8 @@ import Quickshell.Services.Pipewire
 // Microphone: Stream/Input/Audio clients, minus Easy Effects' own nodes (it sits between the hardware
 // mic and every app), level meters (stream.monitor, "monitor" or "peak detect" media names, cava),
 // captures of a sink's monitor (stream.capture.sink) and streams whose audio object is muted.
+// All but the mute are what the program says of itself, so a recorder can hide this way (SECURITY.md): a real
+// meter records the microphone as a recorder does, and nothing PipeWire knows tells the two apart.
 //
 // Camera and screen share are both Stream/Input/Video. Following DankMaterialShell's PrivacyService, a
 // stream with media.role "Screen" is a screen share and a not-live one (stream.is-live "false") is ignored.

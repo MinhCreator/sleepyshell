@@ -1570,7 +1570,7 @@ def add_keyreport(expect, root_arg=None):
 # the first line of the file of keybinds added in Sleepysettings, and the header a file gets when the user lets
 # Sleepysettings manage a file it did not create (Keybinds.qml writes the same two lines into a new file)
 BINDS_MARK = "-- Keybinds added in Sleepysettings"
-BINDS_HEADER = ('-- Keybinds added in Sleepysettings: managed by Sleepysettings (Keybinds tab), loaded by require("modules.sleepybinds")\n'
+BINDS_HEADER = ('-- Keybinds added in Sleepysettings: managed by Sleepysettings (Keybinds tab), loaded by its require line\n'
                 "-- in hyprland.lua. The tab deletes the line of a removed bind and appends added ones; the rest is left alone.\n\n")
 
 

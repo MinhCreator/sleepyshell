@@ -6,7 +6,7 @@ import qs.services
 
 // Month calendar with khal's events. A normal floating toplevel window (xdg toplevel, class
 // org.quickshell, title "Calendar"), like the settings window, so Hyprland's own window rules draw its
-// border, rounding, shadow, blur and open / close animation and place it (the rule in windowrules.lua matches
+// border, rounding, shadow, blur and open / close animation and place it (the window rule matches
 // class and title). The window only paints the panel fill and keeps an inner padding (CalendarView's); the
 // size it opens at is the view's default size for the focused monitor. Popouts bookkeeping with no bar
 // (`bar: null`: Popouts.toggle falls back to this one instance).

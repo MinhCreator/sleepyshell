@@ -8,7 +8,7 @@ import qs.sleepysettings.components
 import "WindowFit.js" as WindowFit
 
 // Settings window: a normal toplevel window (not a bar layer surface), so Hyprland's window rules
-// decide where it goes; the rule in windowrules.lua floats and centres it by class and title.
+// decide where it goes; a window rule floats and centres it by class and title.
 // It runs as its own Quickshell instance (sleepysettings.qml in the bar's folder,
 // `qs -p ~/.config/quickshell/sleepyshell/sleepysettings.qml`), launched by the bar from the control centre's
 // "Settings" entry or `qs -c sleepyshell ipc call sleepybar toggle settings`, and from the launcher through

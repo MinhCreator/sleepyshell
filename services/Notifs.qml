@@ -6,6 +6,7 @@ import Quickshell.Io
 import Quickshell.Services.Notifications
 import "Lua.js" as Lua
 import "LocalImage.js" as LocalImage
+import "NotifText.js" as NotifText
 import qs.services
 
 // The bar is the notification daemon; it replaced swaync. Notifications arrive here, stay in `list` until dismissed, and new ones pop
@@ -146,6 +147,7 @@ Singleton {
             root.capHistory(n);
             // kept ones too: an update to one after a reload pops it like any other
             root.watchReplace(n);
+            root.refreshImages(n);
             if (n.lastGeneration)
                 return;
             const urgent = root.pop(n);
@@ -175,6 +177,12 @@ Singleton {
             popups = popups.filter(p => isUrgent(p));
     }
 
+    // a new or updated notification may name a path seen before whose content has changed
+    function refreshImages(n) {
+        for (const s of [String(n.image ?? ""), String(n.appIcon ?? "")])
+            ImageGate.refresh(root.localIcon(s.replace(/^image:\/\/icon\//, "")));
+    }
+
     // replaces_id: an app that updates its notification (a download's progress, a chat's new message) sends
     // it again with the old id. The server then updates the same object and does not hand it to
     // onNotification again, so it showed no toast, and one still up timed out on its first timer. A change
@@ -190,12 +198,16 @@ Singleton {
         };
         for (const s of [n.summaryChanged, n.bodyChanged, n.imageChanged, n.appIconChanged, n.hintsChanged, n.actionsChanged, n.urgencyChanged])
             s.connect(f);
+        // an update may name another reader of a secret, or none
+        for (const s of [n.appNameChanged, n.bodyChanged])
+            s.connect(() => root.noteCaller(n, true));
     }
     function flushReplaced() {
         const all = server.trackedNotifications.values;
         const queue = root.replacedQueue.filter(n => all.includes(n));
         root.replacedQueue = [];
         for (const n of queue) {
+            root.refreshImages(n);
             root.times[n.id] = Date.now();
             root.pop(n);
             root.replaced(n);
@@ -231,16 +243,7 @@ Singleton {
 
     function forget(n) {
         delete root.times[n.id];
-        if (root.callers[n.id] !== undefined) {
-            const rest = Object.assign({}, root.callers);
-            delete rest[n.id];
-            root.callers = rest;
-        }
-        if (root.callerPending[n.id] !== undefined) {
-            const waiting = Object.assign({}, root.callerPending);
-            delete waiting[n.id];
-            root.callerPending = waiting;
-        }
+        root.dropCaller(n.id);
         root.popups = root.popups.filter(p => p !== n);
         // the last card of a Clear all gone: the clear is over, though newer ones may still be listed
         if (root.clearing && root.clearSet.includes(n)) {
@@ -317,7 +320,7 @@ Singleton {
     function openImage(n) {
         const path = imagePath(n);
         if (path)
-            DefaultApps.openUrl(path);
+            DefaultApps.openImage(path);
     }
 
     // a file:// URL for an absolute local path, else ""
@@ -336,13 +339,16 @@ Singleton {
             return LocalImage.fileUrl(s);
         if (s.startsWith("file:"))
             return LocalImage.fromFileUrl(s);
-        if (s.includes(":") || s.includes("?"))
+        // a theme icon's name has no slash: "../.." would walk out of the theme to a file of the sender's
+        // choosing, which the lookup itself opens
+        if (s.includes(":") || s.includes("?") || s.includes("/"))
             return "";
         return Quickshell.iconPath(s, true);
     }
 
     // The icons a card can show, best first, each a local source: the notification's image, then
-    // the app's icon. The card moves to the next when one fails to load, and shows the bell when
+    // the app's icon. A file among them is the checked copy (ImageGate); while one is being checked the
+    // list ends there with null, so nothing worse shows for that moment. The card moves to the next when one fails to load, and shows the bell when
     // none is left. Quickshell hands the image over as image data ("image://qsimage/…"), a file:
     // URL, or "image://icon/" + whatever the app sent as its image path; a path there loads as a
     // file (through the icon theme it warned "Could not load icon … at size QSize(2, 2)" for every
@@ -363,7 +369,17 @@ Singleton {
         else
             out.push(LocalImage.only(img));
         out.push(localIcon(n.appIcon));
-        return out.filter((s, i) => s !== "" && LocalImage.isLocal(s) && out.indexOf(s) === i);
+        const shown = [];
+        for (const s of out.filter((s, i) => s !== "" && LocalImage.isLocal(s) && out.indexOf(s) === i)) {
+            const ok = ImageGate.url(s);
+            if (ok === null) {
+                shown.push(null);
+                break;
+            }
+            if (ok !== "")
+                shown.push(ok);
+        }
+        return shown;
     }
 
     function iconUrl(n) {
@@ -404,8 +420,9 @@ Singleton {
             }
         };
         // only an image file: the app names these paths, and xdg-open would hand a .desktop or
-        // script file to its handler just the same (review 4)
-        const isImage = x => x.startsWith("/") && /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(x);
+        // script file to its handler just the same (review 4). No control characters: a decoded %00 would
+        // end the name early for whatever opens it, before the extension this looked at
+        const isImage = x => x.startsWith("/") && !/[\x00-\x1f\x7f]/.test(x) && /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(x);
         return [n.image, n.appIcon, hint].map(local).find(isImage) ?? "";
     }
 
@@ -420,7 +437,7 @@ Singleton {
     // The app name shown on a card: empty for notify-send, which sends its own name when a script does not pass
     // one (-a), and that name tells the reader nothing about who sent it
     function appLabel(n) {
-        const a = n?.appName ?? "";
+        const a = NotifText.name(n?.appName);
         return a.toLowerCase() === "notify-send" ? "" : a;
     }
 
@@ -428,7 +445,18 @@ Singleton {
     // KeePassXC stays on the small line (appLabel).
     function titleOf(n) {
         const caller = n ? root.callers[n.id] : undefined;
-        return caller ? caller.label : (n?.summary ?? "");
+        return NotifText.title(caller ? caller.label : n?.summary);
+    }
+
+    // the rest of what a card says (NotifText.js): the app's own strings reach no card any other way
+    function bodyOf(n) {
+        return NotifText.body(n?.body);
+    }
+    function buttonsOf(n) {
+        return NotifText.buttons(n?.actions);
+    }
+    function actionLabel(a) {
+        return NotifText.action(a?.text);
     }
 
     // ---- KeePassXC: which app read the secret ----
@@ -447,7 +475,7 @@ Singleton {
     property var callers: ({})
     // lookups waiting for the one /proc reader, oldest first; capped, the oldest dropped
     property var callerQueue: []
-    // by notification id: the caller's command, for the reader's answer
+    // by notification id: the caller's { cmd, pid }, for the reader's answer
     property var callerPending: ({})
 
     // pure: the command and PID in a KeePassXC notification, { cmd, pid }, else null. The command is cut to
@@ -458,7 +486,8 @@ Singleton {
         // the last one: the caller ends the text, and an entry's name could hold the same words
         const text = String(body ?? "");
         const at = Math.max(text.lastIndexOf("was used by "), text.lastIndexOf("were used by "));
-        const m = at < 0 ? null : /^(?:was|were) used by (.+?)(?: \(PID: (\d{1,10})\))?\s*$/.exec(text.slice(at));
+        // no longer than a path and a PID can be: the pattern takes the square of a long run of spaces
+        const m = at < 0 || text.length - at > 4200 ? null : /^(?:was|were) used by (.+?)(?: \(PID: (\d{1,10})\))?\s*$/.exec(text.slice(at));
         if (!m)
             return null;
         const cmd = m[1].trim().split("/").pop();
@@ -491,14 +520,29 @@ Singleton {
         root.callers = Object.assign({}, root.callers, { [id]: card });
     }
 
+    function dropCaller(id) {
+        if (root.callers[id] !== undefined) {
+            const rest = Object.assign({}, root.callers);
+            delete rest[id];
+            root.callers = rest;
+        }
+        if (root.callerPending[id] !== undefined) {
+            const waiting = Object.assign({}, root.callerPending);
+            delete waiting[id];
+            root.callerPending = waiting;
+        }
+        root.callerQueue = root.callerQueue.filter(job => job.id !== id);
+    }
+
     function noteCaller(n, lookUp) {
+        root.dropCaller(n.id);
         const c = root.keepassCaller(n.appName, n.body);
         if (!c)
             return;
         root.setCaller(n.id, root.callerCard(root.callerApp(c.cmd, [])));
         if (!lookUp || !root.secretHelpers.includes(c.cmd) || c.pid === null || c.pid <= 1)
             return;
-        root.callerPending = Object.assign({}, root.callerPending, { [n.id]: c.cmd });
+        root.callerPending = Object.assign({}, root.callerPending, { [n.id]: { cmd: c.cmd, pid: c.pid } });
         root.callerQueue = root.callerQueue.concat([{ id: n.id, pid: c.pid }]).slice(-8);
         root.nextCaller();
     }
@@ -508,26 +552,27 @@ Singleton {
             return;
         const job = root.callerQueue[0];
         root.callerQueue = root.callerQueue.slice(1);
-        chainReader.command = ["awk", "-v", "id=" + job.id, "-v", "p=" + job.pid, root.chainScript];
+        // the PID comes back with the answer: one for a process looked up before an update is not taken
+        chainReader.command = ["awk", "-v", "id=" + job.id + " " + job.pid, "-v", "p=" + job.pid, root.chainScript];
         chainReader.running = true;
     }
 
-    // The reader's answer: the notification id, then the names from the caller up to 6 processes, one a line
+    // The reader's answer: the notification id and the PID asked for, then the names from the caller up to 6 processes, one a line
     // (/proc escapes a newline in a name). A notification gone meanwhile is ignored.
     function gotChain(text) {
         const lines = String(text).slice(0, 2048).split("\n");
-        const id = Number(lines[0]);
-        const cmd = root.callerPending[id];
-        if (cmd === undefined)
+        const [id, pid] = lines[0].split(" ").map(Number);
+        const asked = root.callerPending[id];
+        if (asked === undefined || asked.pid !== pid)
             return;
         const rest = Object.assign({}, root.callerPending);
         delete rest[id];
         root.callerPending = rest;
         if (root.callers[id] !== undefined)
-            root.setCaller(id, root.callerCard(root.callerApp(cmd, lines.slice(1, 7))));
+            root.setCaller(id, root.callerCard(root.callerApp(asked.cmd, lines.slice(1, 7))));
     }
 
-    // prints id, then Name: of /proc/<p>/status and each parent's, until PID 1, a missing process or 6 names
+    // prints id (and the PID after it), then Name: of /proc/<p>/status and each parent's, until PID 1, a missing process or 6 names
     readonly property string chainScript: 'BEGIN { print id; for (i = 0; i < 6 && p > 1; i++) { f = "/proc/" p "/status"; n = ""; q = 0; ' +
         'while ((getline l < f) > 0) { if (l ~ /^Name:/) { sub(/^Name:[ \\t]*/, "", l); n = l } else if (l ~ /^PPid:/) { sub(/^PPid:[ \\t]*/, "", l); q = l + 0 } } ' +
         'close(f); if (n == "") exit; print n; p = q } }'

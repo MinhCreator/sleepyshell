@@ -6,6 +6,7 @@ import Quickshell.Hyprland
 import Quickshell.Services.Polkit
 import qs
 import qs.components
+import "../../../services/NotifText.js" as NotifText
 
 // The session's polkit agent: the password prompt an app gets when it needs admin rights
 // (pkexec, a disk mount, a package tool), drawn in the bar's style. Only one agent can register per
@@ -26,7 +27,21 @@ Scope {
     readonly property bool asking: flow !== null && flow.isResponseRequired
     // a password was submitted and PAM has not asked again or finished: the check is running
     property bool checking: false
-    onFlowChanged: checking = false
+    // a request can take another's place with the window up: nothing typed for one goes to the next
+    // why the password was refused or is asked again. PAM sends it line by line and the flow holds only the
+    // last one, so they are gathered here until the next try
+    property string reason: ""
+    function addReason() {
+        const line = root.flow?.supplementaryMessage ?? "";
+        if (line !== "")
+            root.reason = (root.reason === "" ? "" : root.reason + "\n") + line;
+    }
+    onFlowChanged: {
+        reason = "";
+        addReason();
+        checking = false;
+        field.text = "";
+    }
     onAskingChanged: if (asking) checking = false
 
     // A check that never ends (a PAM module that hangs) would hold the prompt, and the app behind it, for good: 30 s
@@ -47,6 +62,9 @@ Scope {
 
     Connections {
         target: root.flow
+        function onSupplementaryMessageChanged() {
+            root.addReason();
+        }
         function onAuthenticationFailed() {
             root.shake = true;
         }
@@ -108,6 +126,7 @@ Scope {
                 spacing: 12
 
                 RowLayout {
+                    Layout.fillWidth: true
                     spacing: 10
 
                     Rectangle {
@@ -125,6 +144,7 @@ Scope {
                     }
 
                     ColumnLayout {
+                        Layout.fillWidth: true
                         spacing: 0
 
                         Text {
@@ -137,8 +157,10 @@ Scope {
 
                         Text {
                             visible: text !== ""
-                            text: root.flow ? root.flow.actionId : ""
+                            Layout.fillWidth: true
+                            text: NotifText.name(root.flow?.actionId) // qmllint disable unqualified
                             textFormat: Text.PlainText
+                            elide: Text.ElideMiddle
                             font.family: Theme.font
                             font.pixelSize: Theme.fontSize - 3
                             color: Theme.fgMuted
@@ -148,8 +170,11 @@ Scope {
 
                 Text {
                     Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
-                    text: root.flow ? root.flow.message : ""
+                    // Wrap, not WordWrap: a long path has no space to break at
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 8
+                    elide: Text.ElideRight
+                    text: NotifText.prompt(root.flow?.message) // qmllint disable unqualified
                     // a password prompt must show the message as written, never as markup (review 4)
                     textFormat: Text.PlainText
                     font.family: Theme.font
@@ -203,9 +228,11 @@ Scope {
                 Text {
                     Layout.fillWidth: true
                     visible: text !== ""
-                    wrapMode: Text.WordWrap
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 4
+                    elide: Text.ElideRight
                     textFormat: Text.PlainText   // the helper's text, never markup
-                    text: root.flow ? root.flow.supplementaryMessage : ""
+                    text: NotifText.prompt(root.reason) // qmllint disable unqualified
                     font.family: Theme.font
                     font.pixelSize: Theme.fontSize - 1
                     color: root.flow && root.flow.supplementaryIsError ? Theme.urgentFg : Theme.fgMuted
@@ -236,6 +263,7 @@ Scope {
                         onClicked: {
                             if (root.flow && root.flow.isResponseRequired) {
                                 root.checking = true;
+                                root.reason = "";
                                 root.flow.submit(field.text);
                                 field.text = "";
                             }
