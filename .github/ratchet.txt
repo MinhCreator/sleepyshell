@@ -1,4 +1,6 @@
 # Old linter findings, held by .github/scripts/ratchet.py. Counts only go down: fix, then run it with --shrink.
+# shellcheck counted
+1 SC2148 .github/scripts/devonly.sh
 14 unqualified Theme.qml
 14 unqualified components/BarButton.qml
 4 unqualified components/Glyph.qml
@@ -12,6 +14,15 @@
 8 unqualified components/Toggle.qml
 2 id-shadows-member components/VSlider.qml
 29 unqualified components/VSlider.qml
+14 SC1087 install.sh
+3 SC2015 install.sh
+3 SC2046 install.sh
+4 SC2086 install.sh
+1 SC2128 install.sh
+2 SC2178 install.sh
+18 SC2329 install.sh
+1 SC2337 install.sh
+2 SC3067 scripts/checkupdates.sh
 7 missing-property services/Audio.qml
 1 missing-property services/Battery.qml
 2 missing-property services/Blur.qml
@@ -247,7 +258,7 @@
 2 unresolved-type sleepysettings/components/FileAction.qml
 18 unqualified sleepysettings/components/FileActions.qml
 2 unused-imports sleepysettings/components/FileActions.qml
-29 unqualified sleepysettings/components/FileLine.qml
+28 unqualified sleepysettings/components/FileLine.qml
 41 unqualified sleepysettings/components/FileNotice.qml
 15 required sleepysettings/components/FolderBrowser.qml
 39 unqualified sleepysettings/components/FolderBrowser.qml
@@ -279,6 +290,7 @@
 11 unqualified sleepysettings/components/TextBox.qml
 7 unqualified sleepysettings/components/Tooltip.qml
 4 unqualified tools/default-settings.qml
+1 SC2015 tools/merge-dev.sh
 11 missing-property tools/showoff/Opener.qml
 1 unqualified tools/showoff/Opener.qml
 4 missing-property tools/showoff/Recorder.qml

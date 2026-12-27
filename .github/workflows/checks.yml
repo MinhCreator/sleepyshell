@@ -1,5 +1,6 @@
 # The linter ratchet and the QML tests on each PR into dev or main. No secrets, no API cost.
-# Arch, because the counts in .github/ratchet.txt depend on the qmllint version and the installed QML modules.
+# Arch, because the counts in .github/ratchet.txt depend on the qmllint and shellcheck versions and the
+# installed QML modules.
 # The image and the package snapshot are pinned, so a count only moves when someone moves them: take a newer
 # image tag and digest, set ARCH_SNAPSHOT to the same date, and fix or account for new findings in that PR.
 name: checks
@@ -32,8 +33,8 @@ jobs:
       - name: Install packages
         run: |
           echo "Server=https://archive.archlinux.org/repos/$ARCH_SNAPSHOT/\$repo/os/\$arch" > /etc/pacman.d/mirrorlist
-          pacman -Syyuu --noconfirm --needed git python qt6-declarative quickshell
-          pacman -Q qt6-base qt6-declarative quickshell
+          pacman -Syyuu --noconfirm --needed git python qt6-declarative quickshell shellcheck
+          pacman -Q qt6-base qt6-declarative quickshell shellcheck
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
         with:
