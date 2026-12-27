@@ -134,7 +134,7 @@ settings, which is why it must stay in the private runtime directory: if `XDG_RU
 above, neither end opens the socket; the bar logs one line, Sleepysettings says it has no link to the
 bar and saves the file itself on Apply, without a live preview. The
 lock's flock file has no such fallback: it is used only inside a runtime directory the user owns, and without
-one the lock starts without it rather than not at all.
+one the lock starts without it rather than not at all. A flock file that cannot be opened does not stop the lock either.
 
 **Passwords.** Sleepylock checks the password with PAM directly, using the `login` service, so `pam_faillock`
 counts wrong attempts like a TTY login. PAM is answered with the password as it was when the check started, so
@@ -152,12 +152,17 @@ typing only: no undo (it would bring an erased password back) and no paste, by k
 process does not reload either: files changed in the shell folder while locked take effect at the next lock. It
 listens to logind's `Lock` and `Unlock` only for its own session (it asks logind for the session's object path
 and fails closed until it has it), so another session being unlocked leaves it locked. A flock allows one lock
-process at a time. If the compositor never confirms the lock, a watchdog gives up and the lock exits, so the
-session is then not locked. Killing the lock process by hand leaves the compositor's lock in place; a new lock
+process at a time. If the compositor does not confirm the lock within 8 s, a watchdog gives up and the lock exits with
+an error. Hyprland hides the session as soon as it is asked and confirms within 5 s, so the session can then be hidden
+without a password field: a new lock (SUPER+L) takes it over. Killing the lock process by hand leaves the compositor's lock in place; a new lock
 process can take it over, and `loginctl unlock-session` from a TTY is the supported way out. When hypridle runs
 as a systemd service, its `lock_cmd` starts the lock in a systemd scope of its own (`systemd-run --user
---scope`), so a restart of `hypridle.service` (the bar does one on every charger change) does not stop the lock
-with it. A lock that does not start says so in a notification, from each of the two launchers.
+--scope`), so a restart of `hypridle.service` (the bar does one when the charger is plugged in or out and the timers differ) does not stop the lock
+with it. A lock that does not start says so in a notification, from each of the two launchers. The bar clears systemd's
+count of starts before that restart: systemd refuses a sixth start within 10 s, and without hypridle nothing locks
+before sleep. A hypridle that failed is started again, one the user stopped is not, and a restart that fails is told.
+Without a battery the bar never rewrites `hypridle.conf`; a file with an older version's lock command is only
+reported, once at each start, until Apply.
 
 ## What the shell writes
 

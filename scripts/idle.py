@@ -10,6 +10,8 @@
                       Sleepysettings' Create passes it after showing the path and the content and asking
   idle.py --background  for the bar on a power-source change: rewrites only the shell's own file; a missing file
                       or one the user wrote is left alone (exit 0) and nothing is restarted
+  idle.py --remind    for the bar's start: write nothing; a notification when the shell's own file has the lock
+                      command of an older version
   idle.py --owned     print {"path", "exists", "owned"} as JSON: whether a plain run would write the file
   idle.py --find      print, as JSON, the file hypridle reads ("active"), how that was found ("how": running,
                       hyprland, service or default), every launch found ("launches"), whether they disagree
@@ -210,15 +212,23 @@ def broken_line(why):
     return f" on line {m.group(1)}" if m else ""
 
 
+def notify(title, text, urgency="normal"):
+    if shutil.which("notify-send"):
+        try:
+            subprocess.run(["notify-send", "-u", urgency, "-a", "Sleepy Shell", title, text],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
+        except subprocess.TimeoutExpired:
+            pass
+
+
 def refuse_broken(why, tell):
     """Say why nothing was written; `tell`: also as a notification (a run from the bar or the window never gets here,
     they check the file first, so this is a run started some other way)."""
     text = (f"hypridle.conf wasn't changed: your settings file has a mistake{broken_line(why)}, and the default "
             "settings would have been used instead. Fix the file, then try again.")
     print(f"not written: {SETTINGS} does not parse ({why})", file=sys.stderr)
-    if tell and shutil.which("notify-send"):
-        subprocess.run(["notify-send", "-a", "Sleepy Shell", "Your settings file has a mistake", text],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
+    if tell:
+        notify("Your settings file has a mistake", text)
     return EXIT_BROKEN
 
 
@@ -379,7 +389,7 @@ def shell_word(path):
 
 def config(s):
     # quoted: the repository may be cloned into a folder whose name has a space or a quote
-    lock = f"qs -n -p {shell_word(str(SHELL_DIR / 'sleepylock.qml'))}"
+    plain = lock = f"qs -n -p {shell_word(str(SHELL_DIR / 'sleepylock.qml'))}"
     # the shell's own launcher (services/SleepylockLauncher.qml) answers the same Lock signal: whichever takes
     # the file first starts the lock, the other exits at once (qs -n alone loses when both start together).
     # -o: the lock's helpers outlive a lock that is killed or crashes, and must not keep the file taken.
@@ -388,9 +398,12 @@ def config(s):
     # Only the ${...} form of the variable: hypridle's config reads a bare $name as one of its own variables.
     if shutil.which("flock"):
         lock = ('if [ -O "${XDG_RUNTIME_DIR:-}" ] && [ -d "${XDG_RUNTIME_DIR}" ]; then '
-                f'flock -o -n -E 75 "${{XDG_RUNTIME_DIR}}/sleepylock.lock" {lock}; else {lock}; fi')
-    # a lock that does not start says so, as the shell's launcher does: the bar may not run. 75: the other one has it.
-    lock += ' || [ $? -eq 75 ] || notify-send -u critical -a Sleepylock "The lock screen did not start"'
+                f'flock -o -n -E 75 "${{XDG_RUNTIME_DIR}}/sleepylock.lock" {lock}; else {lock}; fi'
+                # 75: the other one has it. The rest of 64 to 78 is flock's own trouble (a file it cannot open, a full
+                # runtime folder), before the lock ran: start it unguarded
+                f' || case $? in 75) ;; 6[4-9]|7[0-8]) {plain} ;; *) false ;; esac')
+    # a lock that does not start says so, as the shell's launcher does: the bar may not run
+    lock += ' || notify-send -u critical -a Sleepylock "The lock screen did not start"'
     # hypridle run by systemd (hypridle.service) runs lock_cmd inside the unit's cgroup, and the restart after a change
     # of power source (below, from the bar's PowerPolicy) stops everything in it: the lock screen died and left the
     # session locked with nothing to unlock it. The lock gets a scope of its own first. INVOCATION_ID is set only inside
@@ -429,6 +442,33 @@ def config(s):
     if s["idleSuspend"]:
         listener(s["idleSuspendMin"], "systemctl suspend", event("undim"))
     return "\n".join(out)
+
+
+def restart(same):
+    """Restart hypridle for a new file; with the `same` file only one that failed. False when it does not start.
+    Only one that runs or failed: enabling it is the user's choice."""
+    now = subprocess.run(["systemctl", "--user", "show", "--property=ActiveState", "--value", UNIT], timeout=30,
+                         stdout=subprocess.PIPE, text=True).stdout.strip()
+    if now in ("", "inactive", "deactivating") or (same and now != "failed"):
+        return True
+    # systemd refuses a sixth start within 10 s and leaves the unit failed: a loose plug ended the idle lock like that.
+    # This sets the count to zero as well.
+    subprocess.run(["systemctl", "--user", "reset-failed", UNIT], timeout=30, check=False)
+    return subprocess.run(["systemctl", "--user", "restart", UNIT], timeout=120).returncode == 0
+
+
+def lock_line(text):
+    return next((x for x in text.splitlines() if x.lstrip().startswith("lock_cmd")), "")
+
+
+def remind(conf, text):
+    """Say that the shell's own file has the lock command of an older version. Where no battery makes the bar rewrite
+    the file, it keeps the old command until the next Apply, without the fixes made since."""
+    if state(conf) == "own" and lock_line(conf.read_text(errors="replace")) != lock_line(text):
+        print(f"{conf} is from an older version")
+        notify("Idle settings need one Apply", "The command that locks the screen is from an older version of the shell. "
+               "Open Sleepysettings, Idle tab, and press Apply.")
+    return 0
 
 
 def state(conf):
@@ -584,7 +624,8 @@ def main(argv):
     try:
         text = config(settings(battery))
     except SettingsBroken as exc:
-        return refuse_broken(str(exc), tell="--print" not in argv)
+        # the bar has reported the file by itself when it asks for the reminder
+        return refuse_broken(str(exc), tell="--print" not in argv and "--remind" not in argv)
     except UnusablePath as exc:
         print(f"not written: {exc}", file=sys.stderr)
         return EXIT_UNSAFE
@@ -592,6 +633,8 @@ def main(argv):
         print(text)
         return 0
     conf = conf_path()
+    if "--remind" in argv:
+        return remind(conf, text)
     want, want_target = flag_value(argv, "--expect"), flag_value(argv, "--expect-target")
     if want is not None and (want == "" or expand(want) != conf):
         print(f"not written: the file to write is now {conf}, not the one confirmed ({want})")
@@ -649,17 +692,24 @@ def main(argv):
                 print(f"not written: {target} was not written by sleepyshell; run with --replace to replace it after a backup")
                 return EXIT_FOREIGN
             saved = backup(target)
-        write_through(target, text)
-        # restart only a running hypridle: enabling it is the user's choice
+        # the bar runs this at every start and power change: the same text again changes nothing
+        same = "--background" in argv and target.read_bytes() == text.encode()
+        if not same:
+            write_through(target, text)
         if shutil.which("systemctl"):
             # limits, so a hung systemd does not keep the lock: longer than the unit's own stop timeout of 90 s
             try:
-                active = subprocess.run(["systemctl", "--user", "is-active", "--quiet", UNIT], timeout=30).returncode == 0
-                if active:
-                    subprocess.run(["systemctl", "--user", "restart", UNIT], timeout=120)
+                if not restart(same):
+                    print(f"{UNIT} did not start again", file=sys.stderr)
+                    notify("Idle lock is off", f"{UNIT} did not start again, so the screen does not lock by itself or "
+                           f"before sleep. See: systemctl --user status {UNIT}", "critical")
+                    return 1
             except subprocess.TimeoutExpired:
                 print(f"wrote {target}, but systemd gave no answer: restart {UNIT} yourself" + (f"; the old file is {saved}" if saved else ""))
                 return 1
+    if same:
+        print(f"{target} is up to date")
+        return 0
     print(f"wrote {target} ({'battery' if battery else 'plugged in'} set)" + (f"; the old file is {saved}" if saved else ""))
     return 0
 

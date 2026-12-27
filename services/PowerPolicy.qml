@@ -45,7 +45,15 @@ QtObject {
     function applySource(withProfile) {
         if (withProfile)
             root.applyProfile();
-        PowerActions.runIdle(root.source);
+        idleSoon.restart();
+    }
+
+    // once the source holds: a loose plug changes it many times, and each rewrite restarts hypridle, which holds the
+    // lock before sleep. Without a battery nothing rewrites the file; an old one is only reported.
+    readonly property Timer idleSoon: Timer {
+        interval: 2000
+        running: true
+        onTriggered: PowerActions.runIdle(root.sourceWatch)
     }
 
     function applyProfile() {

@@ -23,12 +23,23 @@ QtObject {
     property bool locked: false
     property bool secure: false
     default property Component surface
+    // Hyprland confirms after 5 s at the latest, when a monitor draws no lock frame
+    property Timer confirm: Timer {
+        interval: 5500
+        onTriggered: {
+            lock.secure = true;
+            console.log("LOCKTEST held");
+            Qt.callLater(Qt.quit);
+        }
+    }
     onLockedChanged: {
         if (!locked)
             return;
         if (Quickshell.env("LOCKTEST") === "refused") {
             // the compositor's `finished`: locked reads false, never secure
             Qt.callLater(() => lock.locked = false);
+        } else if (Quickshell.env("LOCKTEST") === "late") {
+            confirm.start();
         } else {
             lock.secure = true;
             Qt.callLater(() => {
@@ -125,6 +136,8 @@ def main():
     check("a file saved while locked does not reload the lock", "LOCKTEST watching false" in out, out)
     code, out = run("refused")
     check("a lock the compositor refused ends in failure, not as an unlock", code == 1, out + f"\nexit {code}")
+    code, out = run("late")
+    check("a lock the compositor confirms late is kept", "LOCKTEST held" in out, out + f"\nexit {code}")
     return bad
 
 

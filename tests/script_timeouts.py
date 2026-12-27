@@ -42,14 +42,14 @@ def main():
             failures.append(f"no time limit: {words[:4]}")
         if hung in words[:3]:
             raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
-        return subprocess.CompletedProcess(argv, 0, "  1: (1,2,3) #010203 x\n" if words[0] == "magick" else "", "")
+        return subprocess.CompletedProcess(argv, 0, {"magick": "  1: (1,2,3) #010203 x\n", "systemctl": "active\n"}.get(words[0], ""), "")
 
     subprocess.run = run
     shutil.which = lambda name, *a, **k: "/nowhere/" + name
     try:
         idle.CONF.write_text(idle.HEADER + "\n")
         for hung, script, argv in (("query", theme, []), ("img", theme, [str(tmp / "wall.png")]),
-                                   ("matugen", theme, [str(tmp / "wall.png")]), ("is-active", idle, ["--ac"]),
+                                   ("matugen", theme, [str(tmp / "wall.png")]), ("show", idle, ["--ac"]),
                                    ("restart", idle, ["--ac"])):
             calls.clear()
             said = io.StringIO()
@@ -62,7 +62,7 @@ def main():
                 continue
             if not any(hung in c[:3] for c in calls):
                 failures.append(f"a hung {hung}: it was never called: {said.getvalue()}")
-            if hung in ("matugen", "is-active", "restart") and code == 0:
+            if hung in ("matugen", "show", "restart") and code == 0:
                 failures.append(f"a hung {hung}: exit 0")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
