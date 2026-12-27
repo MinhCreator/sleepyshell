@@ -61,6 +61,17 @@ ShellRoot {
         field.accepted();
         check(submitted.every(s => s[1] === ""), "it was submitted: " + JSON.stringify(submitted));
 
+        // PAM explains a refusal in more than one message (faillock: why, then for how long); the flow holds
+        // only the last
+        agent.flow = first;
+        first.supplementaryMessage = "The account is locked due to 3 failed logins.";
+        first.supplementaryMessage = "(10 minutes left to unlock)";
+        const shownText = () => texts(prompt.testCard, []).map(x => x.text).join("|");
+        check(shownText().indexOf("The account is locked due to 3 failed logins.\n(10 minutes left to unlock)") >= 0,
+              "the first line of the reason was lost: " + shownText());
+        agent.flow = second;
+        check(shownText().indexOf("locked") < 0, "one request's reason shows on the next");
+
         // a caller chooses much of the message (a program's path), so neither text may push the field away
         second.message = "Run /tmp/\u202e" + "x".repeat(5000) + "\n".repeat(200) + "end";
         second.actionId = "a".repeat(5000);

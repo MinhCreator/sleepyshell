@@ -28,7 +28,17 @@ Scope {
     // a password was submitted and PAM has not asked again or finished: the check is running
     property bool checking: false
     // a request can take another's place with the window up: nothing typed for one goes to the next
+    // why the password was refused or is asked again. PAM sends it line by line and the flow holds only the
+    // last one, so they are gathered here until the next try
+    property string reason: ""
+    function addReason() {
+        const line = root.flow?.supplementaryMessage ?? "";
+        if (line !== "")
+            root.reason = (root.reason === "" ? "" : root.reason + "\n") + line;
+    }
     onFlowChanged: {
+        reason = "";
+        addReason();
         checking = false;
         field.text = "";
     }
@@ -52,6 +62,9 @@ Scope {
 
     Connections {
         target: root.flow
+        function onSupplementaryMessageChanged() {
+            root.addReason();
+        }
         function onAuthenticationFailed() {
             root.shake = true;
         }
@@ -219,7 +232,7 @@ Scope {
                     maximumLineCount: 4
                     elide: Text.ElideRight
                     textFormat: Text.PlainText   // the helper's text, never markup
-                    text: NotifText.prompt(root.flow?.supplementaryMessage) // qmllint disable unqualified
+                    text: NotifText.prompt(root.reason) // qmllint disable unqualified
                     font.family: Theme.font
                     font.pixelSize: Theme.fontSize - 1
                     color: root.flow && root.flow.supplementaryIsError ? Theme.urgentFg : Theme.fgMuted
@@ -250,6 +263,7 @@ Scope {
                         onClicked: {
                             if (root.flow && root.flow.isResponseRequired) {
                                 root.checking = true;
+                                root.reason = "";
                                 root.flow.submit(field.text);
                                 field.text = "";
                             }
