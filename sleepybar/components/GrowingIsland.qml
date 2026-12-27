@@ -37,8 +37,6 @@ PanelWindow {
     property int pad: Theme.panelPad
     property Component leftComponent: null
     property Component rightComponent: null
-    readonly property Item leftItem: header.leftItem
-    readonly property Item rightItem: header.rightItem
     property Item middleItem: null
     property Item leftSide: null
     property Item rightSide: null
