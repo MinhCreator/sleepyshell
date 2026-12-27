@@ -6,7 +6,7 @@ import qs
 // the closed height. A click on the clock asks for the panel (`clockClicked`).
 //   leftComponent / rightComponent  the slots' widgets (a widget with `shown: false` hides its slot)
 //   closedH            the island's closed height
-//   leftItem, rightItem, leftShown, rightShown   the slots' widgets and whether each shows
+//   leftShown, rightShown   whether each slot's widget shows
 //   clockX, clockW     the clock box in this row; clockH the clock column's own height
 Row {
     id: root
@@ -20,8 +20,6 @@ Row {
     required property real closedH
     signal clockClicked
 
-    readonly property Item leftItem: leftSlot.item
-    readonly property Item rightItem: rightSlot.item
     readonly property bool leftShown: leftSlot.visible
     readonly property bool rightShown: rightSlot.visible
     readonly property real clockX: clockBox.x

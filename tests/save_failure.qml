@@ -5,7 +5,8 @@ import qs.services
 
 // The harness of tests/save_failure.py, which copies it as shell.qml into a throwaway shell folder: what
 // Settings and SettingsServer answer when sleepysettings.toml cannot be written (the folder is read-only).
-// Each step starts from the signal that ends the one before; the runner holds the only timeout.
+// Each step starts from the signal that ends the one before (see both() where its command may still run); the
+// runner holds the only timeout.
 ShellRoot {
     id: t
 
@@ -44,6 +45,15 @@ ShellRoot {
         after = then;
         proc.command = ["sh", "-c", command, "sh", Quickshell.shellDir, Settings.path];
         proc.running = true;
+    }
+    // for a step that goes on from a signal while its command may still run: call the result once when the command
+    // has ended and once when the signal has come; `then` follows the second call
+    function both(then) {
+        let left = 2;
+        return () => {
+            if (--left === 0)
+                Qt.callLater(then);
+        };
     }
     function lock(then) { sh("chmod 555 \"$1\"", then); }
     function unlock(then) { sh("chmod 755 \"$1\"", then); }
@@ -201,36 +211,38 @@ ShellRoot {
                     });
                 }],
             ["17 an outside edit replaces a failed value", () => lock(() => expect("failed", () => Settings.setNow("advancedOpen", "files"), () => {
+                    const done = both(() => {
+                        // nothing left to write: answered before the call returns
+                        let at = false;
+                        expect("committed", () => { apply(Settings.stored("barHeight")); at = waiting === null; }, next);
+                        check(at, "answered at once, nothing to write");
+                    });
                     const f = () => {
                         if (Settings.advancedOpen !== "outside")
                             return;
                         Settings.advancedOpenChanged.disconnect(f);
-                        // nothing left to write: answered before the call returns
-                        Qt.callLater(() => {
-                            let at = false;
-                            expect("committed", () => { apply(Settings.stored("barHeight")); at = waiting === null; }, next);
-                            check(at, "answered at once, nothing to write");
-                        });
+                        done();
                     };
                     Settings.advancedOpenChanged.connect(f);
-                    sh("chmod 755 \"$1\" && sed -i 's/^advancedOpen .*/advancedOpen = \"outside\"/' \"$2\"", () => {});
+                    sh("chmod 755 \"$1\" && sed -i 's/^advancedOpen .*/advancedOpen = \"outside\"/' \"$2\"", done);
                 }))],
             ["18 a damaged file answers at once, as before", () => {
+                    const done = both(() => {
+                        let at = false;
+                        expect("committed", () => { apply(37); at = waiting === null; }, () => sh("cat \"$2\"", text => {
+                            check(text === "[bar\n", "the damaged file is left alone");
+                            next();
+                        }));
+                        check(at, "answered at once");
+                    });
                     const f = () => {
                         if (!Settings.broken)
                             return;
                         Settings.brokenChanged.disconnect(f);
-                        Qt.callLater(() => {
-                            let at = false;
-                            expect("committed", () => { apply(37); at = waiting === null; }, () => sh("cat \"$2\"", text => {
-                                check(text === "[bar\n", "the damaged file is left alone");
-                                next();
-                            }));
-                            check(at, "answered at once");
-                        });
+                        done();
                     };
                     Settings.brokenChanged.connect(f);
-                    sh("printf '[bar\\n' > \"$2\"", () => {});
+                    sh("printf '[bar\\n' > \"$2\"", done);
                 }]
         ];
         Qt.callLater(next);

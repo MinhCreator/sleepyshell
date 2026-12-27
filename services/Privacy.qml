@@ -67,7 +67,7 @@ Singleton {
         return up ? (up.name + " " + prop(up, "application.name") + " " + prop(up, "media.name")).toLowerCase() : "";
     }
     function isScreen(n) {
-        return prop(n, "media.role") === "Screen" || prop(n, "media.name").toLowerCase().includes("screen") || /xdg-desktop-portal|xdpw|xdph|screen|hyprland|gnome shell|kwin|wlroots|niri/.test(upstreamText(n));
+        return prop(n, "media.role") === "Screen" || prop(n, "media.name").toLowerCase().includes("screen") || /xdg-desktop-portal|xdpw|xdph|screen|hyprland|wlroots/.test(upstreamText(n));
     }
 
     readonly property var videoNodes: nodes.filter(n => isLiveVideo(n))

@@ -1,11 +1,11 @@
 import QtQuick
 import QtQuick.Layouts
-import Quickshell.Io
 import qs
 import qs.components
+import qs.services
 import qs.sleepybar.components
 
-// CPU and memory percentages from /proc, sampled every 2 s (ironbar sys_info replacement).
+// CPU and memory percentages (services/SysUsage.qml reads them; ironbar sys_info replacement).
 // With hoverPanel on, hovering them opens a detail panel (SysInfoPanel) under the island. Off:
 // the readout sits beside the clock and the opened centre island shows that panel
 // (no hover action); `qs -c sleepyshell ipc call sleepybar toggle sysinfo` still opens it.
@@ -13,54 +13,13 @@ RowLayout {
     id: root
     required property var bar
     property bool hoverPanel: false
-    property int cpu: 0
-    property int mem: 0
-    property real prevIdle: 0
-    property real prevTotal: 0
     spacing: Theme.gap
     // fill the island row's height, so the hover area is the whole button band and not just the text
     Layout.fillHeight: true
 
-    function parse(out) {
-        const lines = out.trim().split("\n");
-        const f = lines[0].trim().split(/\s+/).slice(1).map(Number);
-        const idle = f[3] + f[4];
-        const total = f.reduce((a, b) => a + b, 0);
-        const dTotal = total - prevTotal;
-        const dIdle = idle - prevIdle;
-        if (prevTotal > 0 && dTotal > 0)
-            cpu = Math.round(100 * (1 - dIdle / dTotal));
-        prevTotal = total;
-        prevIdle = idle;
-
-        let memTotal = 0, memAvail = 0;
-        for (const line of lines.slice(1)) {
-            const m = line.match(/^(\w+):\s+(\d+)/);
-            if (!m)
-                continue;
-            if (m[1] === "MemTotal")
-                memTotal = Number(m[2]);
-            else if (m[1] === "MemAvailable")
-                memAvail = Number(m[2]);
-        }
-        if (memTotal > 0)
-            mem = Math.round(100 * (memTotal - memAvail) / memTotal);
-    }
-
-    Process {
-        id: sampler
-        command: ["sh", "-c", "head -n1 /proc/stat; grep -E '^(MemTotal|MemAvailable):' /proc/meminfo"]
-        stdout: StdioCollector {
-            onStreamFinished: root.parse(text)
-        }
-    }
-
-    Timer {
-        interval: 2000
-        repeat: true
-        running: true
-        triggeredOnStart: true
-        onTriggered: sampler.running = true
+    // read only while these figures show (centreSysinfo)
+    SysUsageWatch {
+        active: root.visible
     }
 
     // each figure keeps the width of "100%", so the island does not jitter when a digit comes or goes
@@ -81,7 +40,7 @@ RowLayout {
             width: Math.ceil(widest.width)
             anchors.verticalCenter: parent.verticalCenter
             horizontalAlignment: Text.AlignRight
-            text: root.cpu + "%"
+            text: SysUsage.cpu + "%" // qmllint disable unqualified
             font.family: Theme.font
             font.pixelSize: Theme.barFontSize
             color: Theme.fg
@@ -103,7 +62,7 @@ RowLayout {
             width: Math.ceil(widest.width)
             anchors.verticalCenter: parent.verticalCenter
             horizontalAlignment: Text.AlignRight
-            text: root.mem + "%"
+            text: SysUsage.mem + "%" // qmllint disable unqualified
             font.family: Theme.font
             font.pixelSize: Theme.barFontSize
             color: Theme.fg
@@ -165,7 +124,6 @@ RowLayout {
 
         SysInfoPanel {
             active: pop.open
-            cpu: root.cpu
         }
     }
 }

@@ -42,11 +42,16 @@ QtObject {
 
     Component.onCompleted: {
         Popouts.register(name, root);
-        // the socket stays closed (Settings.socketRefused): say so once, so a window that never links is explained
-        if (Settings.socketRefused)
-            console.warn("settings: no live link to the settings window: XDG_RUNTIME_DIR is unset, relative or under /tmp, /var/tmp or /dev/shm, where other users could reach the socket");
+        sayRefused();
     }
     Component.onDestruction: Popouts.unregister(name, root)
+
+    // the socket stays closed (Settings.socketRefused): say so once, so a window that never links is explained.
+    // A refusal by name is known at start, one by the folder itself only when its check ends
+    function sayRefused() {
+        if (Settings.socketRefused)
+            console.warn("settings: no live link to the settings window: XDG_RUNTIME_DIR is unset, relative, under /tmp, /var/tmp or /dev/shm, or not a folder of this user alone (mode 0700), so other users could reach the socket");
+    }
 
     onOpenChanged: {
         if (settling)
@@ -170,7 +175,7 @@ QtObject {
     // file, then the old generation's server was destroyed and removed that same path, leaving the
     // new one listening on a deleted file, so the settings window could not connect after any reload
     // By the time this fires the old server is gone. The path itself is known once Settings has resolved the
-    // shell folder.
+    // shell folder and checked the runtime folder.
     property bool waited: false
     readonly property Timer openLater: Timer {
         interval: 600
@@ -221,7 +226,8 @@ QtObject {
         }
     }
 
-    // a commit is on disk, or could not be written (also the bell's do-not-disturb switch, which the window may ignore)
+    // a commit is on disk, or could not be written (also the bell's do-not-disturb switch, which the window may ignore),
+    // or the check of the runtime folder refused it
     readonly property Connections ack: Connections {
         target: Settings
         function onCommitted(keys) {
@@ -229,6 +235,9 @@ QtObject {
         }
         function onWriteFailed(keys) {
             root.send({ type: "refused", keys: keys, key: "", why: "write" });
+        }
+        function onSocketRefusedChanged() {
+            root.sayRefused();
         }
     }
 }

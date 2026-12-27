@@ -43,7 +43,8 @@ padding are settings.
 <summary><b>Left island: workspaces</b></summary>
 
 - Dots for this monitor's workspaces; 1 to N always shown (N is a setting), higher ones while they exist.
-- A sliding accent disc that stretches into a pill while it moves; filled dot = has windows, ring = empty,
+- A sliding accent disc that stretches into a pill while it moves; filled dot = has windows, ring = empty
+  (a pinned window, which follows you, does not count),
   urgent colour for an urgent window. Optional wave on a switch.
 - Shapes: circles, squares, triangles, numbers or a glyph of your own.
 - Click focuses (and creates) a workspace; the scroll wheel goes to the previous or next one. While a special

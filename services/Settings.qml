@@ -36,14 +36,17 @@ Singleton {
     // of the shell: its name holds a hash of the shell folder with links resolved, so a second copy (a test copy)
     // never reaches this bar, while the bar and a window opened through another route to the same folder (the
     // ~/.config/quickshell link or the clone itself; Quickshell.shellDir keeps the route) still meet.
-    // "" until the folder is resolved, a moment after start; both ends wait for it.
+    // "" until both folders are resolved and checked, a moment after start; both ends wait for it.
     // Also "" for good when socketRefused: then neither end opens it, and each works on its own.
-    readonly property string socketPath: shellReal === "" || socketRefused ? "" : socketDir + "/sleepyshell-settings-" + Qt.md5(shellReal).slice(0, 12) + ".sock"
+    readonly property string socketPath: shellReal === "" || socketDir === "" ? "" : socketDir + "/sleepyshell-settings-" + Qt.md5(shellReal).slice(0, 12) + ".sock"
     // The socket's only protection is its folder: the code cannot tell who connects (Quickshell's Socket and
     // SocketServer expose no peer credentials), so anyone who can open the file can change the settings.
-    // Only a per-user runtime folder is private enough; socketDir is "" when XDG_RUNTIME_DIR is not one.
-    readonly property string socketDir: privateRuntimeDir(Quickshell.env("XDG_RUNTIME_DIR") || "")
-    readonly property bool socketRefused: socketDir === ""
+    // Only a per-user runtime folder is private enough. First by name (runtimeName, "" for a shared one), then
+    // socketCheck looks at the folder itself; socketDir is "" until it has passed both, and stays so when not.
+    readonly property string runtimeName: privateRuntimeDir(Quickshell.env("XDG_RUNTIME_DIR") || "")
+    property string socketDir: ""
+    property bool folderRefused: false
+    readonly property bool socketRefused: runtimeName === "" || folderRefused
 
     // dir with "." and ".." resolved, or "" if it may not hold the socket
     function privateRuntimeDir(dir) {
@@ -68,6 +71,34 @@ Singleton {
         return "/" + parts.join("/");
     }
     property string shellReal: ""
+
+    // Prints the folder with links resolved, only if it is a folder of this user with no rights for group or
+    // others. That resolved path is the one the socket is opened in, so a link changed later moves nothing.
+    // Anything else (no such folder, a command missing or failing) leaves the socket closed.
+    readonly property Process socketCheck: Process {
+        property bool ran: false
+        command: ["sh", "-c", "d=$(realpath -e -- \"$1\") && [ -d \"$d\" ] && [ -O \"$d\" ] || exit 1\n"
+            + "case $(stat -c %a -- \"$d\") in *00) printf %s \"$d\" ;; *) exit 1 ;; esac", "sh", root.runtimeName]
+        running: root.runtimeName !== ""
+        stdout: StdioCollector {
+            // nothing printed is a failed check, which onExited sees
+            onStreamFinished: {
+                if (text === "")
+                    return;
+                // the name gate again: a link may lead into a shared folder
+                root.socketDir = root.privateRuntimeDir(text);
+                root.folderRefused = root.socketDir === "";
+            }
+        }
+        onStarted: ran = true
+        onExited: code => {
+            if (code !== 0)
+                root.folderRefused = true;
+        }
+        // sh itself could not start: there is no exit to see
+        onRunningChanged: if (!running && !ran)
+            root.folderRefused = true
+    }
 
     readonly property Process shellResolve: Process {
         command: ["realpath", "-e", "--", Quickshell.shellDir]

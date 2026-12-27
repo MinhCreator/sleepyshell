@@ -5,6 +5,7 @@ import qs
 import qs.components
 import qs.services
 import qs.sleepysettings.components
+import "WindowFit.js" as WindowFit
 
 // Settings window: a normal toplevel window (not a bar layer surface), so Hyprland's window rules
 // decide where it goes; the rule in windowrules.lua floats and centres it by class and title.
@@ -98,6 +99,8 @@ FloatingWindow {
         root.tab = p.key;
     }
     onQueryChanged: {
+        // the found rows close up at the top of the page
+        pageArea.contentY = 0;
         if (root.query === "") {
             const back = root.autoFrom;
             const mine = root.autoTo === root.tab;
@@ -113,9 +116,22 @@ FloatingWindow {
     // has been changed, not into place on the first opening
     property Item currentEntry: null
     property bool slidePill: false
+    // keep the open tab in view where the tabs column scrolls; an entry also moves when one above it
+    // is listed or hidden
+    function showEntry() {
+        Qt.callLater(tabsArea.show, root.currentEntry);
+    }
+    onCurrentEntryChanged: root.showEntry()
+    Connections {
+        target: root.currentEntry
+        function onYChanged() {
+            root.showEntry();
+        }
+    }
     onTabChanged: {
         slidePill = true;
         tooltip.dismiss();
+        pageArea.contentY = 0;
         // the Keybinds tab lists what the config holds now: ask again whenever it opens; the file checks follow
         if (tab === "keybinds" || tab === "files") {
             HyprConfig.refresh();
@@ -143,6 +159,8 @@ FloatingWindow {
             root.leave(() => {
                 root.tab = "files";
                 filesTab.reveal(id);
+                // after the tab change has placed the row
+                Qt.callLater(pageArea.show, filesTab.flashing);
             });
         }
     }
@@ -204,8 +222,13 @@ FloatingWindow {
     // the Apply bar comes and goes; the window keeps the height it has with
     // the bar up, and the pages take the room while it is away
     readonly property real fullPageH: page.implicitHeight + applyBar.collapsed
-    implicitHeight: fullPageH + pad * 2
-    minimumSize: Qt.size(sideW + pageW + pad * 3, fullPageH + pad * 2)
+    // never taller than the screen: the Bar and a gap stay free above, and as much below, since
+    // the window is centred. A page that does not fit scrolls.
+    readonly property int screenReserve: 2 * (Theme.exclusive + 20) // qmllint disable unqualified
+    readonly property int fitH: WindowFit.height(fullPageH + pad * 2, page.Screen.height, screenReserve)
+    implicitHeight: fitH
+    readonly property color markColor: Theme.trackBg // qmllint disable unqualified
+    minimumSize: Qt.size(sideW + pageW + pad * 3, fitH)
 
     // the bar previews the staged settings only while this window is visible
     Binding {
@@ -296,7 +319,10 @@ FloatingWindow {
         Shortcut {
             sequence: "Ctrl+F"
             enabled: keys.free
-            onActivated: searchBox.focusAll()
+            onActivated: {
+                tabsArea.contentY = 0;
+                searchBox.focusAll();
+            }
         }
     }
 
@@ -344,232 +370,244 @@ FloatingWindow {
         height: parent.height
         color: Theme.container
 
-        // the open tab's highlight, sliding between entries
-        Rectangle {
-            visible: root.currentEntry !== null
-            x: entries.x
-            y: root.currentEntry ? entries.y + root.currentEntry.y : 0
-            width: entries.width
-            height: root.currentEntry ? root.currentEntry.height : 0
-            radius: Theme.radiusMd
-            color: Theme.accent
-            Behavior on y {
-                enabled: root.slidePill
-                NumberAnimation {
-                    duration: 200
-                    easing.type: Easing.OutCubic
-                }
-            }
-        }
+        // scrolls in a window too short for every tab; the footer below it stays put
+        ScrollArea {
+            id: tabsArea
+            objectName: "tabsArea"
+            markColor: root.markColor
+            onHeightChanged: root.showEntry()
+            width: side.width
+            height: (linkNote.visible ? linkNote.y : openToml.y) - 4
+            // 4: room for the last entry's lift
+            contentHeight: Math.max(height, entries.y + entries.height + 4)
 
-        ColumnLayout {
-            id: entries
-            x: root.pad / 2
-            y: root.pad
-            width: side.width - root.pad
-            spacing: 4
-
-            Text {
-                Layout.leftMargin: 10
-                Layout.bottomMargin: 8
-                id: appName
-                objectName: "appName"
-                text: "Sleepysettings"
-                font.family: Theme.font
-                font.pixelSize: Theme.fontSize + 2
-                font.weight: Font.Medium
-                color: Theme.fg
-
-                // how to close it, now that the title row has no ×
-                HoverHandler {
-                    onHoveredChanged: {
-                        if (hovered)
-                            tooltip.show(appName, "<b>Esc</b> closes this window (when no field is being edited). It asks first if something is not applied.", false);
-                        else
-                            tooltip.hide(appName);
+            // the open tab's highlight, sliding between entries
+            Rectangle {
+                visible: root.currentEntry !== null
+                x: entries.x
+                y: root.currentEntry ? entries.y + root.currentEntry.y : 0
+                width: entries.width
+                height: root.currentEntry ? root.currentEntry.height : 0
+                radius: Theme.radiusMd
+                color: Theme.accent
+                Behavior on y {
+                    enabled: root.slidePill
+                    NumberAnimation {
+                        duration: 200
+                        easing.type: Easing.OutCubic
                     }
                 }
             }
 
-            // search: every tab counts its matching settings, the open one dims the rest
-            SearchBox {
-                id: searchBox
-                Layout.bottomMargin: 8
-                noMatch: root.noMatches
-                onJump: root.jumpToFound()
-            }
-
-            Repeater {
-                model: root.pages
-
-                Item {
-                    id: tabBtn
-                    required property var modelData
-                    readonly property bool on: root.current === modelData
-                    // while searching: matching rows, or the tab's own name
-                    readonly property bool found: root.pageFound(modelData)
-                    // listed, and found while a query is typed; the row folds out and in
-                    readonly property bool shown: root.listed(modelData) && (root.query === "" || found)
-                    // out of the layout once folded away; the model stays the one list so the delegates
-                    // (and the sliding highlight that follows one) are never rebuilt
-                    visible: implicitHeight > 0.5
-                    clip: true
-                    Layout.fillWidth: true
-                    implicitHeight: shown ? 36 : 0
-                    Behavior on implicitHeight {
-                        NumberAnimation {
-                            duration: 180
-                            easing.type: Easing.OutCubic
-                        }
-                    }
-                    property real radius: Theme.radiusMd
-                    // above its neighbours while lifted, so the shadow is not covered
-                    z: surface.z
-                    // dimmed while the search skips it, and for a tab that cannot work here (Power on a desktop, programs missing)
-                    opacity: (found ? 1 : 0.4) * (modelData.unavailable ? 0.5 : 1) * (shown ? 1 : 0)
-                    Behavior on opacity {
-                        NumberAnimation {
-                            duration: 140
-                        }
-                    }
-                    onOnChanged: if (on) root.currentEntry = tabBtn
-                    Component.onCompleted: if (on) root.currentEntry = tabBtn
-
-                    // only the background lifts; the glyph and label stay at scale 1 and sharp
-                    // The holder keeps the lifted surface (z 1) from covering them.
-                    Item {
-                        anchors.fill: parent
-
-                        Rectangle {
-                            id: surface
-                            anchors.fill: parent
-                            radius: tabBtn.radius
-                            color: !tabBtn.on && tabMouse.containsMouse ? Theme.hoverBg : "transparent"
-
-                            Lift {
-                                radius: tabBtn.radius
-                                level: tabMouse.containsMouse ? 1 : 0
-                            }
-                        }
-                    }
-
-                    Row {
-                        anchors.left: parent.left
-                        anchors.leftMargin: 10
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: 8
-
-                        Glyph {
-                            id: tabGlyph
-                            anchors.verticalCenter: parent.verticalCenter
-                            cp: tabBtn.modelData.icon
-                            color: tabBtn.on ? Theme.accentFg : Theme.fg
-                        }
-
-                        // a label too long for the entry is cut with an ellipsis before the marks at the right (never touches the edge)
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: Math.max(0, Math.min(implicitWidth, tabBtn.width - 20 - tabGlyph.width - 8 - (tabMarks.width > 0 ? tabMarks.width + 6 : 0)))
-                            elide: Text.ElideRight
-                            text: tabBtn.modelData.label
-                            font.family: Theme.font
-                            font.pixelSize: Theme.fontSize
-                            font.weight: tabBtn.on ? Font.Medium : Font.Normal
-                            color: tabBtn.on ? Theme.accentFg : Theme.fg
-                        }
-                    }
-
-                    Row {
-                        id: tabMarks
-                        anchors.right: parent.right
-                        anchors.rightMargin: 10
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: 6
-
-                        // matches while searching
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: root.query !== "" && tabBtn.modelData.hits > 0
-                            text: tabBtn.modelData.hits
-                            font.family: Theme.font
-                            font.pixelSize: Theme.fontSize - 2
-                            color: tabBtn.on ? Theme.accentFg : Theme.primary
-                        }
-
-                        // unapplied changes on this tab (not an alarm, so no red "!" that looks
-                        // like the teal info tips): a small accent pill with how many; a tab with its own draft
-                        // (Display, Keybinds) has no count and shows a dot. On the open tab, whose entry is itself
-                        // the accent, it is a light pill so it stays readable.
-                        CountPill {
-                            objectName: "tabMark"
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: tabBtn.modelData.dirty
-                            count: tabBtn.modelData.changes
-                            on: tabBtn.on
-                        }
-                    }
-
-                    MouseArea {
-                        id: tabMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            const k = tabBtn.modelData.key;
-                            if (k !== root.tab)
-                                root.leave(() => root.tab = k);
-                        }
-                    }
-                }
-            }
-
-            // the search finds rows on tabs the sidebar hides: offer to list them
             ColumnLayout {
-                id: hiddenOffer
-                objectName: "hiddenOffer"
-                visible: root.hiddenFound.length > 0
-                Layout.fillWidth: true
-                Layout.topMargin: 6
-                Layout.leftMargin: 10
+                id: entries
+                x: root.pad / 2
+                y: root.pad
+                width: side.width - root.pad
                 spacing: 4
 
                 Text {
-                    Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
-                    text: "Also in " + root.hiddenFound.map(p => p.label + " (" + p.hits + ")").join(", ") + ", which " + (root.hiddenFound.length === 1 ? "is" : "are") + " unavailable here"
+                    Layout.leftMargin: 10
+                    Layout.bottomMargin: 8
+                    id: appName
+                    objectName: "appName"
+                    text: "Sleepysettings"
                     font.family: Theme.font
-                    font.pixelSize: Theme.fontSize - 2
-                    color: Theme.fgMuted
+                    font.pixelSize: Theme.fontSize + 2
+                    font.weight: Font.Medium
+                    color: Theme.fg
+
+                    // how to close it, now that the title row has no ×
+                    HoverHandler {
+                        onHoveredChanged: {
+                            if (hovered)
+                                tooltip.show(appName, "<b>Esc</b> closes this window (when no field is being edited). It asks first if something is not applied.", false);
+                            else
+                                tooltip.hide(appName);
+                        }
+                    }
                 }
 
-                BarButton {
-                    objectName: "hiddenOfferButton"
-                    text: root.hiddenFound.length === 1 ? "Show tab" : "Show tabs"
-                    glued: false
-                    bg: Theme.tileBg
-                    onClicked: Settings.setNow("showUnavailableTabs", true)
-                }
-            }
-
-            // the search finds nothing on any tab
-            RowLayout {
-                visible: root.noMatches
-                Layout.fillWidth: true
-                Layout.topMargin: 6
-                Layout.leftMargin: 10
-                spacing: 8
-
-                Glyph {
-                    cp: 0xF0349
-                    color: Theme.fgMuted
+                // search: every tab counts its matching settings, the open one dims the rest
+                SearchBox {
+                    id: searchBox
+                    Layout.bottomMargin: 8
+                    noMatch: root.noMatches
+                    onJump: root.jumpToFound()
                 }
 
-                Text {
+                Repeater {
+                    model: root.pages
+
+                    Item {
+                        id: tabBtn
+                        required property var modelData
+                        readonly property bool on: root.current === modelData
+                        // while searching: matching rows, or the tab's own name
+                        readonly property bool found: root.pageFound(modelData)
+                        // listed, and found while a query is typed; the row folds out and in
+                        readonly property bool shown: root.listed(modelData) && (root.query === "" || found)
+                        // out of the layout once folded away; the model stays the one list so the delegates
+                        // (and the sliding highlight that follows one) are never rebuilt
+                        visible: implicitHeight > 0.5
+                        clip: true
+                        Layout.fillWidth: true
+                        implicitHeight: shown ? 36 : 0
+                        Behavior on implicitHeight {
+                            NumberAnimation {
+                                duration: 180
+                                easing.type: Easing.OutCubic
+                            }
+                        }
+                        property real radius: Theme.radiusMd
+                        // above its neighbours while lifted, so the shadow is not covered
+                        z: surface.z
+                        // dimmed while the search skips it, and for a tab that cannot work here (Power on a desktop, programs missing)
+                        opacity: (found ? 1 : 0.4) * (modelData.unavailable ? 0.5 : 1) * (shown ? 1 : 0)
+                        Behavior on opacity {
+                            NumberAnimation {
+                                duration: 140
+                            }
+                        }
+                        onOnChanged: if (on) root.currentEntry = tabBtn
+                        Component.onCompleted: if (on) root.currentEntry = tabBtn
+
+                        // only the background lifts; the glyph and label stay at scale 1 and sharp
+                        // The holder keeps the lifted surface (z 1) from covering them.
+                        Item {
+                            anchors.fill: parent
+
+                            Rectangle {
+                                id: surface
+                                anchors.fill: parent
+                                radius: tabBtn.radius
+                                color: !tabBtn.on && tabMouse.containsMouse ? Theme.hoverBg : "transparent"
+
+                                Lift {
+                                    radius: tabBtn.radius
+                                    level: tabMouse.containsMouse ? 1 : 0
+                                }
+                            }
+                        }
+
+                        Row {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 8
+
+                            Glyph {
+                                id: tabGlyph
+                                anchors.verticalCenter: parent.verticalCenter
+                                cp: tabBtn.modelData.icon
+                                color: tabBtn.on ? Theme.accentFg : Theme.fg
+                            }
+
+                            // a label too long for the entry is cut with an ellipsis before the marks at the right (never touches the edge)
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: Math.max(0, Math.min(implicitWidth, tabBtn.width - 20 - tabGlyph.width - 8 - (tabMarks.width > 0 ? tabMarks.width + 6 : 0)))
+                                elide: Text.ElideRight
+                                text: tabBtn.modelData.label
+                                font.family: Theme.font
+                                font.pixelSize: Theme.fontSize
+                                font.weight: tabBtn.on ? Font.Medium : Font.Normal
+                                color: tabBtn.on ? Theme.accentFg : Theme.fg
+                            }
+                        }
+
+                        Row {
+                            id: tabMarks
+                            anchors.right: parent.right
+                            anchors.rightMargin: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 6
+
+                            // matches while searching
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: root.query !== "" && tabBtn.modelData.hits > 0
+                                text: tabBtn.modelData.hits
+                                font.family: Theme.font
+                                font.pixelSize: Theme.fontSize - 2
+                                color: tabBtn.on ? Theme.accentFg : Theme.primary
+                            }
+
+                            // unapplied changes on this tab (not an alarm, so no red "!" that looks
+                            // like the teal info tips): a small accent pill with how many; a tab with its own draft
+                            // (Display, Keybinds) has no count and shows a dot. On the open tab, whose entry is itself
+                            // the accent, it is a light pill so it stays readable.
+                            CountPill {
+                                objectName: "tabMark"
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: tabBtn.modelData.dirty
+                                count: tabBtn.modelData.changes
+                                on: tabBtn.on
+                            }
+                        }
+
+                        MouseArea {
+                            id: tabMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                const k = tabBtn.modelData.key;
+                                if (k !== root.tab)
+                                    root.leave(() => root.tab = k);
+                            }
+                        }
+                    }
+                }
+
+                // the search finds rows on tabs the sidebar hides: offer to list them
+                ColumnLayout {
+                    id: hiddenOffer
+                    objectName: "hiddenOffer"
+                    visible: root.hiddenFound.length > 0
                     Layout.fillWidth: true
-                    text: "No settings match"
-                    font.family: Theme.font
-                    font.pixelSize: Theme.fontSize
-                    color: Theme.fgMuted
+                    Layout.topMargin: 6
+                    Layout.leftMargin: 10
+                    spacing: 4
+
+                    Text {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: "Also in " + root.hiddenFound.map(p => p.label + " (" + p.hits + ")").join(", ") + ", which " + (root.hiddenFound.length === 1 ? "is" : "are") + " unavailable here"
+                        font.family: Theme.font
+                        font.pixelSize: Theme.fontSize - 2
+                        color: Theme.fgMuted
+                    }
+
+                    BarButton {
+                        objectName: "hiddenOfferButton"
+                        text: root.hiddenFound.length === 1 ? "Show tab" : "Show tabs"
+                        glued: false
+                        bg: Theme.tileBg
+                        onClicked: Settings.setNow("showUnavailableTabs", true)
+                    }
+                }
+
+                // the search finds nothing on any tab
+                RowLayout {
+                    visible: root.noMatches
+                    Layout.fillWidth: true
+                    Layout.topMargin: 6
+                    Layout.leftMargin: 10
+                    spacing: 8
+
+                    Glyph {
+                        cp: 0xF0349
+                        color: Theme.fgMuted
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: "No settings match"
+                        font.family: Theme.font
+                        font.pixelSize: Theme.fontSize
+                        color: Theme.fgMuted
+                    }
                 }
             }
         }
@@ -579,6 +617,7 @@ FloatingWindow {
     // what that means; BarLink retries every 2 s, so it goes by itself once the bar answers. When the socket is refused
     // (Settings.socketRefused: no private runtime folder) it never links, and the line says why instead
     Text {
+        id: linkNote
         objectName: "linkNote"
         visible: !Settings.linked
         x: root.pad / 2 + 10
@@ -672,12 +711,14 @@ FloatingWindow {
         x: side.width + root.pad
         y: root.pad
         width: Math.max(root.pageW, root.width - side.width - root.pad * 2)
-        height: Math.max(implicitHeight, root.height - root.pad * 2)
+        height: root.height - root.pad * 2
         spacing: 10
 
         // page title row
         RowLayout {
             Layout.fillWidth: true
+            // in a short window only the page area gives way, here and below
+            Layout.minimumHeight: implicitHeight
             spacing: 8
 
             Glyph {
@@ -714,133 +755,149 @@ FloatingWindow {
         // overwrites the file (Settings.broken)
         FileNotice {
             id: settingsNotice
+            Layout.minimumHeight: settingsNotice.implicitHeight
             ids: ["settings"]
             tooltip: tooltip
         }
 
         // pages; held at the tallest page's height so the window keeps one size (the stack alone
-        // follows the current page, and Hyprland then moved the resized window). A new page fades
-        // and slides in.
-        StackLayout {
-            id: stack
+        // follows the current page, and Hyprland then moved the resized window). Where the window
+        // has less room than the open page needs, that page scrolls; the tabs with their own long
+        // list ask for little and scroll it themselves.
+        ScrollArea {
+            id: pageArea
+            objectName: "pageArea"
+            markColor: root.markColor
+
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.preferredHeight: Math.max(...root.pages.map(p => p.implicitHeight))
-            currentIndex: root.tabIndex
-            transform: Translate {
-                id: slide
-            }
-            onCurrentIndexChanged: enter.restart()
+            contentHeight: Math.max(height, root.current.implicitHeight)
+            // a tip belongs to what is under the pointer; it does not follow the content out of sight
+            onContentYChanged: tooltip.dismiss()
 
-            ParallelAnimation {
-                id: enter
-                NumberAnimation {
-                    target: stack
-                    property: "opacity"
-                    from: 0
-                    to: 1
-                    duration: 180
-                    easing.type: Easing.OutCubic
+            // A new page fades and slides in.
+            StackLayout {
+                id: stack
+                width: pageArea.width - (pageArea.scrolls ? 10 : 0)
+                height: pageArea.contentHeight
+                currentIndex: root.tabIndex
+                transform: Translate {
+                    id: slide
                 }
-                NumberAnimation {
-                    target: slide
-                    property: "y"
-                    from: 8
-                    to: 0
-                    duration: 180
-                    easing.type: Easing.OutCubic
-                }
-            }
+                onCurrentIndexChanged: enter.restart()
 
-            BarTab {
-                id: barTab
-                tooltip: tooltip
-                query: root.query
-            }
-            LeftTab {
-                id: leftTab
-                query: root.query
-            }
-            CentreTab {
-                id: centreTab
-                picker: picker
-                toolDialog: toolDialog
-                tooltip: tooltip
-                query: root.query
-            }
-            WidgetsTab {
-                id: widgetsTab
-                tooltip: tooltip
-                query: root.query
-            }
-            AppsTab {
-                id: appsTab
-                picker: picker
-                tooltip: tooltip
-                // after an Apply, the question whether programs.lua should follow the new default apps
-                confirm: confirm
-                query: root.query
-            }
-            NotificationsTab {
-                id: notificationsTab
-                picker: picker
-                tooltip: tooltip
-                query: root.query
-            }
-            ThemeTab {
-                id: themeTab
-                picker: picker
-                tooltip: tooltip
-                folders: folders
-                // "Set up" of the folder icons asks first
-                confirm: confirm
-                query: root.query
-            }
-            IdleTab {
-                id: idleTab
-                tooltip: tooltip
-                confirm: confirm
-                query: root.query
-            }
-            PowerTab {
-                id: powerTab
-                tooltip: tooltip
-                query: root.query
-            }
-            DisplayTab {
-                id: displayTab
-                picker: picker
-                tooltip: tooltip
-                query: root.query
-            }
-            KeybindsTab {
-                id: keybindsTab
-                tooltip: tooltip
-                folders: folders   // Share keybinds: the save and open browser
-                confirm: confirm   // and the question before an export replaces a file
-                query: root.query
-            }
-            FilesTab {
-                id: filesTab
-                tooltip: tooltip
-                picker: picker
-                folders: folders
-                confirm: confirm
-                query: root.query
-                // the tabs Reset can reset: the ones that stage Settings keys (Display and Keybinds keep their own drafts)
-                resettable: root.pages.filter(p => p.group !== "")
-                onResetDone: key => root.leave(() => root.tab = key)
-            }
-            SystemTab {
-                id: systemTab
-                picker: picker
-                tooltip: tooltip
-                query: root.query
+                ParallelAnimation {
+                    id: enter
+                    NumberAnimation {
+                        target: stack
+                        property: "opacity"
+                        from: 0
+                        to: 1
+                        duration: 180
+                        easing.type: Easing.OutCubic
+                    }
+                    NumberAnimation {
+                        target: slide
+                        property: "y"
+                        from: 8
+                        to: 0
+                        duration: 180
+                        easing.type: Easing.OutCubic
+                    }
+                }
+
+                BarTab {
+                    id: barTab
+                    tooltip: tooltip
+                    query: root.query
+                }
+                LeftTab {
+                    id: leftTab
+                    query: root.query
+                }
+                CentreTab {
+                    id: centreTab
+                    picker: picker
+                    toolDialog: toolDialog
+                    tooltip: tooltip
+                    query: root.query
+                }
+                WidgetsTab {
+                    id: widgetsTab
+                    tooltip: tooltip
+                    query: root.query
+                }
+                AppsTab {
+                    id: appsTab
+                    picker: picker
+                    tooltip: tooltip
+                    // after an Apply, the question whether programs.lua should follow the new default apps
+                    confirm: confirm
+                    query: root.query
+                }
+                NotificationsTab {
+                    id: notificationsTab
+                    picker: picker
+                    tooltip: tooltip
+                    query: root.query
+                }
+                ThemeTab {
+                    id: themeTab
+                    picker: picker
+                    tooltip: tooltip
+                    folders: folders
+                    // "Set up" of the folder icons asks first
+                    confirm: confirm
+                    query: root.query
+                }
+                IdleTab {
+                    id: idleTab
+                    tooltip: tooltip
+                    confirm: confirm
+                    query: root.query
+                }
+                PowerTab {
+                    id: powerTab
+                    tooltip: tooltip
+                    query: root.query
+                }
+                DisplayTab {
+                    id: displayTab
+                    picker: picker
+                    tooltip: tooltip
+                    query: root.query
+                }
+                KeybindsTab {
+                    id: keybindsTab
+                    tooltip: tooltip
+                    folders: folders   // Share keybinds: the save and open browser
+                    confirm: confirm   // and the question before an export replaces a file
+                    query: root.query
+                }
+                FilesTab {
+                    id: filesTab
+                    tooltip: tooltip
+                    picker: picker
+                    folders: folders
+                    confirm: confirm
+                    query: root.query
+                    // the tabs Reset can reset: the ones that stage Settings keys (Display and Keybinds keep their own drafts)
+                    resettable: root.pages.filter(p => p.group !== "")
+                    onResetDone: key => root.leave(() => root.tab = key)
+                }
+                SystemTab {
+                    id: systemTab
+                    picker: picker
+                    tooltip: tooltip
+                    query: root.query
+                }
             }
         }
 
         ApplyBar {
             id: applyBar
+            Layout.minimumHeight: applyBar.implicitHeight
             tooltip: tooltip
             gap: page.spacing
             shown: root.pages.some(p => p.dirty || p.busy || p.pending)

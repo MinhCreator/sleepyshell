@@ -117,15 +117,18 @@ run a command of the caller's choosing.
 `$XDG_RUNTIME_DIR/sleepyshell-settings-<hash>.sock`, where the hash comes from the shell's folder (links
 resolved): each copy of the shell has its own socket, so a second copy (a test copy) never reaches the running
 bar. The code does not authenticate the peer; the protection is the runtime directory, which the
-system makes per user and mode 0700. The shell only refuses a runtime directory that is unset, relative or one of
-the shared folders by name; it does not check the directory's owner or mode, nor follow links. The
+system makes per user and mode 0700. Before either end opens the socket, the shell checks that directory: it
+refuses one that is unset, relative or one of the shared folders by name, and then one that, with links resolved,
+is not a directory owned by the user with no rights for group or others (or lies in one of the shared folders
+after all). The socket is opened under the resolved path. A check that cannot run refuses too. The directory's
+parents are not checked, and the check is made once, when the process starts. The
 messages only stage, commit or toggle: `preview`, `commit` (the bar writes `sleepysettings.toml`) and `toggle`
 (open a popup), plus `chime` (play the urgent-notification sound file chosen in the settings, for the Play button). No message can run a command or write a Hyprland file; a commit may store a custom lid or
 battery command, which runs on that event, never on receipt. Every `preview` and `commit` is checked against the
 settings schema before anything is applied: an unknown key or a value of the wrong kind refuses the whole
 message, and numbers are clamped to their range. Any process that can open the socket can change the shell's
-settings, which is why it must stay in the private runtime directory: if `XDG_RUNTIME_DIR` is unset, relative
-or under `/tmp`, `/var/tmp` or `/dev/shm`, neither end opens the socket; the bar logs one line, Sleepysettings says it has no link to the
+settings, which is why it must stay in the private runtime directory: if `XDG_RUNTIME_DIR` fails the check
+above, neither end opens the socket; the bar logs one line, Sleepysettings says it has no link to the
 bar and saves the file itself on Apply, without a live preview. The
 lock's flock file has no such fallback: it is used only inside a runtime directory the user owns, and without
 one the lock starts without it rather than not at all.
@@ -133,7 +136,9 @@ one the lock starts without it rather than not at all.
 **Passwords.** Sleepylock checks the password with PAM directly, using the `login` service, so `pam_faillock`
 counts wrong attempts like a TTY login. PAM is answered with the password as it was when the check started, so
 Escape or more typing during the check never changes it. A check that takes longer than 30 seconds is stopped
-and the lock says so; the field then takes a new password. The polkit prompt answers through Quickshell's polkit
+and the lock says so; the field then takes a new password. When PAM says why it refused (an account
+blocked after too many wrong passwords), the lock shows that text as plain text, without control characters and
+with a bounded length. The polkit prompt answers through Quickshell's polkit
 agent flow; Escape cancels it at any time, also while PAM is checking, and a check that takes longer than 30
 seconds is cancelled with a notification. A Wi-Fi key goes to NetworkManager over D-Bus. No password is put on
 a command line or in a log line. The lock keeps the typed password only in memory, never in the state it keeps
@@ -155,9 +160,12 @@ A file the user owns is changed only after a question that shows exactly what wi
 kept; everything else is written on Apply or on an explicit action. The one thing written in the background is
 named under `hypridle.conf`.
 
-- Its own files: `sleepysettings.toml` beside the shell; the colours under `$XDG_STATE_HOME/quickshell/`; the
-  folder-icon overlay under `$XDG_DATA_HOME/icons`; hidden desktop entries for the web mail services chosen in
-  the Apps tab; previews in the cache folder.
+- Its own files: `sleepysettings.toml` beside the shell; the colours in
+  `~/.local/state/quickshell/colors.json` (`XDG_STATE_HOME` is not read) or in the file the settings key
+  `pathColors` names (a community theme writes it also when no matugen template does; a path other than the default
+  must then be a full path to a palette file or to no file yet); the folder-icon overlay under
+  `$XDG_DATA_HOME/icons`; hidden desktop entries for the web mail services chosen in the Apps tab; the last seed
+  colour and previews in the cache folder.
 - The Hyprland files it owns: `monitors.lua`, `nightlight.lua` with `nightlight.frag`, and `sleepybinds.lua` (a
   dated backup before every write that changes it). They are written in place (Hyprland's file watcher needs a plain
   modification), from values the shell formatted or escaped itself (`\`, `"`, newline, carriage return and
@@ -194,7 +202,9 @@ named under `hypridle.conf`.
   `xdg-settings` (Apps tab), and the icon theme, interface font and light or dark style through `gsettings`
   (Theme tab). The Apply bar names these before anything is written.
 - Theming writes the colour files the user's own matugen config lists as outputs: matugen does this for the
-  wallpaper's colours, and for a community theme the shell renders the same templates into the same files.
+  wallpaper's colours, and for a community theme the shell renders the same templates into the same files. A community theme
+  also writes the shell's palette to the file the shell reads (`pathColors`) when no template does; a path other than
+  the default only when it is a full path to a palette file or to no file yet.
 - Over DDC/CI, only VCP codes on an allow-list (brightness, contrast, colour preset, input source) and only
   values the monitor lists in its capabilities. Factory reset and power mode are refused twice, once when asked
   and once before the write leaves the queue. The udev rule that grants access to the display buses is shown

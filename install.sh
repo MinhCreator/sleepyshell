@@ -38,7 +38,8 @@ for a in "$@"; do
     esac
 done
 
-CFG=${XDG_CONFIG_HOME:-$HOME/.config}
+# an empty or relative XDG_CONFIG_HOME counts as unset (XDG Base Directory spec; scripts/xdgdirs.py does the same)
+case ${XDG_CONFIG_HOME:-} in /*) CFG=$XDG_CONFIG_HOME ;; *) CFG=$HOME/.config ;; esac
 STATE_BASE=${XDG_STATE_HOME:-$HOME/.local/state}/sleepyshell/install
 STAMP=$(date +%Y%m%d-%H%M%S)
 BK=$STATE_BASE/backups/$STAMP
@@ -51,7 +52,7 @@ PLAN=$WORK/plan.json
 LOG=$WORK/steps.log
 
 # ---------------------------------------------------------------------------------------------------------------------
-# Checks that need no question: who, where, which system, which compositor. Each one stops with a plain sentence.
+# Checks that need no question: who, where, which system, is this Hyprland. Each one stops with a plain sentence.
 die() {
     printf '\n%s\n\n' "$*" >&2
     exit 1
@@ -686,9 +687,7 @@ for o in m["outputs"]:
         continue
     print(("rewrite " if o["exists"] else "create  ") + o["path"])' "$PLAN" "$([ -n "$DO_MATUGEN" ] || [ "$(jget matugen.hasColors)" = true ] && echo yes || echo no)")
         printf '%s\n' "${outs[@]#* }" | sed 's/^ *//' >"$WORK/theme-shown"
-        if [ "$(jget themeSafe)" = false ]; then
-            TODO+=("Theme: not run, because XDG_CONFIG_HOME is not ~/.config and matugen would read another config than the one the shell uses. Run scripts/theme.py yourself once the two agree.")
-        elif [ "$(jget matugen.parses)" != false ]; then
+        if [ "$(jget matugen.parses)" != false ]; then
             body_clear
             say n "Run the theme once now? It sets a random wallpaper from ~/Pictures/Wallpapers (Hyprland's own wallpapers while that folder is empty) and makes the palette from it, which matugen writes into every file its config lists:"
             for o in "${outs[@]}"; do say a "  $o"; done

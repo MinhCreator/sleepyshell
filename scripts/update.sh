@@ -1,5 +1,5 @@
 #!/bin/sh
-# The updater's terminal (Updates.qml, "Update now"): a big "UPDATER" banner so the sudo prompt
+# The updater's terminal (services/Updates.qml, "Update now"): a big "UPDATER" banner so the sudo prompt
 # does not sit in a bare window, then paru -Syu. In place of fastfetch's CachyOS logo
 # (letters only, outline only, bold and italic): JetBrains Mono ExtraBold Italic
 # rendered once to a grid and reduced to its edge cells, each drawn with its own letter. Written

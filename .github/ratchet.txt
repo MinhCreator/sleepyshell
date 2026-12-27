@@ -68,7 +68,6 @@
 1 missing-property sleepybar/components/BarIndicator.qml
 8 unqualified sleepybar/components/BarIndicator.qml
 2 unresolved-type sleepybar/components/BarIndicator.qml
-2 incompatible-type sleepybar/components/CentreHeader.qml
 2 missing-property sleepybar/components/CentreHeader.qml
 5 unqualified sleepybar/components/CentreHeader.qml
 14 unqualified sleepybar/components/DeviceRow.qml
@@ -123,7 +122,7 @@
 1 unqualified sleepybar/widgets/clipboard/Clipboard.qml
 2 Quick.layout-positioning sleepybar/widgets/clock/ControlCentre.qml
 4 required sleepybar/widgets/clock/ControlCentre.qml
-91 unqualified sleepybar/widgets/clock/ControlCentre.qml
+90 unqualified sleepybar/widgets/clock/ControlCentre.qml
 1 unresolved-type sleepybar/widgets/clock/ControlCentre.qml
 1 unqualified sleepybar/widgets/inputshow/ClicksIndicator.qml
 1 unqualified sleepybar/widgets/inputshow/KeysIndicator.qml
