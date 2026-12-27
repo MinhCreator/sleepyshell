@@ -33,6 +33,9 @@ def main():
                           ("XDG_DATA_HOME", "home/data")):
             (tmp / name).mkdir(parents=True, exist_ok=True, mode=0o700)
             env[var] = str(tmp / name)
+        # far larger than the window the test shows it in
+        (tmp / "big.ppm").write_bytes(b"P6 4000 3000 255\n" + bytes(4000 * 3000 * 3))
+        env["LOCKTEST_IMAGE"] = str(tmp / "big.ppm")
         try:
             out = subprocess.run(["qs", "-p", str(shell)], env=env, timeout=60, stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT, text=True).stdout

@@ -38,7 +38,10 @@ Rectangle {
 
         Image {
             anchors.fill: parent
+            objectName: "wallpaper"
             anchors.margins: -root.blurRadius
+            // decode at the size it is drawn, not the file's: a huge wallpaper would cost the lock its memory
+            sourceSize: Qt.size(root.width + 2 * root.blurRadius, root.height + 2 * root.blurRadius)
             source: root.wallpaper === "" ? "" : "file://" + root.wallpaper.split("/").map(encodeURIComponent).join("/")
             fillMode: Image.PreserveAspectCrop
             asynchronous: true

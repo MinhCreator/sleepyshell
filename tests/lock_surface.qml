@@ -46,6 +46,13 @@ FloatingWindow {
             Qt.quit();
         }
 
+        function test_wallpaper() {
+            const image = findChild(surface, "wallpaper");
+            fake.wallpapers = {"": Quickshell.env("LOCKTEST_IMAGE")};
+            tryCompare(image, "status", Image.Ready);
+            check("the wallpaper is decoded at the screen's size, not the file's", image.implicitHeight <= surface.height + 96, true);
+        }
+
         function test_input() {
             Quickshell.clipboardText = "copied";
             type("hunter2");
