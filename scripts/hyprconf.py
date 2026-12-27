@@ -131,6 +131,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import xdgdirs  # noqa: E402
 
 MAX_LOOP = 10000  # iterations of one numeric for loop that are expanded
+# what a file may cost to read, far above any real config: nothing of it is run, but it could still hang or fill the memory
+MAX_LOOP_WORK = 1_000_000  # characters scanned in expanded loops, all loops together
+MAX_STRING = 100_000       # a value made by .. or $variables
+MAX_DEPTH = 100            # expressions inside expressions
+MAX_NESTING = 50           # loops, functions and files inside each other
+MAX_ERRORS = 500           # lines of an imported file that are reported one by one
 
 
 class Unresolved(Exception):
@@ -321,6 +327,7 @@ class Parser:
     def __init__(self, text, pos):
         self.t = text
         self.pos = pos
+        self.depth = 0
 
     def peek(self):
         """(kind, value, end) of the next token, without consuming it."""
@@ -347,12 +354,15 @@ class Parser:
         if c.isdigit() or (c == "." and i + 1 < n and t[i + 1].isdigit()):
             m = NUMBER.match(t, i)
             s = m.group()
-            if s[:2].lower() == "0x":
-                v = int(s, 16)
-            elif re.fullmatch(r"\d+", s):
-                v = int(s)
-            else:
-                v = float(s)
+            try:
+                if s[:2].lower() == "0x":
+                    v = int(s, 16)
+                elif re.fullmatch(r"\d+", s):
+                    v = int(s)
+                else:
+                    v = float(s)
+            except ValueError:
+                raise ParseError("a number too long to read")
             return ("num", v, m.end())
         for op in TOKEN_OPS:
             if t.startswith(op, i):
@@ -376,6 +386,15 @@ class Parser:
             raise ParseError("expected %s at offset %d" % (op, self.pos))
 
     def expr(self, limit=0):
+        if self.depth >= MAX_DEPTH:
+            raise ParseError("nested too deeply")
+        self.depth += 1
+        try:
+            return self.binary(limit)
+        finally:
+            self.depth -= 1
+
+    def binary(self, limit):
         tok = self.peek()
         if (tok[0] == "name" and tok[1] == "not") or (tok[0] == "op" and tok[1] in ("-", "#", "~")):
             self.pos = tok[2]
@@ -497,12 +516,11 @@ class Parser:
 
 def dotted(node):
     """'a.b.c' for a name/field chain, else None."""
-    if node[0] == "name":
-        return node[1]
-    if node[0] == "field":
-        base = dotted(node[1])
-        return None if base is None else base + "." + node[2]
-    return None
+    parts = []
+    while node[0] == "field":
+        parts.append(node[2])
+        node = node[1]
+    return ".".join([node[1]] + parts[::-1]) if node[0] == "name" else None
 
 
 # ---- Lua evaluation -----------------------------------------------------------------------------
@@ -557,6 +575,12 @@ class Evaluator:
         self.loader = loader  # callable(module name) -> the table the module returns, or None
 
     def ev(self, node, env):
+        try:
+            return self.value(node, env)
+        except (TypeError, ValueError, OverflowError, RecursionError):
+            raise Unresolved("a value this parser cannot work out")
+
+    def value(self, node, env):
         k = node[0]
         if k == "lit":
             return node[1]
@@ -623,7 +647,10 @@ class Evaluator:
             return a if truthy(a) else self.ev(node[3], env)
         a, b = self.ev(node[2], env), self.ev(node[3], env)
         if op == "..":
-            return to_str(a) + to_str(b)
+            a, b = to_str(a), to_str(b)
+            if len(a) + len(b) > MAX_STRING:
+                raise Unresolved("the string is too long")
+            return a + b
         if op == "==":
             return lua_eq(a, b)
         if op == "~=":
@@ -769,6 +796,8 @@ class Discovery:
         self.ev = Evaluator(self.load_module)
         self.stack = []  # frames of the files being scanned, innermost last
         self.last_return = None
+        self.nesting = 0
+        self.loop_work = MAX_LOOP_WORK
         # inside hl.on("hyprland.start", function() ... end): run once when Hyprland starts (the usual place for autostart lines)
         self.at_start = False
 
@@ -919,6 +948,17 @@ class Discovery:
     def scan(self, text, a, b, env, in_loop, ctx):
         """Walks text[a:b]. ctx is None, or the reason that every bind found here is unreadable.
         Returns the value of a top-level `return`, if any."""
+        if self.nesting >= MAX_NESTING:
+            self.cur()["pos"] = a
+            self.bad(a, min(b, a + 80), "loops, functions or files nested too deeply")
+            return None
+        self.nesting += 1
+        try:
+            return self.scan_text(text, a, b, env, in_loop, ctx)
+        finally:
+            self.nesting -= 1
+
+    def scan_text(self, text, a, b, env, in_loop, ctx):
         i, depth, ret = a, 0, None
         while i < b:
             c = text[i]
@@ -1061,6 +1101,8 @@ class Discovery:
                 if tok[:2] != ("name", "do"):
                     raise ParseError("do expected")
                 body_start = p.pos
+                if self.loop_work <= 0:
+                    raise Unresolved("the loops are too big to expand")
                 lo_v, hi_v, st_v = (self.ev.ev(n, env) for n in (lo, hi, step))
                 if not all(is_num(v) for v in (lo_v, hi_v, st_v)):
                     raise Unresolved("loop bound is not a number")
@@ -1072,6 +1114,11 @@ class Discovery:
                     v += st_v
                     if len(values) > MAX_LOOP:
                         raise Unresolved("loop runs more than %d times" % MAX_LOOP)
+                cost = len(values) * (end - body_start + 10)
+                if cost > self.loop_work:
+                    self.loop_work = 0
+                    raise Unresolved("the loops are too big to expand")
+                self.loop_work -= cost
             except ParseError as e:
                 reason = "loop header: " + str(e)
             except Unresolved as e:
@@ -1147,16 +1194,23 @@ def strip_conf_comment(line):
     return (s[:k] if k >= 0 else s).replace("\0", "#")
 
 
+def expand_vars(s, variables):
+    """s with every $name replaced, the longest names first; Unresolved when it grows past MAX_STRING (variables that
+    name each other double in size at every step)."""
+    for name in sorted(variables, key=len, reverse=True):
+        count = s.count("$" + name)
+        if count:
+            if len(s) + count * len(variables[name]) > MAX_STRING:
+                raise Unresolved("the variables in this line make it too long")
+            s = s.replace("$" + name, variables[name])
+    return s
+
+
 def discover_conf(main, root):
     d = Discovery(root)
     variables = {}
 
-    def subst(s):
-        for name in sorted(variables, key=len, reverse=True):
-            s = s.replace("$" + name, variables[name])
-        return s
-
-    def read(path, frm=None, line=None):
+    def read(path, frm=None, line=None, nesting=0):
         key = str(path)
         if key in d.seen:
             return
@@ -1185,22 +1239,28 @@ def discover_conf(main, root):
                 continue
             k, _, v = text.partition("=")
             k, v = k.strip(), v.strip()
-            if k.startswith("$"):
-                variables[k[1:]] = subst(v)
-                continue
-            if depth:
-                continue
             raw = re.sub(r"\s+", " ", orig.strip())
-            v = subst(v)
-            if k == "source":
+            try:
+                if k.startswith("$"):
+                    variables[k[1:]] = expand_vars(v, variables)
+                    continue
+                if depth:
+                    continue
+                v = expand_vars(v, variables)
+            except Unresolved as e:
+                d.unreadable.append({"file": key, "line": no, "raw": clip(raw), "reason": str(e)})
+                continue
+            if k == "source" and nesting >= MAX_NESTING:
+                d.unreadable.append({"file": key, "line": no, "raw": raw, "reason": "files sourced too deeply"})
+            elif k == "source":
                 target = os.path.expanduser(v)
                 if not os.path.isabs(target):
                     target = os.path.join(os.path.dirname(key), target)
                 if any(ch in target for ch in "*?["):
                     for hit in sorted(glob.glob(target)):
-                        read(Path(hit), key, no)
+                        read(Path(hit), key, no, nesting + 1)
                 else:
-                    read(Path(os.path.normpath(target)), key, no)
+                    read(Path(os.path.normpath(target)), key, no, nesting + 1)
             elif k == "submap":
                 submap = "" if v == "reset" else v
             elif k == "monitor":
@@ -1827,7 +1887,6 @@ def set_programs(pairs, root_arg=None, dry=False):
 
 IMPORT_MAX_BYTES = 256 * 1024
 IMPORT_MAX_COMMAND = 2000
-IMPORT_MAX_LINE = 4 * IMPORT_MAX_COMMAND  # a .conf bind line once its $variables are filled in
 IMPORT_MODS = {"SUPER": "SUPER", "CTRL": "CTRL", "CONTROL": "CTRL", "ALT": "ALT", "SHIFT": "SHIFT"}
 IMPORT_FLAGS = ("locked", "repeating", "release", "mouse")  # the options an imported keybind may carry
 IMPORT_KEY = re.compile(r"[A-Za-z0-9_:]+")
@@ -2109,16 +2168,10 @@ def parse_conf_binds(text, resolve):
             ignored += 1
             continue
         raw = clip(orig)
-        # the length is worked out before each replace: variables that hold each other grow past any memory
-        for name in sorted(variables, key=len, reverse=True):
-            used = v.count("$" + name)
-            if used:
-                if len(v) + used * (len(variables[name]) - len(name) - 1) > IMPORT_MAX_LINE:
-                    v = None
-                    break
-                v = v.replace("$" + name, variables[name])
-        if v is None:
-            errors.append({"line": no, "raw": raw, "reason": "the line is too long once its $variables are filled in"})
+        try:
+            v = expand_vars(v, variables)
+        except Unresolved as e:
+            errors.append({"line": no, "raw": raw, "reason": str(e)})
             continue
         letters = k[4:]
         if any(ch not in CONF_FLAGS and ch != "d" for ch in letters):
@@ -2190,7 +2243,12 @@ def parse_binds(file_arg, resolve_root=None):
     text = data.decode("utf-8", errors="replace")
     fmt = "conf" if path.suffix.lower() == ".conf" else "lua"
     out["format"] = fmt
-    out["binds"], out["errors"], out["ignored"] = (parse_conf_binds if fmt == "conf" else parse_lua_binds)(text, make_resolver(variables))
+    out["binds"], errors, out["ignored"] = (parse_conf_binds if fmt == "conf" else parse_lua_binds)(text, make_resolver(variables))
+    # the window makes a row of each: the rest is counted in one
+    if len(errors) > MAX_ERRORS:
+        rest = len(errors) - MAX_ERRORS
+        errors = errors[:MAX_ERRORS] + [{"line": errors[MAX_ERRORS]["line"], "raw": "", "reason": "and %d more lines like these" % rest}]
+    out["errors"] = errors
     return out
 
 
