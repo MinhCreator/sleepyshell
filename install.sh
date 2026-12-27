@@ -150,6 +150,8 @@ wrap_body() {
         s=${e%%$'\t'*} t=${e#*$'\t'}
         if [ -z "$t" ]; then WRAPPED+=("n"$'\t'""); continue; fi
         ind=${t%%[! ]*}
+        # a line of a shown file keeps its "| " on every row it is wrapped to, at any width
+        [[ $t == "| "* ]] && ind="| "
         while IFS= read -r line; do
             WRAPPED+=("$s"$'\t'"$line")
         done < <(printf '%s\n' "${t#"$ind"}" | fold -s -w $((w - ${#ind})) | sed "s/^/$ind/;s/ *$//")
