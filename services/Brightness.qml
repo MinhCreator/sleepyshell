@@ -78,7 +78,7 @@ Singleton {
     }
 
     // ---- external monitors over DDC/CI ----
-    property var ddcCommand: ["python3", Quickshell.shellPath("scripts/ddc.py")]
+    property var ddcCommand: ["python3", "-I", Quickshell.shellPath("scripts/ddc.py")]
     // pause between two writes to one bus
     property int ddcSpacing: 150
     readonly property string ddcCode: "0x10"

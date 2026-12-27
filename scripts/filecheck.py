@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 """What state are these paths in? Prints one JSON list, one object per path argument, in the order given:
 
   filecheck.py PATH...

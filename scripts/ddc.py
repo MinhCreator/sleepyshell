@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 """Monitor controls over DDC/CI (brightness, contrast, input, colour preset), for sleepyshell.
 
   ddc.py list                    connected monitors with their DDC bus, as JSON

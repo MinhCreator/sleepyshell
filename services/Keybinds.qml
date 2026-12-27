@@ -423,7 +423,7 @@ Singleton {
         bindsProc.list = list;
         bindsProc.apply = apply === true;
         bindsProc.text = text;
-        bindsProc.command = ["python3", HyprConfig.script, "write-binds", customPath].concat(sha ? ["--confirmed", sha] : []);
+        bindsProc.command = ["python3", "-I", HyprConfig.script, "write-binds", customPath].concat(sha ? ["--confirmed", sha] : []);
         bindsProc.stdinEnabled = true;
         bindsProc.running = true;
     }
@@ -770,7 +770,7 @@ Singleton {
         exportFailed = false;
         exportAsk = "";
         exportProc.text = exportText(exportAll);
-        exportProc.command = ["python3", HyprConfig.script, "export-binds", path].concat(replace ? ["--replace"] : []);
+        exportProc.command = ["python3", "-I", HyprConfig.script, "export-binds", path].concat(replace ? ["--replace"] : []);
         exportProc.stdinEnabled = true;
         exportProc.running = true;
     }
@@ -951,7 +951,7 @@ Singleton {
 
     Process {
         id: parseProc
-        command: ["python3", HyprConfig.script, "parse-binds", root.importPath].concat(root.importDefaults ? ["--resolve", HyprConfig.dir] : [])
+        command: ["python3", "-I", HyprConfig.script, "parse-binds", root.importPath].concat(root.importDefaults ? ["--resolve", HyprConfig.dir] : [])
         stdout: StdioCollector {
             onStreamFinished: root.takeImport(text)
         }

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 """The Theme tab's Appearance section: icon theme, interface font, GNOME's light/dark preference and the folder-colour overlay.
 Python standard library only; every answer is one JSON object on stdout.
 
@@ -39,7 +39,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -279,22 +278,6 @@ def cmd_fonts(_a):
     return out({"ok": rc == 0, "fonts": sorted(names, key=str.lower)})
 
 
-def write_atomic_text(path, text):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    real = theme.write_target(path)  # through a link, so the link stays; refuses a link that leads nowhere
-    fd, tmp = tempfile.mkstemp(dir=real.parent, prefix="." + real.name + ".")
-    try:
-        with os.fdopen(fd, "w") as f:
-            f.write(text)
-        os.replace(tmp, real)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-
-
 def write_overlay(base):
     """$XDG_DATA_HOME/icons/Sleepytheme-Folders/index.theme, rewritten only when the base theme changed."""
     d = overlay_root() / OVERLAY
@@ -308,7 +291,7 @@ def write_overlay(base):
             return False
     except OSError:
         pass
-    write_atomic_text(idx, text)
+    theme.write_atomic(idx, text)
     return True
 
 
@@ -471,7 +454,7 @@ def cmd_folders_setup(a):
     backup = path.with_name(path.name + ".bak-" + datetime.datetime.now().strftime("%Y-%m-%d-%H%M%S"))
     try:
         shutil.copy2(path, backup)
-        write_atomic_text(path, new)
+        theme.write_atomic(path, new)
     except OSError as e:
         return out({"ok": False, "error": f"cannot write the matugen config: {e}"}, 1)
     return out({"ok": True, "changed": True, "backup": str(backup)})
@@ -498,7 +481,7 @@ def cmd_folders_preview(a):
         dest = d / (n + ".svg")
         try:
             if not dest.is_file() or dest.read_text() != text:
-                write_atomic_text(dest, text)
+                theme.write_atomic(dest, text)
         except OSError:
             continue
         res[n] = str(dest)

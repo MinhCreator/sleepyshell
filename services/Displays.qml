@@ -2,6 +2,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "Lua.js" as Lua
 
 // Display settings for the settings window's Display tab. Under the Lua config a monitor cannot
 // be changed at run time (`hyprctl keyword monitor` fails), so
@@ -67,7 +68,7 @@ Singleton {
     // ---- reading ------------------------------------------------------------------------------
 
     function unquote(s) {
-        return s.length >= 2 && s.startsWith('"') && s.endsWith('"') ? s.slice(1, -1) : s;
+        return s.length >= 2 && s.startsWith('"') && s.endsWith('"') ? Lua.unstr(s.slice(1, -1)) : s;
     }
 
     function num(s, def) {
@@ -237,7 +238,7 @@ Singleton {
         if (names.length === 0 || JSON.stringify(names) === root.hdrAsked)
             return;
         root.hdrAsked = JSON.stringify(names);
-        edid.command = ["python3", root.edidScript, "hdr"].concat(root.edidArgs, names);
+        edid.command = ["python3", "-I", root.edidScript, "hdr"].concat(root.edidArgs, names);
         edid.running = true;
     }
     property string hdrAsked: ""
@@ -260,13 +261,13 @@ Singleton {
     // bitdepth are only written when they differ from Hyprland's default or were there already
     function blockText(name, keys, d) {
         const set = {
-            output: '"' + name + '"',
-            mode: '"' + d.mode + '"',
-            scale: '"' + fmtScale(d.scale) + '"',
+            output: Lua.str(name),
+            mode: Lua.str(d.mode),
+            scale: Lua.str(fmtScale(d.scale)),
             vrr: String(d.vrr),
             transform: String(d.transform),
             bitdepth: String(d.bitdepth),
-            cm: '"' + d.cm + '"',
+            cm: Lua.str(d.cm),
             sdrbrightness: fmtNum(d.sdrbrightness),
             sdrsaturation: fmtNum(d.sdrsaturation)
         };

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 """Writes hypridle's config from sleepyshell's Idle settings, then restarts hypridle if it runs.
 
   idle.py             rewrite the file (see "Which file") and restart hypridle.service; only the shell's own file
@@ -365,9 +365,21 @@ def event(name):
     return f"hyprctl dispatch 'hl.dsp.event(\"sleepyshell:{name}\")'"
 
 
+class UnusablePath(Exception):
+    """The shell's folder has a name no line of hypridle.conf can hold."""
+
+
+def shell_word(path):
+    """path as one word of sh that hyprlang leaves alone on its way there: it reads $NAME as a variable and {{ as a sum,
+    so the word is cut after every $ and between braces; '' joins the pieces again. (# is config()'s part.)"""
+    if "\n" in path or "\r" in path:
+        raise UnusablePath("the shell's folder name has a line break")
+    return "''".join(shlex.quote(part) for part in re.split(r"(?<=[$#])|(?<=\{)(?=\{)", path) if part)
+
+
 def config(s):
     # quoted: the repository may be cloned into a folder whose name has a space or a quote
-    lock = f"qs -n -p {shlex.quote(str(SHELL_DIR / 'sleepylock.qml'))}"
+    lock = f"qs -n -p {shell_word(str(SHELL_DIR / 'sleepylock.qml'))}"
     # the shell's own launcher (services/SleepylockLauncher.qml) answers the same Lock signal: whichever takes
     # the file first starts the lock, the other exits at once (qs -n alone loses when both start together).
     # -o: the lock's helpers outlive a lock that is killed or crashes, and must not keep the file taken.
@@ -391,7 +403,8 @@ def config(s):
         "",
         "general {",
         # `loginctl lock-session` and the before-sleep lock end up here; -n: one lock at a time
-        f"    lock_cmd = {lock}",
+        # hyprlang cuts a line at # and reads ## as one; shell_word left no two # side by side, which it would misread
+        f"    lock_cmd = {lock.replace('#', '##')}",
     ]
     if s["lockBeforeSleep"]:
         out.append("    before_sleep_cmd = loginctl lock-session")
@@ -513,12 +526,17 @@ def backup(target):
 
 
 def write_through(target, text):
-    """Replace the file whole and atomically: a temporary file beside it, then a rename over it."""
+    """Replace the file whole and atomically: a temporary file beside it, then a rename over it. An existing file that is
+    stricter than 0644 stays so."""
+    try:
+        mode = target.stat().st_mode & 0o644
+    except FileNotFoundError:
+        mode = 0o644
     fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".hypridle-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w") as f:
             f.write(text)
-        os.chmod(tmp, 0o644)
+        os.chmod(tmp, mode)
         os.replace(tmp, target)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
@@ -565,6 +583,9 @@ def main(argv):
         text = config(settings(battery))
     except SettingsBroken as exc:
         return refuse_broken(str(exc), tell="--print" not in argv)
+    except UnusablePath as exc:
+        print(f"not written: {exc}", file=sys.stderr)
+        return EXIT_UNSAFE
     if "--print" in argv:
         print(text)
         return 0
@@ -629,9 +650,14 @@ def main(argv):
         write_through(target, text)
         # restart only a running hypridle: enabling it is the user's choice
         if shutil.which("systemctl"):
-            active = subprocess.run(["systemctl", "--user", "is-active", "--quiet", UNIT]).returncode == 0
-            if active:
-                subprocess.run(["systemctl", "--user", "restart", UNIT])
+            # limits, so a hung systemd does not keep the lock: longer than the unit's own stop timeout of 90 s
+            try:
+                active = subprocess.run(["systemctl", "--user", "is-active", "--quiet", UNIT], timeout=30).returncode == 0
+                if active:
+                    subprocess.run(["systemctl", "--user", "restart", UNIT], timeout=120)
+            except subprocess.TimeoutExpired:
+                print(f"wrote {target}, but systemd gave no answer: restart {UNIT} yourself" + (f"; the old file is {saved}" if saved else ""))
+                return 1
     print(f"wrote {target} ({'battery' if battery else 'plugged in'} set)" + (f"; the old file is {saved}" if saved else ""))
     return 0
 

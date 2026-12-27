@@ -879,6 +879,8 @@ Singleton {
     // the bell's do-not-disturb switch. `committed` follows once the file is saved, at once when
     // the file already holds them (then nothing is written); `writeFailed` when it cannot be written.
     function commitValues(values) {
+        // first, so these values go on top of a hand edit, and a file damaged meanwhile is not written over
+        catchUp();
         const keys = Object.keys(values);
         const was = {};
         for (const k of keys)
@@ -899,6 +901,18 @@ Singleton {
         saving = saving.concat(keys);
         if (changed || stale)
             writeFile();
+    }
+
+    // the watcher tells of an outside edit a moment later than the edit; a save in that moment would write over it. So
+    // the file is read here and now, and taken in when it is neither what was last read or saved nor what is being saved
+    property string onDisk: ""
+    function catchUp() {
+        disk.reload();
+        const text = disk.text();
+        if (!disk.loaded || text === root.onDisk || text === file.text())
+            return;
+        root.onDisk = text;
+        root.loadText(text);
     }
 
     // set the adapter's properties, without a write; whether any changed. One write for the lot follows, not one
@@ -1415,7 +1429,10 @@ Singleton {
         watchChanges: true
         blockLoading: true
         printErrors: false
-        onLoaded: root.loadText(text())
+        onLoaded: {
+            root.onDisk = text();
+            root.loadText(root.onDisk);
+        }
         onLoadFailed: {
             root.clearBroken();
             Qt.callLater(root.tryMigrate);
@@ -1425,6 +1442,7 @@ Singleton {
             recheck.restart();
         }
         onSaved: {
+            root.onDisk = text();
             root.saveError = "";
             const keys = root.saving;
             root.saving = [];
@@ -1462,6 +1480,15 @@ Singleton {
         }
     }
     // ---- END toml ----
+
+    // catchUp's own view of the file: read at once when asked, not watched
+    FileView {
+        id: disk
+        path: root.path
+        preload: false
+        blockAllReads: true
+        printErrors: false
+    }
 
     // the stored values: plain properties that start at the schema defaults; loading the file replaces them
     QtObject {

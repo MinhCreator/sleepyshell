@@ -38,6 +38,14 @@ function isSpace(c) {
     return c === " " || c === "\t";
 }
 
+// s without the white space at its end (a /\s+$/ replace is tried from every space of a long run: square time)
+function trimRight(s) {
+    var n = s.length;
+    while (n > 0 && /\s/.test(s.charAt(n - 1)))
+        n--;
+    return s.slice(0, n);
+}
+
 function parse(input) {
     var text = String(input === undefined || input === null ? "" : input).replace(/\r\n?/g, "\n");
     if (text.charCodeAt(0) === 0xFEFF)
@@ -49,6 +57,12 @@ function parse(input) {
     var cur = sections[0];
     var comments = [];
     var lineStart = true;
+    // the line a key is on, counted on from the last key: counting from the start for every key made a file of many keys
+    // take time with the square of its length, and the bar froze while it read one
+    var lineNo = 1;
+    var counted = 0;
+    // the keys seen in the current section; no prototype, so "constructor" or "__proto__" is a key like any other
+    var keys = Object.create(null);
 
     function skipSpace() {
         while (p < n && isSpace(text.charAt(p)))
@@ -214,7 +228,7 @@ function parse(input) {
                 var e = text.indexOf("\n", p);
                 if (e < 0)
                     e = n;
-                comments.push(text.slice(p + 1, e).replace(/^ /, "").replace(/\s+$/, ""));
+                comments.push(trimRight(text.slice(p + 1, e).replace(/^ /, "")));
                 p = e;
                 continue;
             }
@@ -234,6 +248,7 @@ function parse(input) {
                 p = close + 1;
                 endOfLine();
                 cur = { name: name, entries: [], comments: comments };
+                keys = Object.create(null);
                 comments = [];
                 sections.push(cur);
                 continue;
@@ -247,18 +262,19 @@ function parse(input) {
                 throw new Failure(p, p >= n || text.charAt(p) === "\n" ? "expected = after the key" : "expected = after the key (put text in quotes)");
             p++;
             skipSpace();
-            var line = 1;
-            for (var i = 0; i < startPos; i++)
-                if (text.charAt(i) === "\n")
-                    line++;
+            for (; counted < startPos; counted++)
+                if (text.charAt(counted) === "\n")
+                    lineNo++;
+            var line = lineNo;
             var value;
             if (text.charAt(p) === "[")
                 value = parseArray();
             else
                 value = parseScalar(false);
             endOfLine();
-            if (cur.entries.some(function (x) { return x.key === key; }))
+            if (keys[key])
                 throw new Failure(startPos, "the key " + key + " appears twice in this section");
+            keys[key] = true;
             cur.entries.push({ key: key, value: value, comments: comments, line: line });
             comments = [];
         }

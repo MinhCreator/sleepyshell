@@ -5,11 +5,18 @@
 # <where> is "<repo>/<arch>" for a repository package ("-" when the sync database does not know it) or "@aur".
 # The copy lives in the user's own runtime folder, kept between runs so a sync only fetches what changed.
 # Without one, a private folder for this run only: a fixed name in a shared /tmp could be made by another user first.
+# One check at a time uses the copy: a lock in it, which the sync's programs inherit, so it stays held while a pacman
+# of a killed check still runs. Only under that lock a left-over pacman lock (db.lck, from a killed check) is removed.
+# A failed query is never shown as "nothing pending": pacman -Qu and paru -Qua exit 1 both for that and for an error,
+# and an error says "error:" (LC_ALL=C keeps the word). A failed check prints nothing and exits non-zero; when only the
+# AUR fails, the repository lines are printed without the "AUR" line and the exit code is non-zero.
 # A hung mirror or AUR must not keep the Updates Widget on "checking": each network step (the sync, the AUR query) gets
-# $limit seconds, then SIGINT, on which pacman drops its database lock (on SIGTERM it would leave the lock and lock out
-# every later check), and SIGKILL 10 s after that. On a timeout nothing is printed and the exit code is 124.
+# $limit seconds, then SIGINT, on which pacman drops its database lock (on SIGTERM it would leave the lock), and SIGKILL
+# 10 s after that. On a timeout the exit code is 124.
+export LC_ALL=C
 limit=120
 run="${XDG_RUNTIME_DIR:-}"
+case $run in /*) ;; *) run= ;; esac # a relative one counts as unset (XDG Base Directory)
 if [ -O "$run" ] && [ -d "$run" ]; then
     db="$run/sleepyshell-checkupdates"
     mkdir -p -- "$db"
@@ -18,19 +25,29 @@ else
     db=$(mktemp -d) || exit 1
     trap 'rm -rf -- "$db"' EXIT
 fi
+exec 9>"$db/check.lock" || exit 1
+flock -n 9 || exit 1
+rm -f -- "$db/db.lck"
 [ -e "$db/local" ] || ln -s /var/lib/pacman/local "$db/local"
-# timeout's own codes: 124 when it gave up, 137 when the KILL was needed as well; a killed pacman could not drop its
-# lock, and in the kept copy that lock would fail every later check, so it goes (the copy is this script's alone)
-timeout -s INT -k 10 "$limit" fakeroot -- pacman -Sy --dbpath "$db" --logfile /dev/null --disable-sandbox \
+# timeout's own codes: 124 when it gave up, 137 when the KILL was needed as well
+timeout -s INT -k 10 "$limit" fakeroot -- pacman -Sy --dbpath "$db" --logfile /dev/null --disable-sandbox-filesystem \
     >/dev/null 2>&1
-case $? in 0) ;; 124) exit 124 ;; 137) rm -f -- "$db/db.lck"; exit 124 ;; *) exit 1 ;; esac
-repo=$(pacman -Qu --dbpath "$db" 2>/dev/null | grep -v '\[ignored\]')
-# paru -Qua exits 1 when nothing is pending, so only a timeout counts as failure here
-aur=$(timeout -s INT -k 10 "$limit" paru -Qua 2>/dev/null)
-case $? in 124 | 137) exit 124 ;; esac
+case $? in 0) ;; 124 | 137) exit 124 ;; *) exit 1 ;; esac
+# $1: the exit code of a query whose stderr is in $db/err
+failed() { [ "$1" -gt 1 ] || grep -q '^error:' "$db/err"; }
+repo=$(pacman -Qu --dbpath "$db" 2>"$db/err")
+failed $? && exit 1
+repo=$(printf '%s\n' "$repo" | grep -v '\[ignored\]')
+# 9>&-: paru does not use the copy, and nothing it leaves running may hold the lock
+aur=$(timeout -s INT -k 10 "$limit" paru -Qua 2>"$db/err" 9>&-)
+status=$?
+case $status in
+    124 | 137) status=124 ;;
+    *) if failed "$status"; then status=1; else status=0; fi ;;
+esac
 aur=$(printf '%s\n' "$aur" | grep -v '\[ignored\]')
 echo "REPO $(printf '%s' "$repo" | grep -c .)"
-echo "AUR $(printf '%s' "$aur" | grep -c .)"
+[ "$status" = 0 ] && echo "AUR $(printf '%s' "$aur" | grep -c .)"
 # where each repository package lives (name -> repo/arch), from the same database copy
 names=$(printf '%s\n' "$repo" | awk 'NF { print $1 }')
 where=
@@ -42,5 +59,6 @@ where=
         $0 == "--" { upgrades = 1; next }
         !upgrades { loc[$1] = $2; next }
         NF { print "PKG", (($1 in loc) ? loc[$1] : "-"), $0 }'
-    printf '%s\n' "$aur" | awk 'NF { print "PKG @aur", $0 }'
+    [ "$status" = 0 ] && printf '%s\n' "$aur" | awk 'NF { print "PKG @aur", $0 }'
 }
+exit "$status"

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 """Palette from a wallpaper (matugen), settings from sleepyshell's Theme tab.
 
   theme.py              a random wallpaper from the folder, and its palette
@@ -55,6 +55,11 @@ LAST = xdgdirs.cache_home() / "theme-last-source"
 IMAGES = {".png", ".jpg", ".jpeg", ".webp"}
 # a settings file that does not parse: nothing is changed (the defaults would be applied)
 EXIT_BROKEN = 9
+# seconds the outside programs get, generous for a slow computer: the point is that a hung one does not stay for ever
+MAGICK_TIMEOUT = 120
+QUERY_TIMEOUT = 15      # awww query
+IMG_TIMEOUT = 60        # awww img
+MATUGEN_TIMEOUT = 300   # matugen runs the user's post hooks too
 # Hyprland's own wallpapers, used when the wallpaper folder has no images;
 # installed with Hyprland, so they are there without shipping any here
 FALLBACK = Path("/usr/share/hypr")
@@ -139,7 +144,11 @@ def on_screen(main=""):
     daemon = wallpaper_daemon()
     if not daemon:
         return None
-    out = subprocess.run([daemon, "query"], capture_output=True, text=True).stdout
+    try:
+        out = subprocess.run([daemon, "query"], capture_output=True, text=True, timeout=QUERY_TIMEOUT).stdout
+    except subprocess.TimeoutExpired:
+        print(f"theme: the wallpaper daemon gave no answer in {QUERY_TIMEOUT} s", file=sys.stderr)
+        return None
     # one line per output: ": HDMI-A-1: 2560x1440, scale: 1, currently displaying: image: /path"
     outputs = []
     for line in out.splitlines():
@@ -203,12 +212,42 @@ def session_locked():
     return False
 
 
+def image_format(head):
+    """The ImageMagick name of the raster format a file's first bytes show, else None."""
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if head.startswith(b"\xff\xd8\xff"):
+        return "jpeg"
+    if head.startswith((b"GIF87a", b"GIF89a")):
+        return "gif"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
 def seed_source(wall):
     """One of the wallpaper's 16 main colours, never the previous pick, so a shuffle always
     changes the palette. -resize before -colors: quantising a 4K image took seconds, a 400 px
-    copy takes 0.07 s and the histogram is the same in practice."""
-    out = subprocess.run(["magick", wall, "-resize", "400x400", "-colors", "16", "-depth", "8",
-                          "-format", "%c", "histogram:info:"], capture_output=True, text=True).stdout
+    copy takes 0.07 s and the histogram is the same in practice.
+    ImageMagick picks a decoder by a file's content, whatever its name, so a downloaded "wallpaper" could reach SVG, MSL
+    or an outside program: only the formats of image_format are read, with that decoder named. The file goes in on stdin,
+    so no character of its name ([, *, %, @) means anything, and the bytes checked are the bytes read."""
+    try:
+        with open(wall, "rb") as f:
+            fmt = image_format(f.read(12))
+            if fmt is None:
+                print(f"theme: not a PNG, JPEG, WebP or GIF image: {wall}", file=sys.stderr)
+                return None
+            os.lseek(f.fileno(), 0, os.SEEK_SET)
+            # limits against a picture made to exhaust memory or the disk; the time limit is generous for a slow computer
+            out = subprocess.run(["magick", "-limit", "width", "32KP", "-limit", "height", "32KP",
+                                  "-limit", "memory", "1GiB", "-limit", "map", "2GiB", "-limit", "disk", "2GiB",
+                                  f"{fmt}:-", "-resize", "400x400", "-colors", "16", "-depth", "8",
+                                  "-format", "%c", "histogram:info:"],
+                                 stdin=f, capture_output=True, text=True, timeout=MAGICK_TIMEOUT).stdout
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"theme: cannot read {wall}: {exc}", file=sys.stderr)
+        return None
     colours = re.findall(r"#[0-9A-Fa-f]{6}", out)
     if not colours:
         return None
@@ -232,6 +271,9 @@ def fold_cool(hex_colour):
     hue = hue if 180 <= hue <= 300 else 180 + (1 - d / 240) * 120
     nr, ng, nb = colorsys.hls_to_rgb(hue / 360, ll, ss)
     return "#%02X%02X%02X" % (round(nr * 255), round(ng * 255), round(nb * 255))
+
+
+HEX_COLOUR = re.compile(r"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?")
 
 
 def load_presets():
@@ -277,6 +319,10 @@ def pick_preset(spec, mode):
         if not var:
             raise SystemExit(f"theme: preset '{fam}' has no variants")
     roles = {k: v for k, v in variants[var].items() if k not in ("mode", "derived")}
+    # the values are pasted into the files the templates name, Lua among them: a theme gives colours and nothing else
+    for k, v in roles.items():
+        if not (isinstance(v, str) and HEX_COLOUR.fullmatch(v)):
+            raise SystemExit(f"theme: preset '{fam}': '{k}' is not a colour like \"#1a2b3c\", so nothing was written")
     return fam, var, roles
 
 
@@ -351,7 +397,7 @@ class LinkNowhere(OSError):
 
 
 def write_target(path):
-    """The file an atomic write to path replaces (shared by appearance.py and defaultapps.py). A link is followed: a
+    """The file an atomic write to path replaces (appearance.py and defaultapps.py write through write_atomic). A link is followed: a
     config kept as a link (into a dotfiles repository, say) stays a link and the file it points to gets the text, and
     the temporary file goes beside that file, the only folder where the rename is atomic. A link that leads nowhere
     raises LinkNowhere instead of making its file: where it points may be a repository that is not there."""
@@ -370,7 +416,7 @@ def write_atomic(path, text):
         mode = 0o644
     fd, tmp = tempfile.mkstemp(dir=real.parent, prefix="." + real.name + ".")
     try:
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
         os.chmod(tmp, mode)
         os.replace(tmp, real)
@@ -524,8 +570,12 @@ def run(argv):
     # (awww-daemon runs from autostart; the wallpaper picker and SUPER+SHIFT+W call this script)
     daemon = wallpaper_daemon()
     if not keep and daemon:
-        subprocess.run([daemon, "img", wall, "-t", "fade", "--transition-duration", "0.6",
-                        "--transition-fps", "60"])
+        try:
+            subprocess.run([daemon, "img", wall, "-t", "fade", "--transition-duration", "0.6",
+                            "--transition-fps", "60"], timeout=IMG_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            # the colours do not need the daemon
+            print(f"theme: the wallpaper was not set: no answer in {IMG_TIMEOUT} s", file=sys.stderr)
 
     # a community theme keeps its colours when the wallpaper changes: render it again (the templates may
     # have changed) and leave matugen alone; --palette is the way back to matugen's colours
@@ -541,8 +591,12 @@ def run(argv):
 
     print(f"wallpaper: {wall}")
     print(f"source: {src} -> seed: {seed} ({cfg['scheme']}, {cfg['mode']}, contrast {cfg['contrast']})")
-    return subprocess.run(["matugen", "--type", cfg["scheme"], "--mode", cfg["mode"],
-                           f"--contrast={cfg['contrast']}", "color", "hex", seed]).returncode
+    try:
+        return subprocess.run(["matugen", "--type", cfg["scheme"], "--mode", cfg["mode"],
+                               f"--contrast={cfg['contrast']}", "color", "hex", seed], timeout=MATUGEN_TIMEOUT).returncode
+    except subprocess.TimeoutExpired:
+        print(f"theme: matugen did not finish in {MATUGEN_TIMEOUT} s", file=sys.stderr)
+        return 124
 
 
 if __name__ == "__main__":

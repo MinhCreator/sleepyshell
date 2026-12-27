@@ -38,9 +38,11 @@ for a in "$@"; do
     esac
 done
 
-# an empty or relative XDG_CONFIG_HOME counts as unset (XDG Base Directory spec; scripts/xdgdirs.py does the same)
+# an empty or relative XDG folder counts as unset (XDG Base Directory spec; scripts/xdgdirs.py does the same)
 case ${XDG_CONFIG_HOME:-} in /*) CFG=$XDG_CONFIG_HOME ;; *) CFG=$HOME/.config ;; esac
-STATE_BASE=${XDG_STATE_HOME:-$HOME/.local/state}/sleepyshell/install
+case ${XDG_STATE_HOME:-} in /*) STATE_BASE=$XDG_STATE_HOME ;; *) STATE_BASE=$HOME/.local/state ;; esac
+STATE_BASE=$STATE_BASE/sleepyshell/install
+case ${XDG_DATA_HOME:-} in /*) DATA=$XDG_DATA_HOME ;; *) DATA=$HOME/.local/share ;; esac
 STAMP=$(date +%Y%m%d-%H%M%S)
 BK=$STATE_BASE/backups/$STAMP
 MANIFEST=$STATE_BASE/manifest.tsv
@@ -150,6 +152,8 @@ wrap_body() {
         s=${e%%$'\t'*} t=${e#*$'\t'}
         if [ -z "$t" ]; then WRAPPED+=("n"$'\t'""); continue; fi
         ind=${t%%[! ]*}
+        # a line of a shown file keeps its "| " on every row it is wrapped to, at any width
+        [[ $t == "| "* ]] && ind="| "
         while IFS= read -r line; do
             WRAPPED+=("$s"$'\t'"$line")
         done < <(printf '%s\n' "${t#"$ind"}" | fold -s -w $((w - ${#ind})) | sed "s/^/$ind/;s/ *$//")
@@ -838,7 +842,7 @@ summary() {
     blank
     say b "New files (the installer's own)"
     local any=0
-    [ "$DO_FONT" = 1 ] && { say n "  The clocks' font IBM 3270 (3270font 3.0.1, downloaded from github.com and checked against a fixed SHA-256) in ${XDG_DATA_HOME:-$HOME/.local/share}/fonts"; any=1; }
+    [ "$DO_FONT" = 1 ] && { say n "  The clocks' font IBM 3270 (3270font 3.0.1, downloaded from github.com and checked against a fixed SHA-256) in $DATA/fonts"; any=1; }
     case $DO_LINK in new | move) say n "  $LINK -> $SRC"; any=1 ;; esac
     [ "$DO_SETTINGS" = 1 ] && { say n "  $SRC/sleepysettings.toml (the default settings)"; any=1; }
     [ "$DO_MODULE" = new ] && { say n "  $(jget module.path) (starts the shell, its window rules and keys)"; any=1; }
@@ -930,7 +934,8 @@ run_steps() {
     [ "$DO_THEME" = 1 ] && plan_steps+=("theme|First theme run")
     [ "$START" = 1 ] && plan_steps+=("start|Start the shell")
     for i in "${plan_steps[@]}"; do STEPS+=("${i#*|}") STEP_ST+=(wait); done
-    mkdir -p "$STATE_BASE"
+    # the copies of the user's files lie below: a copy must not be easier to reach than the file was
+    mkdir -p "$STATE_BASE" && chmod 700 "$STATE_BASE"
     pacman -Qq >"$WORK/before" 2>/dev/null
     local core_ok=1 n=0 id st
     for i in "${plan_steps[@]}"; do
@@ -1065,8 +1070,8 @@ do_link() {
 }
 # font_present: is IBM 3270 installed (fontconfig knows the family, or its three files are in the user's font folder)
 font_present() {
-    local f dir=${XDG_DATA_HOME:-$HOME/.local/share}/fonts all=1
-    command -v fc-list >/dev/null && fc-list : family | grep -qxF 'IBM 3270' && return 0
+    local f dir=$DATA/fonts all=1
+    command -v fc-list >/dev/null && grep -qxF 'IBM 3270' <(fc-list : family) && return 0
     for f in "${FONT_FILES[@]}"; do [ -f "$dir/$f" ] || all=0; done
     [ "$all" = 1 ]
 }
@@ -1074,13 +1079,13 @@ do_font() {
     if font_present; then
         DONE+=("The clocks' font IBM 3270 is already installed"); return 0
     fi
-    local dir=${XDG_DATA_HOME:-$HOME/.local/share}/fonts zip=$WORK/3270.zip x=$WORK/3270 want=$FONT_SHA sum f src ok=0
+    local dir=$DATA/fonts zip=$WORK/3270.zip x=$WORK/3270 want=$FONT_SHA sum f src ok=0
     if [ -n "${SLEEPYSHELL_FONT_ZIP:-}" ]; then
         cp -- "$SLEEPYSHELL_FONT_ZIP" "$zip" || { FAIL_WHY="$SLEEPYSHELL_FONT_ZIP could not be read"; return 1; }
         want=${SLEEPYSHELL_FONT_SHA256:-$FONT_SHA}
     else
         command -v curl >/dev/null || { FAIL_WHY="curl is not installed, so the font could not be downloaded"; return 1; }
-        quiet curl -L --fail --proto '=https' --tlsv1.2 --max-time 120 -o "$zip" -- "$FONT_URL" ||
+        quiet curl -L --fail --proto '=https' --tlsv1.2 --max-time 120 --max-filesize 100M -o "$zip" -- "$FONT_URL" ||
             { FAIL_WHY="the download failed ($FONT_URL)"; return 1; }
     fi
     sum=$(sha256sum -- "$zip" | cut -d' ' -f1)

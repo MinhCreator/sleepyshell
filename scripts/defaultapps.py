@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 """Default applications for Sleepysettings' Apps tab (services/DefaultApps.qml).
 
   defaultapps.py scan
@@ -31,7 +31,7 @@ import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import theme  # noqa: E402  (theme.write_target: the file an atomic write replaces, through a link)
+import theme  # noqa: E402  (theme.write_atomic: the file replaced whole, through a link, its mode kept)
 import xdgdirs  # noqa: E402
 
 # id, label, the types a default is written to (`types` plus every cached type that starts with a
@@ -256,7 +256,7 @@ def write_webmail(service):
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, WEBMAIL_PREFIX + service + ".desktop")
     # the shell folder through the config folder's link, so the handler still runs after the clone moves
-    argv = ["python3", str(xdgdirs.shell_dir(__file__) / "scripts" / os.path.basename(__file__)), "webmail", service]
+    argv = ["python3", "-I", str(xdgdirs.shell_dir(__file__) / "scripts" / os.path.basename(__file__)), "webmail", service]
     text = ("[Desktop Entry]\n"
             "# Written by Sleepysettings (Apps, Mail); choosing the service there again rewrites it.\n"
             "Type=Application\n"
@@ -268,11 +268,7 @@ def write_webmail(service):
             # a mailto: handler, not an app to start from a launcher
             "NoDisplay=true\n")
     # a link (applications kept in a dotfiles repository) stays a link: its file is replaced, the temporary file beside it
-    real = str(theme.write_target(path))
-    tmp = real + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, real)
+    theme.write_atomic(Path(path), text)
 
 
 def webmail(service, link):

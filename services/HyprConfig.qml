@@ -146,7 +146,7 @@ Singleton {
 
     Process {
         id: mainProc
-        command: ["python3", root.script, "discover", "--root", root.dir]
+        command: ["python3", "-I", root.script, "discover", "--root", root.dir]
         stdout: StdioCollector {
             onStreamFinished: root.take(text)
         }
@@ -171,7 +171,7 @@ Singleton {
                     proc.running = true;
             }
             property Process proc: Process {
-                command: ["python3", root.script, "discover", "--root", probe.modelData]
+                command: ["python3", "-I", root.script, "discover", "--root", probe.modelData]
                 stdout: StdioCollector {
                     onStreamFinished: root.takeExtra(probe.modelData, text)
                 }

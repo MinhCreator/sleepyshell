@@ -66,7 +66,7 @@ Singleton {
 
     Process {
         id: idleFinder
-        command: ["python3", Quickshell.shellPath("scripts/idle.py"), "--find"]
+        command: ["python3", "-I", Quickshell.shellPath("scripts/idle.py"), "--find"]
         stdout: StdioCollector {
             onStreamFinished: {
                 // the same answer again keeps the old object, so nothing that reads it is worked out anew
@@ -172,7 +172,7 @@ Singleton {
             root.again = true;
             return;
         }
-        check.command = ["python3", Quickshell.shellPath("scripts/filecheck.py")].concat(root.paths);
+        check.command = ["python3", "-I", Quickshell.shellPath("scripts/filecheck.py")].concat(root.paths);
         check.running = true;
     }
 
@@ -382,7 +382,7 @@ Singleton {
     }
     Process {
         id: keyreportProc
-        command: ["python3", HyprConfig.script, "keyreport-state", "--root", HyprConfig.dir]
+        command: ["python3", "-I", HyprConfig.script, "keyreport-state", "--root", HyprConfig.dir]
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
@@ -452,8 +452,8 @@ Singleton {
             return;
         root.setupBusy = id;
         // the reporter's line goes above the binds, and only the line that was shown (its hash)
-        setup.command = id === "keyreport" ? ["python3", HyprConfig.script, "add-keyreport", "--expect", root.keyreport ? root.keyreport.sha : "", "--root", HyprConfig.dir]
-                                           : ["python3", HyprConfig.script, "add-require", p, "--root", HyprConfig.dir];
+        setup.command = id === "keyreport" ? ["python3", "-I", HyprConfig.script, "add-keyreport", "--expect", root.keyreport ? root.keyreport.sha : "", "--root", HyprConfig.dir]
+                                           : ["python3", "-I", HyprConfig.script, "add-require", p, "--root", HyprConfig.dir];
         setup.running = true;
     }
 
@@ -555,7 +555,7 @@ Singleton {
 
     Process {
         id: idlePrinter
-        command: ["python3", Quickshell.shellPath("scripts/idle.py"), "--print", root.idleSource]
+        command: ["python3", "-I", Quickshell.shellPath("scripts/idle.py"), "--print", root.idleSource]
         stdout: StdioCollector {
             onStreamFinished: {
                 const content = text.trim();
@@ -585,7 +585,7 @@ Singleton {
 
     Process {
         id: idleCreator
-        command: ["python3", Quickshell.shellPath("scripts/idle.py"), "--create", root.idleSource, "--expect", root.idleConfirmed].concat(root.idleConfirmedTarget !== "" ? ["--expect-target", root.idleConfirmedTarget] : [])
+        command: ["python3", "-I", Quickshell.shellPath("scripts/idle.py"), "--create", root.idleSource, "--expect", root.idleConfirmed].concat(root.idleConfirmedTarget !== "" ? ["--expect-target", root.idleConfirmedTarget] : [])
         onExited: code => {
             if (code !== 0)
                 console.warn("filechecks: idle.py --create exited with", code);

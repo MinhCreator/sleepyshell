@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 """System information for sleepyshell's settings window (System tab), printed as one JSON object.
 
 Python standard library only. Reads /etc/os-release, /proc, /sys and os.uname; asks hyprctl and qs

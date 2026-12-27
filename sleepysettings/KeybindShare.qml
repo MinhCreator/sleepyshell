@@ -259,6 +259,16 @@ ColumnLayout {
                     }
                 }
 
+                // the row above cuts a long command off; the one who adds it reads all of it here
+                SmallText {
+                    objectName: "importRun"
+                    Layout.leftMargin: 104
+                    visible: item.modelData.run !== ""
+                    wrapMode: Text.WrapAnywhere
+                    color: Theme.fg // qmllint disable unqualified
+                    text: item.modelData.run
+                }
+
                 SmallText {
                     Layout.leftMargin: 104
                     visible: item.modelData.note !== "" || item.modelData.builtin
