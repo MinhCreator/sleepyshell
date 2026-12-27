@@ -61,6 +61,32 @@ ShellRoot {
         field.accepted();
         check(submitted.every(s => s[1] === ""), "it was submitted: " + JSON.stringify(submitted));
 
+        // a caller chooses much of the message (a program's path), so neither text may push the field away
+        second.message = "Run /tmp/\u202e" + "x".repeat(5000) + "\n".repeat(200) + "end";
+        second.actionId = "a".repeat(5000);
+        second.supplementaryMessage = "why\n".repeat(200);
+        Qt.callLater(() => Qt.callLater(() => {
+            const card = prompt.testCard;
+            const bottom = field.mapToItem(card, 0, field.height).y;
+            check(card.height <= 500, "the card is " + card.height + " high");
+            check(bottom <= card.height, "the field is outside the card");
+            for (const text of texts(card, [])) {
+                check(text.mapToItem(card, 0, 0).x + text.width <= card.width, "a line is wider than the card: " + text.text.slice(0, 20));
+                check(text.text.indexOf("\u202e") < 0, "an override character is shown");
+            }
+            finish();
+        }));
+    }
+
+    function texts(item, out) {
+        if (item instanceof Text && item.visible)
+            out.push(item);
+        for (const c of item.children)
+            texts(c, out);
+        return out;
+    }
+
+    function finish() {
         console.log("POLKITTEST " + (failures.length ? "FAIL " + failures.join("; ") : "PASS"));
         Qt.quit();
     }

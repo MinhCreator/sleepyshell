@@ -6,6 +6,7 @@ import Quickshell.Hyprland
 import Quickshell.Services.Polkit
 import qs
 import qs.components
+import "../../../services/NotifText.js" as NotifText
 
 // The session's polkit agent: the password prompt an app gets when it needs admin rights
 // (pkexec, a disk mount, a package tool), drawn in the bar's style. Only one agent can register per
@@ -112,6 +113,7 @@ Scope {
                 spacing: 12
 
                 RowLayout {
+                    Layout.fillWidth: true
                     spacing: 10
 
                     Rectangle {
@@ -129,6 +131,7 @@ Scope {
                     }
 
                     ColumnLayout {
+                        Layout.fillWidth: true
                         spacing: 0
 
                         Text {
@@ -141,8 +144,10 @@ Scope {
 
                         Text {
                             visible: text !== ""
-                            text: root.flow ? root.flow.actionId : ""
+                            Layout.fillWidth: true
+                            text: NotifText.name(root.flow?.actionId) // qmllint disable unqualified
                             textFormat: Text.PlainText
+                            elide: Text.ElideMiddle
                             font.family: Theme.font
                             font.pixelSize: Theme.fontSize - 3
                             color: Theme.fgMuted
@@ -152,8 +157,11 @@ Scope {
 
                 Text {
                     Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
-                    text: root.flow ? root.flow.message : ""
+                    // Wrap, not WordWrap: a long path has no space to break at
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 8
+                    elide: Text.ElideRight
+                    text: NotifText.prompt(root.flow?.message) // qmllint disable unqualified
                     // a password prompt must show the message as written, never as markup (review 4)
                     textFormat: Text.PlainText
                     font.family: Theme.font
@@ -207,9 +215,11 @@ Scope {
                 Text {
                     Layout.fillWidth: true
                     visible: text !== ""
-                    wrapMode: Text.WordWrap
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 4
+                    elide: Text.ElideRight
                     textFormat: Text.PlainText   // the helper's text, never markup
-                    text: root.flow ? root.flow.supplementaryMessage : ""
+                    text: NotifText.prompt(root.flow?.supplementaryMessage) // qmllint disable unqualified
                     font.family: Theme.font
                     font.pixelSize: Theme.fontSize - 1
                     color: root.flow && root.flow.supplementaryIsError ? Theme.urgentFg : Theme.fgMuted

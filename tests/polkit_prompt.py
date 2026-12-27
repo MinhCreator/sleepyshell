@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The password prompt: what is typed for one request never goes to the next.
+"""The password prompt: what is typed for one request never goes to the next, and long text keeps the field on screen.
 
 Runs tests/polkit_prompt.qml headless in a throwaway copy of the shell. In that copy the prompt's agent is a
 stand-in (no polkit, no PAM, no system bus) and its overlay a plain window. Needs qs. Exits 0 when it passes.

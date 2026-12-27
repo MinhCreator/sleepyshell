@@ -56,6 +56,12 @@ function body(s) {
     return clean(s, maxBody).replace(/<\/?[biu]>/g, "");
 }
 
+// The password prompt shows these: a caller picks part of polkit's message (the program it wants run), so the
+// same characters go, and a length keeps the field on screen.
+function prompt(s) {
+    return clean(s, 1000);
+}
+
 // the buttons of a card: every action but the default one, which is a click on the card
 function buttons(actions) {
     const out = [];
