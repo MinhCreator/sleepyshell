@@ -480,7 +480,8 @@ Singleton {
         // the last one: the caller ends the text, and an entry's name could hold the same words
         const text = String(body ?? "");
         const at = Math.max(text.lastIndexOf("was used by "), text.lastIndexOf("were used by "));
-        const m = at < 0 ? null : /^(?:was|were) used by (.+?)(?: \(PID: (\d{1,10})\))?\s*$/.exec(text.slice(at));
+        // no longer than a path and a PID can be: the pattern takes the square of a long run of spaces
+        const m = at < 0 || text.length - at > 4200 ? null : /^(?:was|were) used by (.+?)(?: \(PID: (\d{1,10})\))?\s*$/.exec(text.slice(at));
         if (!m)
             return null;
         const cmd = m[1].trim().split("/").pop();

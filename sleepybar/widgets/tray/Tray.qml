@@ -213,6 +213,7 @@ RowLayout {
         }
         const [name, path] = s.split("?path=");
         const file = name.slice(name.lastIndexOf("/") + 1);
-        return Quickshell.iconPath(file, true) || LocalImage.fileUrl(path.replace(/\/+$/, "") + "/" + file);
+        // no folder is longer than PATH_MAX, and the pattern takes the square of a long run of slashes
+        return Quickshell.iconPath(file, true) || (path.length > 4096 ? "" : LocalImage.fileUrl(path.replace(/\/+$/, "") + "/" + file));
     }
 }
