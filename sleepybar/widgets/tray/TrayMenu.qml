@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Widgets
 import qs
 import qs.components
+import qs.services
 import qs.sleepybar.components
 import "../../../services/LocalImage.js" as LocalImage
 
@@ -65,9 +66,11 @@ IslandDropdown {
     // local sources (LocalImage.js): an entry's image data comes through Quickshell's pixmap provider
     function iconSource(ic) {
         const s = String(ic ?? "");
+        // no slash in a theme name: the lookup itself would open a path
         if (s.startsWith("image://icon/"))
-            return Quickshell.iconPath(s.slice(13), true) ? s : "";
-        return LocalImage.only(s);
+            return !s.slice(13).includes("/") && Quickshell.iconPath(s.slice(13), true) ? s : "";
+        // a file only as its checked copy (ImageGate)
+        return ImageGate.url(LocalImage.only(s)) ?? ""; // qmllint disable unqualified
     }
 
     function visibleEntries(all) {

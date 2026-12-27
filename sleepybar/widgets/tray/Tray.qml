@@ -32,8 +32,10 @@ RowLayout {
             // delegate is rebuilt with a new item and only the id stays the same
             readonly property bool isVoxtype: modelData.id === "voxtype"
             // no local icon, or one that failed to load: the glyph shows in its place
-            readonly property string iconSrc: root.iconSource(modelData.icon)
-            readonly property bool iconMissing: iconSrc === "" || trayImg.status === Image.Error
+            // null while a file icon is checked (ImageGate): neither icon nor glyph for that moment
+            readonly property var iconChecked: root.shownIcon(modelData.icon)
+            readonly property string iconSrc: iconChecked ?? ""
+            readonly property bool iconMissing: iconChecked === "" || trayImg.status === Image.Error
             implicitWidth: 24
             implicitHeight: Theme.buttonHeight
             hoverEnabled: true
@@ -183,6 +185,11 @@ RowLayout {
         }
     }
 
+    // what the tray's image loads: a file only as its checked copy
+    function shownIcon(icon) {
+        return ImageGate.url(root.iconSource(icon)); // qmllint disable unqualified
+    }
+
     // A tray icon as a local source only (LocalImage.js), else "" (the glyph shows). Quickshell gives
     // "image://icon/<name>", "image://icon/<name>?path=<dir>" (the app's own icon folder) or its pixmap
     // provider. A bare name is the theme icon only when the theme has it, a path or file: URL loads as a
@@ -199,7 +206,8 @@ RowLayout {
                 return LocalImage.fileUrl(name);
             if (name.startsWith("file:"))
                 return LocalImage.fromFileUrl(name);
-            if (name === "" || name.includes(":") || name.includes("?"))
+            // no slash: "../.." walks out of the icon theme (Notifs.localIcon)
+            if (name === "" || name.includes(":") || name.includes("?") || name.includes("/"))
                 return "";
             return Quickshell.iconPath(name, true);
         }

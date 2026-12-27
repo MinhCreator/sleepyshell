@@ -19,7 +19,9 @@ Rectangle {
     // load gives way to the app's icon, and with none left the bell shows
     readonly property var iconSources: Notifs.iconUrls(notif)
     property int iconTry: 0
-    onIconSourcesChanged: iconTry = 0
+    // by content: the list is rebuilt whenever any image is answered
+    readonly property string iconList: JSON.stringify(iconSources)
+    onIconListChanged: iconTry = 0
     readonly property string iconSource: iconSources[iconTry] ?? ""
     implicitHeight: 34
     radius: Theme.radiusMd
@@ -42,12 +44,14 @@ Rectangle {
                 anchors.fill: parent
                 visible: row.iconSource !== ""
                 source: row.iconSource
+                asynchronous: row.iconSource.startsWith("file:")
                 onStatusChanged: if (status === Image.Error) row.iconTry++
             }
 
             Glyph {
                 anchors.centerIn: parent
-                visible: row.iconSource === ""
+                // null: the image is still being checked
+                visible: row.iconSource === "" && row.iconSources[row.iconTry] !== null
                 cp: 0xF009A
                 color: Theme.fgMuted
             }

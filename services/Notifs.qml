@@ -146,6 +146,7 @@ Singleton {
             root.capHistory(n);
             // kept ones too: an update to one after a reload pops it like any other
             root.watchReplace(n);
+            root.refreshImages(n);
             if (n.lastGeneration)
                 return;
             const urgent = root.pop(n);
@@ -175,6 +176,12 @@ Singleton {
             popups = popups.filter(p => isUrgent(p));
     }
 
+    // a new or updated notification may name a path seen before whose content has changed
+    function refreshImages(n) {
+        for (const s of [String(n.image ?? ""), String(n.appIcon ?? "")])
+            ImageGate.refresh(root.localIcon(s.replace(/^image:\/\/icon\//, "")));
+    }
+
     // replaces_id: an app that updates its notification (a download's progress, a chat's new message) sends
     // it again with the old id. The server then updates the same object and does not hand it to
     // onNotification again, so it showed no toast, and one still up timed out on its first timer. A change
@@ -196,6 +203,7 @@ Singleton {
         const queue = root.replacedQueue.filter(n => all.includes(n));
         root.replacedQueue = [];
         for (const n of queue) {
+            root.refreshImages(n);
             root.times[n.id] = Date.now();
             root.pop(n);
             root.replaced(n);
@@ -336,13 +344,16 @@ Singleton {
             return LocalImage.fileUrl(s);
         if (s.startsWith("file:"))
             return LocalImage.fromFileUrl(s);
-        if (s.includes(":") || s.includes("?"))
+        // a theme icon's name has no slash: "../.." would walk out of the theme to a file of the sender's
+        // choosing, which the lookup itself opens
+        if (s.includes(":") || s.includes("?") || s.includes("/"))
             return "";
         return Quickshell.iconPath(s, true);
     }
 
     // The icons a card can show, best first, each a local source: the notification's image, then
-    // the app's icon. The card moves to the next when one fails to load, and shows the bell when
+    // the app's icon. A file among them is the checked copy (ImageGate); while one is being checked the
+    // list ends there with null, so nothing worse shows for that moment. The card moves to the next when one fails to load, and shows the bell when
     // none is left. Quickshell hands the image over as image data ("image://qsimage/…"), a file:
     // URL, or "image://icon/" + whatever the app sent as its image path; a path there loads as a
     // file (through the icon theme it warned "Could not load icon … at size QSize(2, 2)" for every
@@ -363,7 +374,17 @@ Singleton {
         else
             out.push(LocalImage.only(img));
         out.push(localIcon(n.appIcon));
-        return out.filter((s, i) => s !== "" && LocalImage.isLocal(s) && out.indexOf(s) === i);
+        const shown = [];
+        for (const s of out.filter((s, i) => s !== "" && LocalImage.isLocal(s) && out.indexOf(s) === i)) {
+            const ok = ImageGate.url(s);
+            if (ok === null) {
+                shown.push(null);
+                break;
+            }
+            if (ok !== "")
+                shown.push(ok);
+        }
+        return shown;
     }
 
     function iconUrl(n) {

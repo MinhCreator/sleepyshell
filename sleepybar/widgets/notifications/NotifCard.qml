@@ -25,12 +25,16 @@ Item {
     // to load gives way to the app's icon, and with none left the bell shows
     readonly property var iconSources: Notifs.iconUrls(notif)
     property int iconTry: 0
-    onIconSourcesChanged: iconTry = 0
+    // by content: the list is rebuilt whenever any image is answered
+    readonly property string iconList: JSON.stringify(iconSources)
+    onIconListChanged: iconTry = 0
     readonly property string iconSource: iconSources[iconTry] ?? ""
     // a screenshot the notification names (Notifs.screenshotPath), shown large under the text;
     // a click copies it, the buttons open it or its folder
     readonly property string shotPath: Notifs.screenshotPath(notif)
     readonly property string previewPath: Settings.shotPreview ? shotPath : ""
+    // the checked copy (ImageGate): null while checked, "" when there is none to show
+    readonly property var previewSource: previewPath !== "" ? ImageGate.url(Notifs.fileUrl(previewPath)) : "" // qmllint disable unqualified
     // "Copied to clipboard" for a moment after a click on a screenshot, then the card goes
     property bool copied: false
     readonly property var extraActions: (notif?.actions ?? []).filter(a => a.identifier !== "default")
@@ -180,12 +184,14 @@ Item {
                     anchors.fill: parent
                     visible: root.iconSource !== ""
                     source: root.iconSource
+                    asynchronous: root.iconSource.startsWith("file:")
                     onStatusChanged: if (status === Image.Error) root.iconTry++
                 }
 
                 Glyph {
                     anchors.centerIn: parent
-                    visible: root.iconSource === ""
+                    // null: the image is still being checked
+                    visible: root.iconSource === "" && root.iconSources[root.iconTry] !== null
                     cp: 0xF009A
                     color: Theme.fgMuted
                 }
@@ -296,9 +302,9 @@ Item {
                     // ready: a list places the cards below against a card's height when it is added, and a card
                     // that grew once its picture was decoded (a large screenshot takes a moment) had the next
                     // card under its picture
-                    Layout.preferredHeight: root.previewPath !== "" && status !== Image.Error ? Settings.shotPreviewMax : 0
-                    visible: root.previewPath !== "" && status !== Image.Error
-                    source: root.previewPath !== "" ? Notifs.fileUrl(root.previewPath) : ""
+                    Layout.preferredHeight: root.previewSource !== "" && status !== Image.Error ? Settings.shotPreviewMax : 0
+                    visible: root.previewSource !== "" && status !== Image.Error
+                    source: root.previewSource ?? ""
                     sourceSize.width: 400
                     // drawn smaller than decoded in the dropdown: averaged, not skipped
                     mipmap: true
