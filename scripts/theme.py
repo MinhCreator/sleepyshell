@@ -55,6 +55,8 @@ LAST = xdgdirs.cache_home() / "theme-last-source"
 IMAGES = {".png", ".jpg", ".jpeg", ".webp"}
 # a settings file that does not parse: nothing is changed (the defaults would be applied)
 EXIT_BROKEN = 9
+# seconds ImageMagick gets for one wallpaper
+MAGICK_TIMEOUT = 120
 # Hyprland's own wallpapers, used when the wallpaper folder has no images;
 # installed with Hyprland, so they are there without shipping any here
 FALLBACK = Path("/usr/share/hypr")
@@ -203,12 +205,42 @@ def session_locked():
     return False
 
 
+def image_format(head):
+    """The ImageMagick name of the raster format a file's first bytes show, else None."""
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if head.startswith(b"\xff\xd8\xff"):
+        return "jpeg"
+    if head.startswith((b"GIF87a", b"GIF89a")):
+        return "gif"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
 def seed_source(wall):
     """One of the wallpaper's 16 main colours, never the previous pick, so a shuffle always
     changes the palette. -resize before -colors: quantising a 4K image took seconds, a 400 px
-    copy takes 0.07 s and the histogram is the same in practice."""
-    out = subprocess.run(["magick", wall, "-resize", "400x400", "-colors", "16", "-depth", "8",
-                          "-format", "%c", "histogram:info:"], capture_output=True, text=True).stdout
+    copy takes 0.07 s and the histogram is the same in practice.
+    ImageMagick picks a decoder by a file's content, whatever its name, so a downloaded "wallpaper" could reach SVG, MSL
+    or an outside program: only the formats of image_format are read, with that decoder named. The file goes in on stdin,
+    so no character of its name ([, *, %, @) means anything, and the bytes checked are the bytes read."""
+    try:
+        with open(wall, "rb") as f:
+            fmt = image_format(f.read(12))
+            if fmt is None:
+                print(f"theme: not a PNG, JPEG, WebP or GIF image: {wall}", file=sys.stderr)
+                return None
+            os.lseek(f.fileno(), 0, os.SEEK_SET)
+            # limits against a picture made to exhaust memory or the disk; the time limit is generous for a slow computer
+            out = subprocess.run(["magick", "-limit", "width", "32KP", "-limit", "height", "32KP",
+                                  "-limit", "memory", "1GiB", "-limit", "map", "2GiB", "-limit", "disk", "2GiB",
+                                  f"{fmt}:-", "-resize", "400x400", "-colors", "16", "-depth", "8",
+                                  "-format", "%c", "histogram:info:"],
+                                 stdin=f, capture_output=True, text=True, timeout=MAGICK_TIMEOUT).stdout
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"theme: cannot read {wall}: {exc}", file=sys.stderr)
+        return None
     colours = re.findall(r"#[0-9A-Fa-f]{6}", out)
     if not colours:
         return None
