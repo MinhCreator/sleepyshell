@@ -26,7 +26,11 @@ Scope {
     readonly property bool asking: flow !== null && flow.isResponseRequired
     // a password was submitted and PAM has not asked again or finished: the check is running
     property bool checking: false
-    onFlowChanged: checking = false
+    // a request can take another's place with the window up: nothing typed for one goes to the next
+    onFlowChanged: {
+        checking = false;
+        field.text = "";
+    }
     onAskingChanged: if (asking) checking = false
 
     // A check that never ends (a PAM module that hangs) would hold the prompt, and the app behind it, for good: 30 s
