@@ -38,7 +38,7 @@ Singleton {
     // ~/.config/quickshell link or the clone itself; Quickshell.shellDir keeps the route) still meet.
     // "" until both folders are resolved and checked, a moment after start; both ends wait for it.
     // Also "" for good when socketRefused: then neither end opens it, and each works on its own.
-    readonly property string socketPath: shellReal === "" || socketRefused ? "" : socketDir + "/sleepyshell-settings-" + Qt.md5(shellReal).slice(0, 12) + ".sock"
+    readonly property string socketPath: shellReal === "" || socketDir === "" ? "" : socketDir + "/sleepyshell-settings-" + Qt.md5(shellReal).slice(0, 12) + ".sock"
     // The socket's only protection is its folder: the code cannot tell who connects (Quickshell's Socket and
     // SocketServer expose no peer credentials), so anyone who can open the file can change the settings.
     // Only a per-user runtime folder is private enough. First by name (runtimeName, "" for a shared one), then

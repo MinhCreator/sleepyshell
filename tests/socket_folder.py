@@ -25,11 +25,11 @@ ROOT = Path(__file__).resolve().parent.parent
 REFUSED_LINE = "no live link to the settings window"
 
 
-def run(shell, tmp, runtime, opens, path):
+def run(shell, tmp, runtime, opens, path, go):
     """One start of the harness: its report (None without one) and the whole output."""
     # nothing of the running session: no display, no bus, its own home
     env = {"PATH": path, "LANG": "C.UTF-8", "QT_QPA_PLATFORM": "offscreen", "XDG_RUNTIME_DIR": str(runtime),
-           "SOCKETTEST_LINK": "1" if opens else "0"}
+           "SOCKETTEST_LINK": "1" if opens else "0", "SOCKETTEST_GO": str(go or "")}
     for var, name in (("HOME", "home"), ("XDG_CONFIG_HOME", "home/config"), ("XDG_CACHE_HOME", "home/cache"),
                       ("XDG_STATE_HOME", "home/state"), ("XDG_DATA_HOME", "home/data")):
         (tmp / name).mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -96,13 +96,22 @@ def main():
                 (made / command).symlink_to(shutil.which(command))
             return str(made)
 
+        # a stat that waits until the harness says that the shell folder is known: the slow folder check
+        go = tmp / "go"
+        os.mkfifo(go)
+        slow = only("slow-stat", "sh", "realpath")
+        (Path(slow) / "stat").write_text(f'#!/bin/sh\nread -r _ <"$SOCKETTEST_GO"\nexec {shutil.which("stat")} "$@"\n')
+        (Path(slow) / "stat").chmod(0o755)
+
         good = folder("good", 0o700)
         bad = folder("bad", 0o755)
         path = os.environ["PATH"]
         # label, XDG_RUNTIME_DIR, the folder the socket must be in (None: refused), PATH
         cases = [
             ("own folder, 0700", good, good, path),
+            ("own folder, slow check", good, good, slow),
             ("0755", bad, None, path),
+            ("0755, slow check", bad, None, slow),
             ("0770", folder("group", 0o770), None, path),
             ("link to a good folder", link("to-good", good), good, path),
             ("link to a 0755 folder", link("to-bad", bad), None, path),
@@ -113,10 +122,11 @@ def main():
         ]
         check = None
         for label, runtime, opens, path in cases:
-            report, out = run(shell, tmp, runtime, opens is not None, path)
+            report, out = run(shell, tmp, runtime, opens is not None, path, go if path == slow else None)
             command = report.pop("check", None) if report else None
             check = check or command
-            want = {"path": f"{opens}/{name}" if opens else "", "refused": opens is None,
+            # one path and no other on the way there: an unchecked one must never be opened
+            want = {"path": f"{opens}/{name}" if opens else "", "paths": [f"{opens}/{name}"] if opens else [], "refused": opens is None,
                     "serving": opens is not None, "linked": opens is not None, "unset": ""}
             lines = out.count(REFUSED_LINE)
             ok = report == want and lines == (0 if opens else 1)

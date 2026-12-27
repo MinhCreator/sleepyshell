@@ -15,6 +15,7 @@ ShellRoot {
     // SOCKETTEST_LINK=1: the socket must open, so wait for the two ends to meet before reporting
     readonly property bool wantLink: Quickshell.env("SOCKETTEST_LINK") === "1"
     property bool reported: false
+    property var paths: []         // every path the two ends were told to open
     property bool linked: false    // the window's end has met the bar's
 
     function step() {
@@ -31,6 +32,7 @@ ShellRoot {
         reported = true;
         console.log("SOCKETTEST " + JSON.stringify({
             path: Settings.socketPath,
+            paths: t.paths,
             refused: Settings.socketRefused,
             serving: bar.server.active,
             linked: met,
@@ -40,7 +42,20 @@ ShellRoot {
         }));
         Qt.quit();
     }
-    Component.onCompleted: Qt.callLater(step)
+    // SOCKETTEST_GO: a pipe that the runner's stand-in for stat waits on, so the folder check ends after the shell
+    // folder is known, never before
+    readonly property string go: Quickshell.env("SOCKETTEST_GO") || ""
+    property bool gone: false
+    function release() {
+        if (go === "" || gone || Settings.shellReal === "")
+            return;
+        gone = true;
+        Quickshell.execDetached(["sh", "-c", "echo go > \"$1\"", "sh", go]);
+    }
+    Component.onCompleted: {
+        release();
+        Qt.callLater(step);
+    }
 
     SettingsServer {
         id: bar
@@ -49,7 +64,12 @@ ShellRoot {
     }
     Connections {
         target: Settings
-        function onSocketPathChanged() { Qt.callLater(t.step); }
+        function onShellRealChanged() { t.release(); }
+        function onSocketPathChanged() {
+            if (Settings.socketPath !== "")
+                t.paths = t.paths.concat([Settings.socketPath]);
+            Qt.callLater(t.step);
+        }
         function onSocketRefusedChanged() { Qt.callLater(t.step); }
     }
     Loader {
