@@ -365,9 +365,21 @@ def event(name):
     return f"hyprctl dispatch 'hl.dsp.event(\"sleepyshell:{name}\")'"
 
 
+class UnusablePath(Exception):
+    """The shell's folder has a name no line of hypridle.conf can hold."""
+
+
+def shell_word(path):
+    """path as one word of sh that hyprlang leaves alone on its way there: it reads $NAME as a variable and {{ as a sum,
+    so the word is cut after every $ and between braces; '' joins the pieces again. (# is config()'s part.)"""
+    if "\n" in path or "\r" in path:
+        raise UnusablePath("the shell's folder name has a line break")
+    return "''".join(shlex.quote(part) for part in re.split(r"(?<=[$#])|(?<=\{)(?=\{)", path) if part)
+
+
 def config(s):
     # quoted: the repository may be cloned into a folder whose name has a space or a quote
-    lock = f"qs -n -p {shlex.quote(str(SHELL_DIR / 'sleepylock.qml'))}"
+    lock = f"qs -n -p {shell_word(str(SHELL_DIR / 'sleepylock.qml'))}"
     # the shell's own launcher (services/SleepylockLauncher.qml) answers the same Lock signal: whichever takes
     # the file first starts the lock, the other exits at once (qs -n alone loses when both start together).
     # -o: the lock's helpers outlive a lock that is killed or crashes, and must not keep the file taken.
@@ -391,7 +403,8 @@ def config(s):
         "",
         "general {",
         # `loginctl lock-session` and the before-sleep lock end up here; -n: one lock at a time
-        f"    lock_cmd = {lock}",
+        # hyprlang cuts a line at # and reads ## as one; shell_word left no two # side by side, which it would misread
+        f"    lock_cmd = {lock.replace('#', '##')}",
     ]
     if s["lockBeforeSleep"]:
         out.append("    before_sleep_cmd = loginctl lock-session")
@@ -565,6 +578,9 @@ def main(argv):
         text = config(settings(battery))
     except SettingsBroken as exc:
         return refuse_broken(str(exc), tell="--print" not in argv)
+    except UnusablePath as exc:
+        print(f"not written: {exc}", file=sys.stderr)
+        return EXIT_UNSAFE
     if "--print" in argv:
         print(text)
         return 0
