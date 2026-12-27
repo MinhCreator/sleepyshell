@@ -30,3 +30,10 @@ function leaving(all, max, hard, arriving, held, sender) {
     }
     return gone;
 }
+
+// The oldest of the ones that take much memory, past `max` of them: the list is counted, not weighed, and a hundred
+// pictures or texts of 50 MB each would fill the memory. Oldest first, like leaving(); never `arriving`.
+function heavy(all, max, arriving, isHeavy) {
+    const found = all.filter(isHeavy);
+    return found.slice(0, Math.max(0, found.length - max)).filter(n => n !== arriving);
+}

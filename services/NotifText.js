@@ -68,6 +68,12 @@ function prompt(s) {
     return clean(s, 1000);
 }
 
+// polkit's own question. A line break in the program's name pushed the end of it ("as the super user") out of sight, and
+// isolates can turn a part around: breaks show as a mark, isolates go.
+function message(s) {
+    return prompt(s).replace(/[\u2066-\u2069]/g, "").replace(/\s*[\n\u2028\u2029]+\s*/g, " \u23ce ");
+}
+
 // the buttons of a card: every action but the default one, which is a click on the card
 function buttons(actions) {
     const out = [];
