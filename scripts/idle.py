@@ -609,6 +609,10 @@ def main(argv):
         if create and now != "missing":
             print(f"not written: {target} exists already")
             return EXIT_EXISTS
+        # a link that leads nowhere is refused, not its file made: where it points may be a repository that is not there
+        if create and conf.is_symlink():
+            print(f"not written: {conf} is a link to {target}, which does not exist")
+            return EXIT_UNSAFE
         if now == "missing" and not create:
             print(f"not set up: {target} does not exist; Create in Sleepysettings makes it")
             return 0 if "--background" in argv else EXIT_MISSING
