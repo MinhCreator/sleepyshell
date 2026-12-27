@@ -126,6 +126,9 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import xdgdirs  # noqa: E402
+
 MAX_LOOP = 10000  # iterations of one numeric for loop that are expanded
 
 
@@ -1256,7 +1259,7 @@ def discover(root_arg=None):
     if root_arg:
         root = Path(root_arg)
     else:
-        root = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "hypr"
+        root = xdgdirs.config_home() / "hypr"
     folder, main, fmt = find_main(root)
     out = {"format": fmt, "main": str(main) if main else None, "files": [], "binds": [], "workspaceRules": [],
            "monitors": [], "unreadable": []}
@@ -1360,7 +1363,7 @@ def add_require(target_arg, root_arg=None):
         out["message"] = msg
         return out
 
-    root = Path(root_arg) if root_arg else Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "hypr"
+    root = Path(root_arg) if root_arg else xdgdirs.config_home() / "hypr"
     folder, main, fmt = find_main(root)
     if main is None:
         return fail("There is no hyprland.lua or hyprland.conf in " + str(folder) + ".")
@@ -1417,9 +1420,10 @@ KEYREPORT = "data/keyreport.lua"
 
 
 def keyreport_line():
-    """The line that loads the shell's key reporter, built from this script's own folder as it was started (so a link to
-    the shell folder stays a link), with $HOME written as os.getenv("HOME"); (line, "") or (None, why)."""
-    shell = Path(os.path.abspath(__file__)).parent.parent
+    """The line that loads the shell's key reporter, built from the shell folder spelt through the config folder's link
+    (xdgdirs.shell_dir: the line stays right when the clone moves), with $HOME written as os.getenv("HOME");
+    (line, "") or (None, why)."""
+    shell = xdgdirs.shell_dir(__file__)
     target = shell / KEYREPORT
     if '"' in str(target) or "\\" in str(target):
         return None, "the shell's folder name has a quote or a backslash"
@@ -1449,7 +1453,7 @@ def first_statement(text):
 
 def keyreport_state(root_arg=None):
     out = {"ok": False, "format": "", "main": None, "line": "", "sha": "", "loaded": False, "message": ""}
-    root = Path(root_arg) if root_arg else Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "hypr"
+    root = Path(root_arg) if root_arg else xdgdirs.config_home() / "hypr"
     folder, main, fmt = find_main(root)
     out["format"] = fmt or ""
     line, why = keyreport_line()
@@ -1690,7 +1694,7 @@ def programs(root_arg=None):
     if root_arg:
         root = Path(root_arg)
     else:
-        root = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "hypr"
+        root = xdgdirs.config_home() / "hypr"
     folder, main_file, fmt = find_main(root)
     out = {"file": None, "values": {}, "workspaceRules": [], "workspaceApps": []}
     if main_file is None:

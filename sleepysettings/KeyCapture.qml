@@ -130,6 +130,7 @@ Rectangle {
         anchors.rightMargin: 8
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
+        textFormat: Text.PlainText
         text: kc.listening ? "Press keys…" : kc.combo !== "" ? kc.combo : "Click, then press keys"
         font.family: Theme.font
         font.pixelSize: Theme.fontSize

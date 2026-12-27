@@ -38,7 +38,9 @@ or the old usual place ~/.config/hypr/hypridle.conf, means "the file hypridle re
 of the running hypridle, else of a launch in hyprland.lua or the files it requires (hyprconf.py discover, the
 same reading the keybinds use), else of hypridle.service's ExecStart, else $XDG_CONFIG_HOME/hypr/hypridle.conf,
 which hypridle reads when started without -c. A file elsewhere is read by hypridle only when it is started
-with -c and that path; the shell never changes how hypridle is started.
+with -c and that path; the shell never changes how hypridle is started. The lock command in the file names
+sleepylock.qml through $XDG_CONFIG_HOME/quickshell/<name> when that entry leads to this shell (xdgdirs.shell_dir),
+not through the clone's own path, so the file stays right when the clone moves and the link follows it.
   idle.py --battery   use the on-battery set (idleBat*); --ac the plugged-in set (idle*);
                       without either the power source is read from /sys/class/power_supply
                       (a machine with a battery that no mains supply powers: battery; a desktop: plugged in)
@@ -71,10 +73,14 @@ import time
 import tomllib
 from pathlib import Path
 
-SHELL_DIR = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import xdgdirs  # noqa: E402
+
+# the lock command written into hypridle.conf names the shell folder through the config folder's link (xdgdirs.shell_dir)
+SHELL_DIR = xdgdirs.shell_dir(__file__)
 SETTINGS = Path(os.environ.get("SLEEPYSHELL_SETTINGS", SHELL_DIR / "sleepysettings.toml"))
 POWER_SUPPLY = Path(os.environ.get("SLEEPYSHELL_POWER_SUPPLY", "/sys/class/power_supply"))
-CONF = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "hypr" / "hypridle.conf"
+CONF = xdgdirs.config_home() / "hypr" / "hypridle.conf"
 # the first line of every file this script writes: how it tells its own file from one the user wrote
 HEADER = "# Written by sleepyshell's scripts/idle.py from the Idle settings; changes here are"
 EXIT_FOREIGN = 3
@@ -102,6 +108,33 @@ BATTERY_DEFAULTS = {
     "idleBatLock": True, "idleBatLockMin": 5,
     "idleBatSuspend": True, "idleBatSuspendMin": 15,
 }
+# the minutes' limits, the same as Settings.qml's schema (min, max): a hand-edited 0 or 0.5 never writes timeout = 0
+LIMITS = {
+    "idleDimMin": (1, 60), "idleLockMin": (1, 120), "idleSuspendMin": (5, 240),
+    "idleBatDimMin": (1, 60), "idleBatLockMin": (1, 120), "idleBatSuspendMin": (5, 240),
+}
+
+
+def value(d, k, default):
+    """d[k] in the kind its default has, as Settings.qml's coerce() and clamp() read it: a switch is a boolean or the
+    string "true"/"false", a number a number or a numeric string, clamped to LIMITS; anything else, or a missing key,
+    is the default."""
+    if k not in d:
+        return default
+    v = d[k]
+    if isinstance(default, bool):
+        if isinstance(v, bool):
+            return v
+        return v == "true" if v in ("true", "false") else default
+    if isinstance(v, str) and v.strip():
+        try:
+            v = float(v)
+        except ValueError:
+            return default
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v in (float("inf"), float("-inf")):
+        return default
+    lo, hi = LIMITS.get(k, (v, v))
+    return max(lo, min(hi, v))
 
 
 def on_battery():
@@ -249,7 +282,6 @@ def running():
 
 def hyprland():
     """hypridle launches in hyprland.lua and the files it requires (hl.exec_cmd, also inside hl.on)."""
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
     try:
         import hyprconf
         d = hyprconf.discover()
@@ -319,12 +351,12 @@ def conf_path():
 
 def settings(battery=False):
     d = read_settings()
-    s = {k: d.get(k, v) for k, v in DEFAULTS.items()}
+    s = {k: value(d, k, v) for k, v in DEFAULTS.items()}
     if battery:
         # the battery set takes the place of the plugged-in one
         for step in ("Dim", "Lock", "Suspend"):
-            s["idle" + step] = d.get("idleBat" + step, BATTERY_DEFAULTS["idleBat" + step])
-            s["idle" + step + "Min"] = d.get("idleBat" + step + "Min", BATTERY_DEFAULTS["idleBat" + step + "Min"])
+            s["idle" + step] = value(d, "idleBat" + step, BATTERY_DEFAULTS["idleBat" + step])
+            s["idle" + step + "Min"] = value(d, "idleBat" + step + "Min", BATTERY_DEFAULTS["idleBat" + step + "Min"])
     return s
 
 
@@ -398,9 +430,7 @@ def state(conf):
 def roots():
     """The folders a file may be written in, links resolved: the home folder and the config folder (an empty or
     relative XDG_CONFIG_HOME counts as unset)."""
-    xdg = os.environ.get("XDG_CONFIG_HOME") or ""
-    cfg = Path(xdg) if os.path.isabs(xdg) else Path.home() / ".config"
-    return [Path(os.path.realpath(Path.home())), Path(os.path.realpath(cfg))]
+    return [Path(os.path.realpath(Path.home())), Path(os.path.realpath(xdgdirs.config_home()))]
 
 
 def inside(real):

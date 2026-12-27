@@ -53,6 +53,7 @@ ColumnLayout {
             Text {
                 visible: root.shownRows.length > 1 || row.info.kind === "ddc"
                 Layout.leftMargin: 8
+                textFormat: Text.PlainText
                 text: row.info.label
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize - 2
@@ -97,6 +98,7 @@ ColumnLayout {
         Text {
             required property string modelData
             Layout.leftMargin: 8
+            textFormat: Text.PlainText
             text: modelData
             font.family: Theme.font
             font.pixelSize: Theme.fontSize - 2

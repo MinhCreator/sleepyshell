@@ -38,6 +38,7 @@ Rectangle {
         }
 
         Text {
+            textFormat: Text.PlainText
             text: ch.title
             font.family: Theme.font
             font.pixelSize: Theme.fontSize

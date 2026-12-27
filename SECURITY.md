@@ -6,6 +6,9 @@ the steps named under "What the installer does"). Four processes share one folde
 (`qs -c sleepyshell`, also the notification daemon and the polkit agent), the settings app (Sleepysettings),
 the lock screen (Sleepylock) and the Keybinds window.
 
+sleepyshell is a personal project, but issues are appreciated: bugs and ideas go to the public issue tracker,
+security problems to a private report (below).
+
 ## Supported versions
 
 | Version | Supported |
@@ -31,7 +34,7 @@ What you can expect:
   you want it.
 - There is no bug bounty.
 
-How the code is checked before it reaches anyone, including the automated AI review, is described in the
+The checks that run on changes to the shell are described in the
 README's [Security](README.md#security) section.
 
 ## Trust model
@@ -90,24 +93,40 @@ The shell itself makes no network connections.
 
 ## Boundaries between the parts
 
-**IPC and Hyprland events.** Anything running as the same user can call the bar's IPC (target `sleepybar`:
-`toggle(name)`, `sleepylock()`, `clearNotifications()`) and can send the shell's custom events through
-Hyprland's socket (`sleepyshell:toggle:<name>`, `sleepyshell:sleepylock`, `sleepyshell:capslock`,
-`sleepyshell:lid:closed|open`, `sleepyshell:dim|undim`). This is Quickshell's and Hyprland's normal model. These
-open a popup, start the lock screen, clear the notification list, re-read an LED or dim the bar; they return no
-data and change no setting.
+**IPC and Hyprland events.** Anything running as the same user can call the shell's IPC and send its custom
+events through Hyprland's socket. This is Quickshell's and Hyprland's normal model. None of these return data or
+run a command of the caller's choosing.
+
+- The bar (target `sleepybar`): `toggle(name)` opens or closes a popup, `sleepylock()` starts the lock screen,
+  `clearNotifications()` clears the notification list, and `recording(on)` shows or hides the right island's
+  recording dot. The dot is only what a recorder says: any caller can show it, or hide it while a recording runs.
+- Sleepysettings, while it runs (target `sleepysettings`): `close()`, `tab(name)`, `stage(key,
+  value)` and `discard()`. `stage` takes plain settings only (a number is clamped to its range; lists and tables
+  are refused) and only stages them: the bar previews them, and nothing is written until the user presses Apply.
+- The Keybinds window, while it runs (target `sleepykeys`): `close()`.
+- Custom events through Hyprland's socket: `sleepyshell:toggle:<name>`, `sleepyshell:sleepylock`,
+  `sleepyshell:capslock`, `sleepyshell:keybinds`, `sleepyshell:keys`, `sleepyshell:clicks`,
+  `sleepyshell:lid:closed|open` and `sleepyshell:dim|undim`. They open a popup, start the lock screen, re-read
+  the Caps Lock LED, open or close the Keybinds window, switch the keybind overlay or the click circles, or dim the
+  bar. `sleepyshell:lid:closed` runs the lid action the user chose (suspend, hibernate, lock, or their own
+  custom command) on a laptop, so any caller can trigger that action.
+- The optional demo tool in `tools/showoff` is its own Quickshell instance with its own target (`showoff`):
+  while it runs, `record()` starts or stops a screen recording.
 
 **The settings socket.** Sleepysettings and the bar talk over a Unix socket at
 `$XDG_RUNTIME_DIR/sleepyshell-settings-<hash>.sock`, where the hash comes from the shell's folder (links
 resolved): each copy of the shell has its own socket, so a second copy (a test copy) never reaches the running
-bar. The code does not authenticate the peer; the protection is the per-user, mode 0700 runtime directory. The
+bar. The code does not authenticate the peer; the protection is the runtime directory, which the
+system makes per user and mode 0700. The shell only refuses a runtime directory that is unset, relative or one of
+the shared folders by name; it does not check the directory's owner or mode, nor follow links. The
 messages only stage, commit or toggle: `preview`, `commit` (the bar writes `sleepysettings.toml`) and `toggle`
-(open a popup). No message can run a command or write a Hyprland file; a commit may store a custom lid or
+(open a popup), plus `chime` (play the urgent-notification sound file chosen in the settings, for the Play button). No message can run a command or write a Hyprland file; a commit may store a custom lid or
 battery command, which runs on that event, never on receipt. Every `preview` and `commit` is checked against the
 settings schema before anything is applied: an unknown key or a value of the wrong kind refuses the whole
 message, and numbers are clamped to their range. Any process that can open the socket can change the shell's
-settings, which is why it must stay in the private runtime directory: if `XDG_RUNTIME_DIR` is unset the
-fallback is `/tmp/sleepyshell-settings-<hash>.sock`, which is shared, so do not run the shell that way. The
+settings, which is why it must stay in the private runtime directory: if `XDG_RUNTIME_DIR` is unset, relative
+or under `/tmp`, `/var/tmp` or `/dev/shm`, neither end opens the socket; the bar logs one line, Sleepysettings says it has no link to the
+bar and saves the file itself on Apply, without a live preview. The
 lock's flock file has no such fallback: it is used only inside a runtime directory the user owns, and without
 one the lock starts without it rather than not at all.
 
@@ -117,7 +136,8 @@ Escape or more typing during the check never changes it. A check that takes long
 and the lock says so; the field then takes a new password. The polkit prompt answers through Quickshell's polkit
 agent flow; Escape cancels it at any time, also while PAM is checking, and a check that takes longer than 30
 seconds is cancelled with a notification. A Wi-Fi key goes to NetworkManager over D-Bus. No password is put on
-a command line, in a log line or in a stored property.
+a command line or in a log line. The lock keeps the typed password only in memory, never in the state it keeps
+across a reload (that is only whether it is locked), and empties it when a check ends or is stopped.
 
 **The lock.** Sleepylock is its own process, so a crash or reload of the bar can never unlock a session. It
 listens to logind's `Lock` and `Unlock` only for its own session (it asks logind for the session's object path
@@ -179,8 +199,6 @@ named under `hypridle.conf`.
   values the monitor lists in its capabilities. Factory reset and power mode are refused twice, once when asked
   and once before the write leaves the queue. The udev rule that grants access to the display buses is shown
   for the user to install and never installed by the shell.
-- Night light's sunrise and sunset are computed locally from the coordinates the user typed; nothing is
-  fetched.
 
 ## What the installer does
 
@@ -228,9 +246,6 @@ the installer's helpers need it.
 
 - Same-user processes are trusted: they can call the IPC, connect to the settings socket, and read or write the
   shell's files. The shell is not a sandbox boundary.
-- Suspend does not lock the session by itself; lock explicitly (the keybind, the session menu, or `ipc call
-  sleepybar sleepylock`).
-- The update check has no timeout.
-- An IPC `toggle` with a name that is not a popup raises a caught error and does nothing.
+- An IPC `toggle` with a name that is not a popup changes nothing; the bar logs one line naming the popups it knows.
 - The shell relies on trusted companions: Hyprland, matugen, ImageMagick, awww or swww, and the user's own
   launcher, terminal, file manager, editor and mixer. Their security is out of scope.

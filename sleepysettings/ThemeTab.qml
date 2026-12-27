@@ -50,7 +50,7 @@ TabPage {
     files: {
         const f = [Settings.tilde(Settings.path)];
         if (Settings.changed(["iconTheme", "folderColours"]) && Settings.get("folderColours"))
-            f.push("~/.local/share/icons/Sleepytheme-Folders/index.theme");
+            f.push(Settings.tilde(Xdg.dataHome + "/icons/Sleepytheme-Folders/index.theme"));
         return f;
     }
 
@@ -180,14 +180,14 @@ TabPage {
     property string error: ""
 
     // the scripts read the saved file, so they run only once the bar said the keys are saved; if the bar went
-    // away first they are still unapplied and nothing runs on the old file
+    // away first or refused them they are still unapplied and nothing runs on the old file
     Connections {
         target: Settings
         function onCommitted(keys) {
             if (tab.awaitingCommit && keys.some(k => tab.paletteKeys.includes(k) || tab.appKeys.includes(k)))
                 tab.afterCommit();
         }
-        function onUnsaved(keys) {
+        function onUnsaved(keys, why) {
             if (!tab.awaitingCommit || !keys.some(k => tab.paletteKeys.includes(k) || tab.appKeys.includes(k)))
                 return;
             tab.awaitingCommit = false;
@@ -195,7 +195,7 @@ TabPage {
             tab.themeAfterApp = false;
             tab.appKeys = [];
             tab.running = false;
-            tab.error = "Your theme settings weren't saved: Sleepy Shell's bar stopped first. They're still unapplied; Apply again.";
+            tab.error = why !== "" ? "Your theme settings weren't saved: " + why + ". They're still unapplied." : "Your theme settings weren't saved: Sleepy Shell's bar stopped first. They're still unapplied; Apply again.";
         }
     }
 
@@ -754,21 +754,24 @@ TabPage {
             key: "wallpaperEvery"
             picker: tab.picker
             requires: ["python3", "awww"]
-            info: "How long a wallpaper stays. Custom takes any number of minutes from 5 to 1440 (24 hours)."
+            info: "How long a wallpaper stays. Any other number of minutes, from 5 to 1440 (24 hours), is set in Custom interval below; the list then reads Custom."
             tags: "interval minutes hours timer custom"
-            options: [["5", "5 minutes"], ["10", "10 minutes"], ["15", "15 minutes"], ["30", "30 minutes"], ["60", "1 hour"], ["120", "2 hours"], ["180", "3 hours"], ["360", "6 hours"], ["720", "12 hours"], ["1440", "24 hours"], ["custom", "Custom"]].map(p => ({
+            options: [["5", "5 minutes"], ["10", "10 minutes"], ["15", "15 minutes"], ["30", "30 minutes"], ["60", "1 hour"], ["120", "2 hours"], ["180", "3 hours"], ["360", "6 hours"], ["720", "12 hours"], ["1440", "24 hours"]].map(p => ({
                         value: p[0],
                         label: p[1]
                     }))
+            // "Custom" is only what the list says while wallpaperEvery is "custom": it is not a choice
+            otherLabel: "Custom"
         }
         NumberRow {
             objectName: "customRow"
-            visible: Settings.get("wallpaperAuto") && Settings.get("wallpaperEvery") === "custom"
+            visible: Settings.get("wallpaperAuto")
+            onEdited: Settings.stage("wallpaperEvery", "custom")
             label: "Custom interval"
             key: "wallpaperCustomMin"
             suffix: " min"
             requires: ["python3", "awww"]
-            info: "Minutes between wallpapers, 5 to 1440."
+            info: "Minutes between wallpapers, 5 to 1440. Typing a number here sets Change every to Custom; picking a time above sets it back."
             tags: "interval minutes custom"
         }
         ChoiceRow {

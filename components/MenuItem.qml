@@ -86,6 +86,8 @@ Item {
                 text: !root.available && mouse.containsMouse ? root.needsText : root.label
                 width: Math.min(implicitWidth, Math.max(40, root.width - 20 - (root.icon !== 0 ? root.iconSize + 6 : 0)))
                 elide: Text.ElideRight
+                // labels carry device, sink and file names: a < in one must not start rich text (review 4)
+                textFormat: Text.PlainText
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize
                 color: root.danger && mouse.containsMouse ? Theme.urgentFg : Theme.fg

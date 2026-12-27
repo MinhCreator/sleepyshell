@@ -49,6 +49,7 @@ Singleton {
 
     // what idle.py --find says: { active, how, launches, conflict, auto, path, exists, owned }, null until it answered
     property var idleFound: null
+    property string idleFoundText: ""
     readonly property bool idleAuto: Settings.hypridleAuto
     // the file the Idle tab writes: the chosen one, else the one hypridle reads ("" while not known yet)
     readonly property string idlePath: root.idleAuto ? (root.idleFound ? root.idleFound.active : "") : Settings.pathHypridle
@@ -68,8 +69,12 @@ Singleton {
         command: ["python3", Quickshell.shellPath("scripts/idle.py"), "--find"]
         stdout: StdioCollector {
             onStreamFinished: {
+                // the same answer again keeps the old object, so nothing that reads it is worked out anew
+                if (root.idleFound !== null && text === root.idleFoundText)
+                    return;
                 try {
                     root.idleFound = JSON.parse(text);
+                    root.idleFoundText = text;
                 } catch (e) {
                     console.warn("filechecks: idle.py --find gave no answer");
                 }
@@ -146,7 +151,16 @@ Singleton {
     property var results: ({})
     property bool ready: false
     property bool again: false
-    onPathsChanged: Qt.callLater(root.refresh)
+    // `paths` is rebuilt whenever anything it reads is assigned, also to an equal value (each script answer is a new
+    // object); a refresh on every rebuild ran the scripts back to back for as long as the window was open
+    property string pathsKey: ""
+    onPathsChanged: {
+        const k = JSON.stringify(root.paths);
+        if (k === root.pathsKey)
+            return;
+        root.pathsKey = k;
+        Qt.callLater(root.refresh);
+    }
 
     function refresh() {
         if (!Deps.has("python3"))

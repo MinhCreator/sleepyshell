@@ -133,7 +133,7 @@ Singleton {
 
     // [{id, label, probe, types, current, candidates: [{id, name, icon, exec, terminal}]}] from the last scan
     property var categories: []
-    property string mimeappsPath: Quickshell.env("HOME") + "/.config/mimeapps.list"
+    property string mimeappsPath: Xdg.configHome + "/mimeapps.list"
     property bool hasSettings: false
     property bool scanned: false
     // category id -> desktop id picked and not applied

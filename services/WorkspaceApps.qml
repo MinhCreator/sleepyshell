@@ -27,8 +27,9 @@ Singleton {
     // true in the shell only: it starts the login entries and watches workspace changes
     property bool autorun: false
 
-    // the special workspace's name: the user's binds use special:magic (SUPER+S moves a window there)
-    readonly property string specialName: "special:magic"
+    // where "special" entries go and whose emptiness a first visit checks: the special workspace opened last, whatever
+    // its name; before any has been opened, special:magic, the name Hyprland's example config binds to SUPER+S
+    property string specialName: "special:magic"
 
     // test hooks (null: use Hyprland)
     property var fakeClasses: null
@@ -323,8 +324,10 @@ Singleton {
                 root.visit(root.keyOf(ev.data.split(",").slice(1).join(",")));
             else if (ev.name === "activespecialv2") {
                 const parts = ev.data.split(",");
-                if (parts.length > 1 && parts[1] !== "")
-                    root.visit(root.keyOf(parts[1]));
+                if (parts.length > 1 && root.keyOf(parts[1]) === "special") {
+                    root.specialName = parts[1];
+                    root.visit("special");
+                }
             }
         }
     }

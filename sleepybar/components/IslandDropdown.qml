@@ -173,7 +173,9 @@ Item {
         if (name !== "")
             Popouts.unregister(name, root);
         // destroyed while open (its widget made anew): the island gets back the room it took; only while open, so a
-        // closed one cannot drop an extension another dropdown on the same island holds
+        // closed one cannot drop an extension another dropdown on the same island holds. Popouts forgets it here
+        // too: unregister does that only for a named one, and a tray menu has no name
+        Popouts.closed(root);
         if (open)
             releaseIsland();
         if (bar)
@@ -197,10 +199,9 @@ Item {
     }
 
     onOpenChanged: {
-        // under an island whose dropdowns hang from their widgets (needsAnchor: the centre island's slots), one whose
-        // widget is hidden has nothing to hang from: refused, with one line in the shell log, before anything else (no
-        // other dropdown is closed, no island is asked to fit it)
-        if (open && !anchorItem.visible && findIsland()?.needsAnchor) {
+        // one whose widget is hidden has nothing to hang from: refused, with one line in the shell log, before anything
+        // else (no other dropdown is closed, no island is asked to fit it)
+        if (open && !anchorItem.visible) {
             console.info(`sleepyshell: the ${name || "dropdown"} card was not opened: its widget is hidden`);
             fitted = false;
             open = false;
@@ -222,7 +223,7 @@ Item {
     Connections {
         target: root.anchorItem
         function onVisibleChanged() {
-            if (root.open && !root.anchorItem.visible && root.island?.needsAnchor)
+            if (root.open && !root.anchorItem.visible)
                 root.open = false;
         }
     }

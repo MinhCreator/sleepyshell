@@ -4,8 +4,8 @@ import Quickshell
 import Quickshell.Io
 
 // Night light (it took the control-centre slot of the Notifications tile once
-// notifications moved to the right island). A warm screen shader, ~/.config/hypr/shaders/nightlight.frag,
-// switched by writing ~/.config/hypr/modules/nightlight.lua, which hyprland.lua requires after
+// notifications moved to the right island). A warm screen shader, $XDG_CONFIG_HOME/hypr/shaders/nightlight.frag,
+// switched by writing $XDG_CONFIG_HOME/hypr/modules/nightlight.lua (Xdg.configHome), which hyprland.lua requires after
 // decorations.lua. A file rather than `hyprctl eval`: a runtime setting is lost on every config
 // reload (any save of a hypr module), while the file survives reloads and restarts and is the
 // state the tile shows. No hyprsunset (no extra packages).
@@ -22,13 +22,19 @@ import Quickshell.Io
 Singleton {
     id: root
 
-    readonly property string path: Quickshell.env("HOME") + "/.config/hypr/modules/nightlight.lua"
-    readonly property string shaderPath: Quickshell.env("HOME") + "/.config/hypr/shaders/nightlight.frag"
+    readonly property string path: Xdg.configHome + "/hypr/modules/nightlight.lua"
+    readonly property string shaderPath: Xdg.configHome + "/hypr/shaders/nightlight.frag"
     readonly property string header: ["-- Night light, written by the Quickshell bar (control centre tile, services/NightLight.qml) and",
         "-- loaded after decorations.lua by require(\"modules.nightlight\") in hyprland.lua. Off: this",
         "-- comment only. On: one hl.config line setting decoration.screen_shader to",
-        "-- ~/.config/hypr/shaders/nightlight.frag.", ""].join("\n")
-    readonly property string line: 'hl.config({ decoration = { screen_shader = os.getenv("HOME") .. "/.config/hypr/shaders/nightlight.frag" } })'
+        "-- shaders/nightlight.frag in the Hyprland config folder.", ""].join("\n")
+    // a shader under the home folder is named through os.getenv("HOME"), so the file holds no home path
+    readonly property string line: {
+        const home = Quickshell.env("HOME");
+        const p = root.shaderPath;
+        const at = p.startsWith(home + "/") ? 'os.getenv("HOME") .. ' + JSON.stringify(p.slice(home.length)) : JSON.stringify(p);
+        return "hl.config({ decoration = { screen_shader = " + at + " } })";
+    }
 
     property string text: ""
     // the lua file has been read (or does not exist)

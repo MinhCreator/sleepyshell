@@ -11,7 +11,7 @@ import qs.services
 // ChoiceRow, ComboRow and FieldRow are SettingRows bound to a Settings `key`; the Display tab
 // uses it bare. A keyed row marks an unapplied change (a bar left of the label) and shows the
 // reset button while its value is not the default; the button stages the default, so Apply is
-// still needed. The settings search (TabPage.query) dims rows it does not find. `requires` names
+// still needed. The settings search (TabPage.query) hides rows it does not find. `requires` names
 // programs the row needs (services/Deps.qml): while one is missing the row is greyed out, its
 // control disabled, and the hint line says "Needs ... (not installed)" instead of anything running.
 RowLayout {
@@ -81,6 +81,17 @@ RowLayout {
     readonly property string searchText: Settings.norm(row.label + " " + row.info.replace(/<[^>]*>/g, "") + " " + row.tags + " " + row.hint + " " + row.describe + " " + row.extraSearch + " " + row.sectionTitle)
     readonly property bool searchHit: !row.page || row.page.query === "" || Settings.searchMatch(row.searchText, row.page.query)
 
+    // a row the search does not find is hidden (a row's own `visible` comes back when the search is empty again).
+    // `visible` is always a binding, this one or the row's own: a Binding restores a plain value as it read it, and a
+    // row on a hidden tab reads false, so a search typed on another tab left it hidden for good (#58)
+    visible: row.searchHit
+    Binding {
+        target: row
+        property: "visible"
+        value: false
+        when: !row.searchHit
+    }
+
     Layout.fillWidth: true
     spacing: 10
 
@@ -98,7 +109,7 @@ RowLayout {
             row.page.forgetLabel(row);
     }
 
-    opacity: (enabled ? 1 : 0.5) * (row.available ? 1 : 0.5) * (searchHit ? 1 : 0.3)
+    opacity: (enabled ? 1 : 0.5) * (row.available ? 1 : 0.5)
     Behavior on opacity {
         NumberAnimation {
             duration: 120

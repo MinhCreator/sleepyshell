@@ -169,20 +169,20 @@ TabPage {
     }
 
     // idle.py reads the saved file, so it runs only once the bar said the keys are saved; if the bar went away
-    // first they are still unapplied and nothing runs on the old file
+    // first or refused them they are still unapplied and nothing runs on the old file
     Connections {
         target: Settings
         function onCommitted(keys) {
             if (tab.awaitingCommit && keys.some(k => tab.keys.includes(k)))
                 tab.afterCommit();
         }
-        function onUnsaved(keys) {
+        function onUnsaved(keys, why) {
             if (!tab.awaitingCommit || !keys.some(k => tab.keys.includes(k)))
                 return;
             tab.awaitingCommit = false;
             ackWait.stop();
             tab.running = false;
-            tab.error = "Your idle settings weren't saved: Sleepy Shell's bar stopped first. They're still unapplied; Apply again.";
+            tab.error = why !== "" ? "Your idle settings weren't saved: " + why + ". They're still unapplied." : "Your idle settings weren't saved: Sleepy Shell's bar stopped first. They're still unapplied; Apply again.";
         }
     }
 

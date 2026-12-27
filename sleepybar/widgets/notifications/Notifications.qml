@@ -33,7 +33,8 @@ BarButton {
     // Clear all's beat: every tick (30 ms) the next card from the top is offered its turn (Notifs.swipeOne);
     // it takes it only when it is in view, else the beat waits for the list to move it up. Sent on a
     // fixed beat regardless, cards came up out of view: some slid in late, the last few were dropped
-    // unseen at once. If nothing takes a turn for about 2.5 s, the rest go.
+    // unseen at once. If nothing takes a turn for about 2.5 s, the rest go. Notifications that arrive while
+// it runs are not part of it and stay in the list.
     property var swept: []
     property int idleBeats: 0
     // a card starts 100 ms after the one before it, every card alike: on a quick beat the cards
@@ -49,7 +50,8 @@ BarButton {
             const card = notifList.itemAtIndex(i);
             if (card && card.y + card.height > notifList.contentY + 4)
                 break;
-            gone.push(root.listOrder[i]);
+            if (Notifs.inClear(root.listOrder[i]))
+                gone.push(root.listOrder[i]);
         }
         root.swept = gone;
         for (const n of gone)
@@ -71,7 +73,8 @@ BarButton {
         onTriggered: {
             if (Date.now() - root.lastStart < 100)
                 return;
-            const next = root.listOrder.find(n => !root.swept.includes(n));
+            // only what was listed at the click (Notifs.clearSet): a newer arrival stays
+            const next = root.listOrder.find(n => !root.swept.includes(n) && Notifs.inClear(n));
             if (!next)
                 return;
             Notifs.swipeOne(next);

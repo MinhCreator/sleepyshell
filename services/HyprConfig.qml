@@ -20,7 +20,7 @@ import Quickshell.Hyprland
 Singleton {
     id: root
 
-    readonly property string dir: Quickshell.env("HOME") + "/.config/hypr"
+    readonly property string dir: Xdg.configHome + "/hypr"
     readonly property string script: Quickshell.shellPath("scripts/hyprconf.py")
 
     // the last answer for the main config

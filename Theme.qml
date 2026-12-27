@@ -7,6 +7,7 @@ import qs.services
 // Palette and geometry shared by every bar component.
 // matugen writes colors.json from ~/.config/matugen/templates/quickshell/colors.json;
 // the FileView below re-reads it whenever it changes, so a theme run recolours the bar live.
+// The role names: roleMap below (what the theme reads) and PALETTE_ROLES in scripts/theme.py (what the file carries).
 // The sizes the user can change (bar height, opacity, font and icon size, icon nudge) come from
 // the Settings singleton (settings.json, edited in the settings panel) and also apply live.
 Singleton {
@@ -154,9 +155,11 @@ Singleton {
     readonly property real barOpacity: Settings.barOpacity
     readonly property color barBg: Qt.alpha(containerHighest, barOpacity)
 
-    function apply(json) {
-        const c = JSON.parse(json);
-        const map = {
+    // The colour roles the theme reads, and the property each one sets: the one map every colour goes through
+    // (the names of all the roles the palette file carries are listed once for the scripts, PALETTE_ROLES in
+    // scripts/theme.py; the roles missing here are written but not used by the shell yet). Later sources of
+    // colours add to this map and to that list, not to apply().
+    readonly property var roleMap: ({
             surface: "surface",
             surface_container: "container",
             surface_container_high: "containerHigh",
@@ -167,7 +170,11 @@ Singleton {
             error_container: "urgent",
             on_error_container: "urgentFg",
             primary: "primary"
-        };
+        })
+
+    function apply(json) {
+        const c = JSON.parse(json);
+        const map = roleMap;
         for (const key in map) {
             const v = c[key];
             if (typeof v === "string" && v.startsWith("#"))

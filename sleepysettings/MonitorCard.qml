@@ -101,6 +101,7 @@ ColumnLayout {
             Text {
                 Layout.alignment: Qt.AlignVCenter
                 Layout.topMargin: 8
+                textFormat: Text.PlainText
                 text: "Currently " + mc.modelData.running.replace("x", " × ").replace("@", " @ ") + " Hz"
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize - 2

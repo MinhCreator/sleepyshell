@@ -57,6 +57,12 @@ Item {
             if (!v || root.y - v.contentY > v.height - 10)
                 return;
             Notifs.takeSwipe(n.id);
+            // one scrolled out above the view (the list moved during the clear) goes at once, as the
+            // dropdown drops those at the start: swiped there it slid out unseen
+            if (root.y + root.height <= v.contentY + 4) {
+                n.dismiss();
+                return;
+            }
             swipe.start();
         }
     }

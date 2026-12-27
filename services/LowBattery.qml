@@ -4,7 +4,8 @@ import qs.services
 
 // Low-battery behaviour: while discharging, one notification when the charge
 // falls to lowBatteryPct, and at criticalPct a critical one that announces criticalAction after a
-// grace period (60 s). Plugging in cancels the countdown and re-arms both. The notifications and
+// grace period (60 s). Plugging in cancels the countdown and re-arms both; an "unknown" state changes nothing, and
+// charge that jitters across criticalPct does not restart a running countdown. The notifications and
 // the action go through PowerActions. Settings are read stored, never staged: a draft must not
 // fire a suspend. `graceSeconds` is a property so a test can shorten the wait.
 // lowBatteryWarn gates only the low notification; the critical one is always sent, and
@@ -30,10 +31,12 @@ Scope {
     Component.onCompleted: root.check()
 
     function check() {
-        if (!Battery.present)
+        // "unknown" (UPower between two readings) changes nothing: it is no plug-in, and a countdown runs on
+        if (!Battery.present || Battery.status === "unknown")
             return;
-        if (!Battery.discharging) {
-            // charging, full or unknown: the battery is not running down
+        // Battery.status, not Battery.discharging: `watch` can run before that binding on status has caught up
+        if (Battery.status !== "discharging") {
+            // charging or full: the battery is not running down
             if (root.countdown > 0)
                 root.cancel();
             root.lowArmed = true;
@@ -49,10 +52,11 @@ Scope {
             root.lowArmed = false;
             PowerActions.notify("normal", "Battery low", Math.round(p) + " % left. Plug in the charger.");
         }
-        // charge back above the thresholds while still discharging (a recalibration): arm again
+        // charge back above the thresholds while still discharging (a recalibration): arm again. Not the critical
+        // level while its countdown runs: a percent that jitters across criticalPct would restart it with a new warning
         if (p > Settings.lowBatteryPct)
             root.lowArmed = true;
-        if (p > Settings.criticalPct)
+        if (p > Settings.criticalPct && root.countdown === 0)
             root.criticalArmed = true;
     }
 
@@ -84,7 +88,7 @@ Scope {
             tick.stop();
             root.countdown = 0;
             // the action and the threshold are read again: a setting applied during the countdown counts
-                    if (Battery.discharging && Settings.criticalAction !== "none" && Battery.percent <= Settings.criticalPct) {
+            if (Battery.discharging && Settings.criticalAction !== "none" && Battery.percent <= Settings.criticalPct) {
                 if (root.customAction)
                     PowerActions.custom(root.customCommand);
                 else

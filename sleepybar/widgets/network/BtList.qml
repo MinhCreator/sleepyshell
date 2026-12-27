@@ -5,6 +5,7 @@ import Quickshell.Bluetooth
 import qs
 import qs.components
 import qs.sleepybar.components
+import "../bluetooth/BtGlyph.js" as BtGlyph
 
 // Bluetooth devices of the default adapter. Discovers while `scanning` is true and the adapter is on.
 // Left click connects / disconnects (pairs an unknown device first), right click forgets a paired one.
@@ -27,23 +28,6 @@ ColumnLayout {
     onScanningChanged: syncScan()
     onOnChanged: syncScan()
     Component.onCompleted: syncScan()
-
-    function glyph(d) {
-        const i = d.icon || "";
-        if (i.includes("headset") || i.includes("headphone"))
-            return 0xF02CB;
-        if (i.includes("mouse"))
-            return 0xF037D;
-        if (i.includes("keyboard"))
-            return 0xF030C;
-        if (i.includes("phone"))
-            return 0xF011C;
-        if (i.includes("audio") || i.includes("speaker"))
-            return 0xF04C3;
-        if (i.includes("gaming") || i.includes("joystick"))
-            return 0xF0297;
-        return 0xF00AF;
-    }
 
     Text {
         visible: !root.adapter || !root.on || root.devices.length === 0
@@ -75,7 +59,7 @@ ColumnLayout {
                     }
                 }
             }
-            icon: root.glyph(modelData)
+            icon: BtGlyph.of(modelData)
             title: modelData.name
             sub: modelData.connected ? ("Connected" + (modelData.batteryAvailable ? ", " + Math.round(modelData.battery * 100) + "%" : "")) : modelData.paired ? "Paired" : ""
             active: modelData.connected

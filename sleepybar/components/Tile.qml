@@ -88,6 +88,7 @@ Item {
                 Text {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
+                    textFormat: Text.PlainText
                     text: root.label
                     font.family: Theme.font
                     font.pixelSize: Theme.fontSize
@@ -99,6 +100,7 @@ Item {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
                     visible: root.sub !== "" || !root.available
+                    textFormat: Text.PlainText
                     text: root.available ? root.sub : root.needsText
                     font.family: Theme.font
                     font.pixelSize: Theme.fontSize - 2

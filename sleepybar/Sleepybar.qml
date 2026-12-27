@@ -4,6 +4,7 @@ import Quickshell.Wayland
 import qs
 import qs.services
 import qs.sleepybar.islands
+import qs.sleepybar.popups.keyboard
 import qs.sleepybar.popups.osd
 import qs.sleepybar.popups.wallpaper
 import qs.sleepybar.widgets.notifications
@@ -125,6 +126,11 @@ PanelWindow {
 
     // thumbnail grid under the bar, opened from the control centre (or `qs ipc call sleepybar toggle wallpaper`)
     WallpaperPicker {
+        bar: barWin
+    }
+
+    // the floating on-screen keyboard, opened from the control centre (or `qs ipc call sleepybar toggle keyboard`)
+    OskPanel {
         bar: barWin
     }
 }

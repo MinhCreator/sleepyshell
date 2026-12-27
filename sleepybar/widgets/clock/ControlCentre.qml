@@ -444,6 +444,11 @@ RowLayout {
             // session menu still lock, hyprshot has its bind).
             readonly property var table: ({
                     shuffle: () => root.theme([]),
+                    // the on-screen keyboard (OskPanel.qml) on this screen; it stays open until closed
+                    keyboard: () => {
+                        root.centre.open = false;
+                        Popouts.toggle("keyboard");
+                    },
                     // the wallpaper picker (WallpaperPicker.qml), also behind the Theme tab's Choose wallpaper
                     wallpaper: () => {
                         root.centre.open = false;

@@ -12,6 +12,7 @@ import qs.services
 // up as toasts (NotifPopups). The dropdown is sleepybar/widgets/notifications/Notifications.qml.
 // Notifications carry no timestamp of their own, so the receive time is kept in a map by id.
 // Do not disturb is a stored setting (Settings.dnd). Urgent ones (isUrgent) still pop up under it.
+// Opening the bell's list sends the normal toasts into it (listOpen); one updated by its app (replaces_id) pops up again.
 Singleton {
     id: root
 
@@ -89,6 +90,12 @@ Singleton {
     // swiped only the cards on screen, then cleared the rest unseen, or let new cards slide in
     // between waves).
     property bool clearing: false
+    // what was in the list when Clear all was clicked: only these go. One that arrives while the cards
+    // swipe out stays (it was swept along with the rest, unseen). The clear ends when the last of them is gone.
+    property var clearSet: []
+    function inClear(n) {
+        return clearing && clearSet.includes(n);
+    }
     // ids of the cards that took their turn (a card far down may have no delegate to take it)
     property var swipeTaken: ({})
     signal swipeOne(var n)
@@ -104,11 +111,14 @@ Singleton {
         if (count === 0)
             return;
         swipeTaken = {};
+        clearSet = server.trackedNotifications.values.slice();
         clearing = true;
     }
     onCountChanged: {
-        if (count === 0)
+        if (count === 0) {
             clearing = false;
+            clearSet = [];
+        }
     }
 
     NotificationServer {
@@ -134,15 +144,61 @@ Singleton {
             n.tracked = true;
             n.closed.connect(() => root.forget(n));
             root.capHistory(n);
+            // kept ones too: an update to one after a reload pops it like any other
+            root.watchReplace(n);
             if (n.lastGeneration)
                 return;
-            const urgent = root.isUrgent(n);
-            if (!root.dnd || urgent)
-                root.popups = [n, ...root.popups.filter(p => p !== n)];
+            const urgent = root.pop(n);
             // rings under do not disturb too, since urgent is what must not be missed (urgentSound
             // silences it); an app's own "no sound" hint is kept
             if (urgent && n.hints?.["suppress-sound"] !== true)
                 Chime.play();
+        }
+    }
+
+    // A toast for n, unless do not disturb holds it back or the list is open (it shows there already);
+    // urgent ones pop up under both. Returns whether n is urgent.
+    function pop(n) {
+        const urgent = root.isUrgent(n);
+        if ((!root.dnd && !root.listOpen) || urgent)
+            root.popups = [n, ...root.popups.filter(p => p !== n)];
+        return urgent;
+    }
+
+    // The bell's list is open. Opening it sends the normal toasts into it: the user sees them there, and a
+    // toast held back while the list was open came back once it closed and ran out its time, long after
+    // it was read (as other desktops do, a banner the open list has shown is not shown again). Urgent toasts
+    // stay until dismissed, so they come back.
+    readonly property bool listOpen: Popouts.current !== null && Popouts.current.name === "notifications"
+    onListOpenChanged: {
+        if (listOpen)
+            popups = popups.filter(p => isUrgent(p));
+    }
+
+    // replaces_id: an app that updates its notification (a download's progress, a chat's new message) sends
+    // it again with the old id. The server then updates the same object and does not hand it to
+    // onNotification again, so it showed no toast, and one still up timed out on its first timer. A change
+    // of what it says pops it again with a fresh time; the toast's timer starts over (`replaced`).
+    // The properties change together in one update, so the signals are gathered and handled once.
+    signal replaced(var n)
+    property var replacedQueue: []
+    function watchReplace(n) {
+        const f = () => {
+            if (!root.replacedQueue.includes(n))
+                root.replacedQueue = root.replacedQueue.concat([n]);
+            Qt.callLater(root.flushReplaced);
+        };
+        for (const s of [n.summaryChanged, n.bodyChanged, n.imageChanged, n.appIconChanged, n.hintsChanged, n.actionsChanged, n.urgencyChanged])
+            s.connect(f);
+    }
+    function flushReplaced() {
+        const all = server.trackedNotifications.values;
+        const queue = root.replacedQueue.filter(n => all.includes(n));
+        root.replacedQueue = [];
+        for (const n of queue) {
+            root.times[n.id] = Date.now();
+            root.pop(n);
+            root.replaced(n);
         }
     }
 
@@ -186,6 +242,12 @@ Singleton {
             root.callerPending = waiting;
         }
         root.popups = root.popups.filter(p => p !== n);
+        // the last card of a Clear all gone: the clear is over, though newer ones may still be listed
+        if (root.clearing && root.clearSet.includes(n)) {
+            root.clearSet = root.clearSet.filter(x => x !== n);
+            if (root.clearSet.length === 0)
+                root.clearing = false;
+        }
     }
 
     function toggleDnd() {
@@ -196,9 +258,13 @@ Singleton {
         });
     }
 
+    // everything at once; during a Clear all only what it started with (clearSet), still there
     function clearAll() {
+        const all = server.trackedNotifications.values.slice();
+        const gone = clearing ? all.filter(n => clearSet.includes(n)) : all;
         clearing = false;
-        for (const n of server.trackedNotifications.values.slice())
+        clearSet = [];
+        for (const n of gone)
             n.dismiss();
     }
 
@@ -311,12 +377,10 @@ Singleton {
         return p !== "" && ((n?.appName ?? "").toLowerCase() === "hyprshot" || p.includes("/Screenshots/")) ? p : "";
     }
 
-    // the image itself onto the clipboard, typed by its extension; the path is an argument, never
-    // part of the script
+    // the image itself onto the clipboard; the script checks the file's first bytes, so a name that only
+    // ends in .png copies nothing, and the path is an argument, never part of a script
     function copyImage(p) {
-        const ext = p.slice(p.lastIndexOf(".") + 1).toLowerCase();
-        const type = ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext === "webp" ? "image/webp" : ext === "gif" ? "image/gif" : "image/png";
-        Quickshell.execDetached(["sh", "-c", 'wl-copy --type "$2" < "$1"', "sh", p, type]);
+        Quickshell.execDetached(["sh", Quickshell.shellPath("scripts/copyimage.sh"), p]);
     }
 
     // the folder holding a file, in the default file manager

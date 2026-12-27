@@ -460,7 +460,7 @@ FONT_SHA=623fb815b16d6c4940b5014a21c5474ef6cddb02c325d03f153341b676b4cffa
 FONT_FILES=(3270-Regular.ttf 3270SemiCondensed-Regular.ttf 3270Condensed-Regular.ttf)
 DO_FONT=0
 DO_LINK="" DO_SETTINGS=0 DO_MODULE="" DO_REQUIRE=0 DO_BINDS=0 DO_IDLE=0 DO_MATUGEN="" DO_THEME=0
-jget() { python3 -I -c '
+jget() { python3 -I -B -c '
 import json, sys
 v = json.load(open(sys.argv[1]))
 for k in sys.argv[2].split("."):
@@ -559,7 +559,7 @@ main() {
     fi
 
     # what the user's files look like (read only)
-    python3 -I "$SRC/tools/install.py" plan $(picked theme && echo --theming) $(picked screenshots && echo --screenshots) >"$PLAN" 2>"$WORK/plan.err" || {
+    python3 -I -B "$SRC/tools/install.py" plan $(picked theme && echo --theming) $(picked screenshots && echo --screenshots) >"$PLAN" 2>"$WORK/plan.err" || {
         body_clear; say e "The installer could not read your configuration:"; say n "$(tail -3 "$WORK/plan.err")"; page "Stopped"; return 1
     }
 
@@ -633,9 +633,9 @@ main() {
     # hypridle.conf: made only when there is none
     local idlefind=""
     if picked idle; then
-        idlefind=$(python3 -I "$SRC/scripts/idle.py" --find 2>/dev/null || true)
+        idlefind=$(python3 -I -B "$SRC/scripts/idle.py" --find 2>/dev/null || true)
         local idle=()
-        mapfile -t idle < <(printf '%s' "$idlefind" | python3 -I -c 'import json,sys
+        mapfile -t idle < <(printf '%s' "$idlefind" | python3 -I -B -c 'import json,sys
 try: d=json.load(sys.stdin); print(d.get("path","")); print("true" if d.get("exists") else "false"); print("true" if d.get("owned") else "false")
 except ValueError: pass')
         IDLE_FILE=${idle[0]:-} IDLE_EXISTS=${idle[1]:-false}
@@ -667,7 +667,7 @@ except ValueError: pass')
         fi
         # the first theme run: a wallpaper and its palette, through every matugen template
         local outs=() o
-        while IFS= read -r o; do [ -n "$o" ] && outs+=("$o"); done < <(python3 -I -c '
+        while IFS= read -r o; do [ -n "$o" ] && outs+=("$o"); done < <(python3 -I -B -c '
 import json, sys
 m = json.load(open(sys.argv[1]))["matugen"]
 skip = sys.argv[2] == "no" and not m["preset"]
@@ -748,7 +748,7 @@ for o in m["outputs"]:
 
     # programs that would do the shell's jobs too, and keys that were taken (only reported)
     local c
-    while IFS= read -r c; do [ -n "$c" ] && TODO+=("$c"); done < <(python3 -I "$SRC/tools/install.py" notes "$PLAN")
+    while IFS= read -r c; do [ -n "$c" ] && TODO+=("$c"); done < <(python3 -I -B "$SRC/tools/install.py" notes "$PLAN")
     for p in waybar hyprpanel nwg-panel ags eww swaync mako dunst fnott hyprpaper swaybg; do
         running "$p" && TODO+=("$p is running now and does a job Sleepy Shell does (a bar, notifications, the polkit prompt or the wallpaper). Stop it before using the shell, and stop starting it with your session.")
     done
@@ -763,7 +763,7 @@ for o in m["outputs"]:
         if active --user "$a" || enabled --user "$a"; then agents+=("$a, a service of your user"); POLKIT_UNITS+=("$a"); first=${first:-${a%.service}}; fi
     done
     local lines=()
-    while IFS= read -r a; do [ -n "$a" ] && { lines+=("$a"); agents+=("${a%%$'\t'*}, started in ${a#*$'\t'}"); first=${first:-${a%%$'\t'*}}; }; done < <(python3 -I -c '
+    while IFS= read -r a; do [ -n "$a" ] && { lines+=("$a"); agents+=("${a%%$'\t'*}, started in ${a#*$'\t'}"); first=${first:-${a%%$'\t'*}}; }; done < <(python3 -I -B -c '
 import json, sys
 for c in json.load(open(sys.argv[1]))["hypr"]["conflicts"]:
     if c["why"] == "another polkit agent":
@@ -1079,11 +1079,11 @@ write_file() {
     "$@" >"$WORK/content" || { FAIL_WHY="the text for $path could not be made"; return 1; }
     ensure_dir "$(dirname "$path")"
     record pending "$path"
-    out=$(python3 -I "$SRC/tools/install.py" write "$path" --was "$was" --backup-dir "$BK" <"$WORK/content") || {
-        FAIL_WHY=$(printf '%s' "$out" | python3 -I -c 'import json,sys
+    out=$(python3 -I -B "$SRC/tools/install.py" write "$path" --was "$was" --backup-dir "$BK" <"$WORK/content") || {
+        FAIL_WHY=$(printf '%s' "$out" | python3 -I -B -c 'import json,sys
 try: print(json.load(sys.stdin).get("message",""))
 except ValueError: print("the write failed")'); return 1; }
-    WROTE_BACKUP=$(printf '%s' "$out" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("backup") or "")')
+    WROTE_BACKUP=$(printf '%s' "$out" | python3 -I -B -c 'import json,sys; print(json.load(sys.stdin).get("backup") or "")')
 }
 do_hypr() {
     local path out ok=0 text=module.text
@@ -1095,7 +1095,7 @@ do_hypr() {
         else
             ensure_dir "$(dirname "$path")"
             record pending "$path"
-            if jget binds.text | quiet python3 -I "$SRC/scripts/hyprconf.py" write-binds "$path" && [ -f "$path" ]; then
+            if jget binds.text | quiet python3 -I -B "$SRC/scripts/hyprconf.py" write-binds "$path" && [ -f "$path" ]; then
                 record created "$path"
                 DONE+=("Created $path (the Keybinds tab's file$( [ "$(jget binds.keysWindow)" != "" ] && echo ", with SUPER + slash for the Keybinds window"))")
             else
@@ -1116,27 +1116,27 @@ do_hypr() {
     if [ "$DO_REQUIRE" = 1 ]; then
         local main sha_now
         main=$(jget hypr.main)
-        sha_now=$(python3 -I "$SRC/tools/install.py" sha "$main")
+        sha_now=$(python3 -I -B "$SRC/tools/install.py" sha "$main")
         if [ "$sha_now" != "$(jget hypr.mainSha)" ]; then
             ok=1; FAILED+=("$main changed after you were asked, so the require line was not added. Run install.sh again.")
         else
             mkdir -p "$BK"
             local beside copy changed
-            python3 -I "$SRC/tools/install.py" backup "$BK" "$main" >"$WORK/bk.json"
-            copy=$(python3 -I -c 'import json,sys; b=json.load(open(sys.argv[1]))["backups"]; print(b[0]["backup"] if b else "")' "$WORK/bk.json")
+            python3 -I -B "$SRC/tools/install.py" backup "$BK" "$main" >"$WORK/bk.json"
+            copy=$(python3 -I -B -c 'import json,sys; b=json.load(open(sys.argv[1]))["backups"]; print(b[0]["backup"] if b else "")' "$WORK/bk.json")
             [ -n "$copy" ] && record backup "$main" "$copy"
             record pending "$main"
-            out=$(python3 -I "$SRC/scripts/hyprconf.py" add-require "$(jget module.path)" --root "$HYPR" 2>>"$LOG")
+            out=$(python3 -I -B "$SRC/scripts/hyprconf.py" add-require "$(jget module.path)" --root "$HYPR" 2>>"$LOG")
             printf '%s\n' "$out" >>"$LOG"
-            beside=$(printf '%s' "$out" | python3 -I -c 'import json,sys
+            beside=$(printf '%s' "$out" | python3 -I -B -c 'import json,sys
 try: print(json.load(sys.stdin).get("backup") or "")
 except ValueError: pass')
-            changed=$(printf '%s' "$out" | python3 -I -c 'import json,sys
+            changed=$(printf '%s' "$out" | python3 -I -B -c 'import json,sys
 try: print("yes" if json.load(sys.stdin).get("changed") else "no")
 except ValueError: print("no")')
             # a copy it left beside the file belongs to the record whatever happened
             [ -n "$beside" ] && [ -e "$beside" ] && record backup "$main" "$beside"
-            if printf '%s' "$out" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("ok") else 1)' 2>/dev/null; then
+            if printf '%s' "$out" | python3 -I -B -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("ok") else 1)' 2>/dev/null; then
                 if [ "$changed" = yes ]; then
                     record changed "$main" "${beside:-$copy}"
                     CHANGED+=("$main: added $(jget hypr.requireLine) (copy: ${beside:-$copy})")
@@ -1145,7 +1145,7 @@ except ValueError: print("no")')
                     DONE+=("$main already loads the module; nothing was added")
                 fi
             else
-                ok=1; FAILED+=("The require line could not be added to $main: $(printf '%s' "$out" | python3 -I -c 'import json,sys
+                ok=1; FAILED+=("The require line could not be added to $main: $(printf '%s' "$out" | python3 -I -B -c 'import json,sys
 try: print(json.load(sys.stdin).get("message",""))
 except ValueError: print("see the log")')")
             fi
@@ -1156,7 +1156,7 @@ except ValueError: print("see the log")')")
 do_idle() {
     ensure_dir "$(dirname "$IDLE_FILE")"
     record pending "$IDLE_FILE"
-    if quiet python3 -I "$SRC/scripts/idle.py" --create --expect "$IDLE_FILE"; then
+    if quiet python3 -I -B "$SRC/scripts/idle.py" --create --expect "$IDLE_FILE"; then
         record created "$IDLE_FILE"
         DONE+=("Created $IDLE_FILE (idle timers; change them in Sleepysettings, Idle tab)")
     else
@@ -1167,16 +1167,16 @@ do_matugen() {
     local path
     path=$(jget matugen.path)
     if [ "$DO_MATUGEN" = new ]; then
-        write_file "$path" none sh -c 'printf "[config]\n"; python3 -I -c "import json,sys; print(json.load(open(sys.argv[1]))[\"matugen\"][\"snippet\"], end=\"\")" "$1"' sh "$PLAN" || return 1
+        write_file "$path" none sh -c 'printf "[config]\n"; python3 -I -B -c "import json,sys; print(json.load(open(sys.argv[1]))[\"matugen\"][\"snippet\"], end=\"\")" "$1"' sh "$PLAN" || return 1
         record created "$path"
         DONE+=("Created $path with the bar's colours template")
     else
-        write_file "$path" "$(jget matugen.sha)" sh -c 'cat "$1"; [ -z "$(tail -c1 "$1")" ] || echo; python3 -I -c "import json,sys; print(json.load(open(sys.argv[1]))[\"matugen\"][\"snippet\"], end=\"\")" "$2"' sh "$path" "$PLAN" || return 1
+        write_file "$path" "$(jget matugen.sha)" sh -c 'cat "$1"; [ -z "$(tail -c1 "$1")" ] || echo; python3 -I -B -c "import json,sys; print(json.load(open(sys.argv[1]))[\"matugen\"][\"snippet\"], end=\"\")" "$2"' sh "$path" "$PLAN" || return 1
         record changed "$path" "$WROTE_BACKUP"
         CHANGED+=("$path: the bar's colours template added (copy: $WROTE_BACKUP)")
     fi
     # read back: the result must parse and write the colours
-    python3 -I -c 'import sys,tomllib; tomllib.loads(open(sys.argv[1]).read())' "$path" 2>>"$LOG" || {
+    python3 -I -B -c 'import sys,tomllib; tomllib.loads(open(sys.argv[1]).read())' "$path" 2>>"$LOG" || {
         [ -n "$WROTE_BACKUP" ] && cp -- "$WROTE_BACKUP" "$path"
         FAIL_WHY="the new matugen config did not parse, so the old one was put back"; return 1; }
 }
@@ -1184,9 +1184,9 @@ do_theme() {
     local outs=() o list
     command -v matugen >/dev/null && command -v magick >/dev/null || { FAIL_WHY="matugen or ImageMagick is missing"; return 1; }
     # every file a run writes, as the config lists them now (the template may just have been added)
-    python3 -I "$SRC/tools/install.py" plan --theming $(picked screenshots && echo --screenshots) >"$WORK/plan2.json" 2>>"$LOG" || { FAIL_WHY="matugen's config could not be read"; return 1; }
+    python3 -I -B "$SRC/tools/install.py" plan --theming $(picked screenshots && echo --screenshots) >"$WORK/plan2.json" 2>>"$LOG" || { FAIL_WHY="matugen's config could not be read"; return 1; }
     # what the config writes now (the colours file only when the template is really there)
-    while IFS= read -r o; do [ -n "$o" ] && outs+=("$o"); done < <(python3 -I -c 'import json,sys
+    while IFS= read -r o; do [ -n "$o" ] && outs+=("$o"); done < <(python3 -I -B -c 'import json,sys
 d = json.load(open(sys.argv[1])); m = d["matugen"]
 for o in m["outputs"]:
     if m["hasColors"] or m["preset"] or o["path"] != d["colors"]: print(o["path"])' "$WORK/plan2.json")
@@ -1197,11 +1197,11 @@ for o in m["outputs"]:
     local cache
     cache=$(jget themeCache)
     mkdir -p "$BK"
-    python3 -I "$SRC/tools/install.py" backup "$BK" "${outs[@]}" "$cache" >"$WORK/theme-bk.json" || { FAIL_WHY="the files could not be copied first, so the theme did not run"; return 1; }
+    python3 -I -B "$SRC/tools/install.py" backup "$BK" "${outs[@]}" "$cache" >"$WORK/theme-bk.json" || { FAIL_WHY="the files could not be copied first, so the theme did not run"; return 1; }
     declare -A copy_of=()
     while IFS=$'\t' read -r o list; do
         [ -n "$o" ] && copy_of[$o]=$list
-    done < <(python3 -I -c 'import json,sys
+    done < <(python3 -I -B -c 'import json,sys
 for b in json.load(open(sys.argv[1]))["backups"]: print(b["path"] + "\t" + b["backup"])' "$WORK/theme-bk.json")
     for o in "${outs[@]}" "$cache"; do ensure_dir "$(dirname "$o")"; record pending "$o"; done
     local daemon=awww
@@ -1211,7 +1211,7 @@ for b in json.load(open(sys.argv[1]))["backups"]: print(b["path"] + "\t" + b["ba
         sleep 1
     fi
     local rc=0
-    quiet python3 -I "$SRC/scripts/theme.py" || rc=$?
+    quiet python3 -I -B "$SRC/scripts/theme.py" || rc=$?
     # recorded whatever the run did: a failed run may have written some of them
     for o in "${outs[@]}" "$cache"; do
         if [ -n "${copy_of[$o]:-}" ]; then

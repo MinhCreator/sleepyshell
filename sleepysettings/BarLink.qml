@@ -6,7 +6,7 @@ import qs.services
 // The settings window's end of its socket to the bar (Settings.socketPath; the messages are
 // listed in services/SettingsServer.qml). Sends the staged values whenever they change and each
 // commit on Apply; the bar answers `committed` once the file is saved (the Apply stays unapplied
-// until then, and after a dropped link), and sends `close` when its
+// until then, and after a dropped link) or `refused` when it will not save it, and sends `close` when its
 // toggle is used while the window is up. While the bar is away (a bar restart) it tries again
 // every two seconds and resends the state once connected. Without the bar the window works on
 // its own: Settings then writes the file itself and the wallpaper picker goes through the bar's IPC.
@@ -50,6 +50,10 @@ QtObject {
         case "committed":
             // the bar wrote these keys: this window's Apply of them counts as saved only now
             Settings.landed(Array.isArray(m.keys) ? m.keys : []);
+            break;
+        case "refused":
+            // nothing of that commit was written: it stays unapplied and the tabs say why
+            Settings.refused(Array.isArray(m.keys) ? m.keys : [], typeof m.key === "string" ? m.key : "", String(m.why ?? ""));
             break;
         case "close":
             window.leave(() => window.open = false);

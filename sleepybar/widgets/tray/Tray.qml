@@ -11,7 +11,9 @@ import "../../../services/LocalImage.js" as LocalImage
 
 // StatusNotifier tray. Quickshell registers org.kde.StatusNotifierWatcher itself,
 // so the gdbus wait in autostart.lua keeps working. Left: activate, middle: secondary,
-// right: the item's menu, drawn themed by TrayMenu.
+// right: the item's menu, drawn themed by TrayMenu. An icon that cannot be shown locally (a URL, a
+// theme icon that does not exist, a file that fails to load) draws the generic app glyph instead of
+// Quickshell's checkerboard; nothing is ever fetched (iconSource).
 RowLayout {
     id: root
     required property var bar
@@ -29,6 +31,9 @@ RowLayout {
             // matched by id: Voxtype's item is registered again when its language is changed (it restarts), so the
             // delegate is rebuilt with a new item and only the id stays the same
             readonly property bool isVoxtype: modelData.id === "voxtype"
+            // no local icon, or one that failed to load: the glyph shows in its place
+            readonly property string iconSrc: root.iconSource(modelData.icon)
+            readonly property bool iconMissing: iconSrc === "" || trayImg.status === Image.Error
             implicitWidth: 24
             implicitHeight: Theme.buttonHeight
             hoverEnabled: true
@@ -86,18 +91,27 @@ RowLayout {
                 anchors.verticalCenterOffset: Theme.insetPad / 2
                 implicitSize: Theme.barIconSize
                 asynchronous: true
-                source: root.iconSource(item.modelData.icon)
+                source: item.iconSrc
                 // a plain tint, nothing about recording: the OSD already shows that. With the tint on, the icon is only
                 // the shape (layer, hidden) for the flat colour below.
                 layer.enabled: item.isVoxtype && Settings.trayVoxtypeTint
-                visible: !layer.enabled
+                visible: !layer.enabled && !item.iconMissing
+            }
+
+            // the generic app glyph (as in the settings window's app pickers) where no icon can show
+            Glyph {
+                objectName: "trayGlyph"
+                anchors.centerIn: parent
+                anchors.verticalCenterOffset: Theme.insetPad / 2
+                visible: item.iconMissing
+                cp: 0xF08C6
             }
 
             // Theme.fg through the icon's outline: a colorization keeps the icon's own brightness, which left a grey
             // icon grey; this is the exact colour of the other tray and bar icons
             MultiEffect {
                 anchors.fill: trayImg
-                visible: trayImg.layer.enabled
+                visible: trayImg.layer.enabled && !item.iconMissing
                 source: tintFill
                 maskEnabled: true
                 maskSource: trayImg
@@ -140,6 +154,7 @@ RowLayout {
                     // the ink's top-left corner (relative to the baseline) goes to the inner corner of the pill
                     x: parent.border.width + 1 - badgeInk.tightBoundingRect.x
                     y: parent.border.width + 1 - badgeText.baselineOffset - badgeInk.tightBoundingRect.y
+                    textFormat: Text.PlainText
                     text: VoxtypeLang.language.toUpperCase()
                     font.family: Theme.font
                     // the dropdown text size minus a step: it stays legible at the smallest setting, where half the icon would not
@@ -168,13 +183,26 @@ RowLayout {
         }
     }
 
-    // A tray icon as a local source only (LocalImage.js). Quickshell gives "image://icon/<name>",
-    // "image://icon/<name>?path=<dir>" (the app's own icon folder) or its pixmap provider; for a
-    // folder the theme icon wins, else the file in that folder when the folder is an absolute path.
+    // A tray icon as a local source only (LocalImage.js), else "" (the glyph shows). Quickshell gives
+    // "image://icon/<name>", "image://icon/<name>?path=<dir>" (the app's own icon folder) or its pixmap
+    // provider. A bare name is the theme icon only when the theme has it, a path or file: URL loads as a
+    // file, and anything else (a web address) never loads: the same rules as Notifs.localIcon, kept here
+    // so the tray does not start the notification server. For a folder the theme icon wins, else the
+    // file in that folder when the folder is an absolute path.
     function iconSource(icon) {
         const s = String(icon ?? "");
-        if (!s.includes("?path="))
-            return LocalImage.only(s);
+        if (!s.includes("?path=")) {
+            if (!s.startsWith("image://icon/"))
+                return LocalImage.only(s);
+            const name = s.slice("image://icon/".length);
+            if (name.startsWith("/"))
+                return LocalImage.fileUrl(name);
+            if (name.startsWith("file:"))
+                return LocalImage.fromFileUrl(name);
+            if (name === "" || name.includes(":") || name.includes("?"))
+                return "";
+            return Quickshell.iconPath(name, true);
+        }
         const [name, path] = s.split("?path=");
         const file = name.slice(name.lastIndexOf("/") + 1);
         return Quickshell.iconPath(file, true) || LocalImage.fileUrl(path.replace(/\/+$/, "") + "/" + file);

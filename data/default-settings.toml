@@ -115,11 +115,11 @@ tilesOrder = "wifi,bluetooth,dnd,awake,profile,night"
 # Tiles left out of the control centre, comma-separated names. Default: "".
 tilesHidden = ""
 
-# Order of the control centre's tools, comma-separated names (and ids of your own tools). Default: "keybinds,wallpaper,picker,calendar,mixer,palette,settings,shuffle".
-toolsOrder = "keybinds,wallpaper,picker,calendar,mixer,palette,settings,shuffle"
+# Order of the control centre's tools, comma-separated names (and ids of your own tools). Default: "keybinds,wallpaper,picker,calendar,mixer,palette,settings,shuffle,keyboard".
+toolsOrder = "keybinds,wallpaper,picker,calendar,mixer,palette,settings,shuffle,keyboard"
 
-# Tools left out of the control centre, comma-separated names. Default: "picker,shuffle".
-toolsHidden = "picker,shuffle"
+# Tools left out of the control centre, comma-separated names. Default: "picker,shuffle,keyboard".
+toolsHidden = "picker,shuffle,keyboard"
 
 # Tools you added, as JSON text: a list of { id, label, icon, kind, value, terminal }. Easier to edit in the settings window. Default: [].
 customTools = []

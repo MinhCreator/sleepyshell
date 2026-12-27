@@ -134,7 +134,7 @@ Item {
                         return;
                     }
                     if (hovered)
-                        ed.tooltip.show(tile, tile.needsText, true);
+                        ed.tooltip.show(tile, FileChecks.esc(tile.needsText), true);
                     else
                         ed.tooltip.hide(tile);
                 }
@@ -256,6 +256,7 @@ Item {
                     Text {
                         Layout.fillWidth: true
                         elide: Text.ElideRight
+                        textFormat: Text.PlainText
                         text: tile.label
                         font.family: Theme.font
                         font.pixelSize: Theme.fontSize
@@ -267,6 +268,7 @@ Item {
                         Layout.fillWidth: true
                         visible: ed.isTiles
                         elide: Text.ElideRight
+                        textFormat: Text.PlainText
                         text: tile.needsText !== "" ? tile.needsText : tile.meta.sub
                         font.family: Theme.font
                         font.pixelSize: Theme.fontSize - 2
@@ -477,6 +479,7 @@ Item {
 
             Text {
                 anchors.verticalCenter: parent.verticalCenter
+                textFormat: Text.PlainText
                 text: power.label
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize

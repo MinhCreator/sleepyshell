@@ -9,8 +9,10 @@ import "../../../services/Lua.js" as Lua
 // Numbered workspaces of this screen's monitor, drawn as dots, with a circular highlight. Workspaces 1 to Settings.workspaces
 // (5 by default) are always shown,
 // whether or not Hyprland has created them yet (a click on a missing one creates and focuses it);
-// workspaces above 5 appear while they exist. Special workspaces (negative ids, e.g. special:magic)
-// are not listed; while one is open on this monitor a glyph pill shows its name and toggles it.
+// workspaces above 5 appear while they exist. Special workspaces (negative ids, names starting with "special:", whatever
+// the rest of the name) are not listed; while one is open on this monitor the island grows by one more slot at the
+// right end, drawn like a workspace (its number is its name), which takes the accent disc while it is open (the
+// workspace behind it gives the disc up) and hides the special workspace again on a click.
 // One accent disc sits behind the dots and slides to the active workspace, stretching into a
 // pill on the way. `active` (active on its own monitor) is used rather than `focused` (active and
 // monitor focused), so a second monitor keeps its disc when it is not the focused one.
@@ -53,11 +55,15 @@ Item {
     readonly property real dotRadius: square ? Math.min(Theme.nested(markerRadius, (disc - dot) / 2), dot * 0.3) : dot / 2
     readonly property real dotSide: 13
 
-    // Hyprland's activespecial event does not refresh the monitor objects on its own
-    readonly property string special: {
-        const n = root.monitor?.lastIpcObject?.specialWorkspace?.name ?? "";
-        return n.startsWith("special:") ? n.slice(8) : n;
+    // the full name of the special workspace open on this monitor ("special:scratch"), "" while none is: Hyprland
+    // reports {id 0, name ""} for none. Hyprland's activespecial event does not refresh the monitor objects on its own
+    readonly property string specialFull: {
+        const sw = root.monitor?.lastIpcObject?.specialWorkspace;
+        const n = String(sw?.name ?? "");
+        return n !== "" && (n.startsWith("special:") || (sw?.id ?? 0) < 0) ? n : "";
     }
+    // its name without the prefix, as the toggle dispatch takes it
+    readonly property string special: specialFull.startsWith("special:") ? specialFull.slice(8) : specialFull
 
     Connections {
         target: Hyprland
@@ -182,21 +188,24 @@ Item {
 
         Item {
             id: btn
-            // a workspace id (persistent slot) or the HyprlandWorkspace itself (above 5)
+            // a workspace id (persistent slot), the HyprlandWorkspace itself (above 5), or the open special
+            // workspace's full name (a string: Hyprland may not have listed the workspace yet)
             required property var modelData
             readonly property bool slot: typeof modelData === "number"
-            readonly property int wsId: slot ? modelData : modelData.id
-            readonly property HyprlandWorkspace ws: slot ? (Hyprland.workspaces.values.find(w => w.id === modelData) ?? null) : modelData
-            readonly property bool onThisMonitor: !root.monitor || !ws || ws.monitor === root.monitor
+            readonly property bool isSpecial: typeof modelData === "string"
+            readonly property HyprlandWorkspace ws: slot ? (Hyprland.workspaces.values.find(w => w.id === modelData) ?? null) : isSpecial ? (Hyprland.workspaces.values.find(w => w.name === modelData) ?? null) : modelData
+            readonly property int wsId: slot ? modelData : isSpecial ? (ws?.id ?? 0) : modelData.id
+            // the special slot exists only while its workspace is open on this monitor
+            readonly property bool onThisMonitor: isSpecial || !root.monitor || !ws || ws.monitor === root.monitor
             // not `&& onThisMonitor`: when `ws` changes, this binding could run before onThisMonitor did, and a workspace that just appeared
             // as the active one of ANOTHER monitor briefly counted as focused here, took the disc and left it on a hidden dot (only visible
-            // with two monitors)
-            readonly property bool isFocused: (ws?.active ?? false) && (!root.monitor || !ws || ws.monitor === root.monitor)
+            // with two monitors). An open special workspace covers the active one, so that one gives the disc up meanwhile
+            readonly property bool isFocused: isSpecial || (ws?.active ?? false) && root.specialFull === "" && (!root.monitor || !ws || ws.monitor === root.monitor)
             readonly property bool urgent: ws?.urgent ?? false
             // a workspace with windows is a solid dot, an empty one a ring
             readonly property bool occupied: (ws?.toplevels?.values?.length ?? 0) > 0
             readonly property bool hovered: mouse.containsMouse
-            visible: onThisMonitor && (slot || wsId > root.persistent.length)
+            visible: onThisMonitor && (slot || isSpecial || wsId > root.persistent.length)
             width: root.number ? Math.max(root.disc, numText.implicitWidth + 8) : root.disc
             height: Theme.barHeight
 
@@ -257,7 +266,8 @@ Item {
                 id: numText
                 visible: root.number
                 anchors.centerIn: parent
-                text: root.customGlyph !== "" ? root.customGlyph : btn.wsId
+                textFormat: Text.PlainText
+                text: root.customGlyph !== "" ? root.customGlyph : btn.isSpecial ? root.special : btn.wsId
                 font.family: Theme.font
                 font.pixelSize: Theme.barFontSize
                 font.weight: Font.Medium
@@ -305,7 +315,8 @@ Item {
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 // Hyprland runs the Lua config, so dispatch strings are Lua, not "workspace N"
-                onClicked: Hyprland.dispatch("hl.dsp.focus({ workspace = " + btn.wsId + " })")
+                // the special slot hides its workspace again
+                onClicked: Hyprland.dispatch(btn.isSpecial ? "hl.dsp.workspace.toggle_special(" + Lua.str(root.special) + ")" : "hl.dsp.focus({ workspace = " + btn.wsId + " })")
                 // a tilt-wheel or horizontal scroll event has y == 0; it must not count as "down"
                 onWheel: w => {
                     if (w.angleDelta.y !== 0)
@@ -329,15 +340,10 @@ Item {
             delegate: wsDot
         }
 
-        // the open special workspace (scratchpad); click hides it again
-        BarButton {
-            visible: root.special !== ""
-            glyph: 0xF0328
-            text: root.special
-            glyphFirst: true
-            hpad: 6
-            fg: Theme.primary
-            onClicked: Hyprland.dispatch("hl.dsp.workspace.toggle_special(" + Lua.str(root.special) + ")")
+        // one more slot while a special workspace is open on this monitor
+        Repeater {
+            model: root.specialFull !== "" ? [root.specialFull] : []
+            delegate: wsDot
         }
     }
 }

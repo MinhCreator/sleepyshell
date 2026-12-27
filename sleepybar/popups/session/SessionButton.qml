@@ -35,6 +35,8 @@ Item {
     property bool shown: false
     // set by the menu while the pointer or a key holds a danger button down
     property bool pressing: false
+    // its program is missing: dimmed, and the menu runs nothing
+    property bool blocked: false
     property real hold: 0
     readonly property int holdMs: 600
     readonly property bool danger: modelData.danger === true
@@ -62,7 +64,7 @@ Item {
     // content height plus the padding above the disc and below the key cap
     implicitHeight: 24 + discSize + content.spacing + Math.ceil(label.height) + content.spacing + 22 + 24
 
-    opacity: Math.min(1, reveal * 1.6)
+    opacity: Math.min(1, reveal * 1.6) * (blocked ? 0.4 : 1)
     // only the entrance scales this item (exactly 1 once it has landed); a held card is not
     // shrunk any more, since that scaled the icon and label
     scale: 0.8 + 0.2 * reveal

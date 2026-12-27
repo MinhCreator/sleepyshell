@@ -36,7 +36,36 @@ Singleton {
     // never reaches this bar, while the bar and a window opened through another route to the same folder (the
     // ~/.config/quickshell link or the clone itself; Quickshell.shellDir keeps the route) still meet.
     // "" until the folder is resolved, a moment after start; both ends wait for it.
-    readonly property string socketPath: shellReal === "" ? "" : (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/sleepyshell-settings-" + Qt.md5(shellReal).slice(0, 12) + ".sock"
+    // Also "" for good when socketRefused: then neither end opens it, and each works on its own.
+    readonly property string socketPath: shellReal === "" || socketRefused ? "" : socketDir + "/sleepyshell-settings-" + Qt.md5(shellReal).slice(0, 12) + ".sock"
+    // The socket's only protection is its folder: the code cannot tell who connects (Quickshell's Socket and
+    // SocketServer expose no peer credentials), so anyone who can open the file can change the settings.
+    // Only a per-user runtime folder is private enough; socketDir is "" when XDG_RUNTIME_DIR is not one.
+    readonly property string socketDir: privateRuntimeDir(Quickshell.env("XDG_RUNTIME_DIR") || "")
+    readonly property bool socketRefused: socketDir === ""
+
+    // dir with "." and ".." resolved, or "" if it may not hold the socket
+    function privateRuntimeDir(dir) {
+        // unset, or relative: it would land in whatever folder the process started in, which may be shared
+        if (!dir.startsWith("/"))
+            return "";
+        // resolve "//", "." and ".." by the name alone, so "/./tmp" or "/run/../var/tmp" cannot slip past the check below
+        const parts = [];
+        for (const p of dir.split("/")) {
+            if (p === "" || p === ".")
+                continue;
+            if (p === "..")
+                parts.pop();
+            else
+                parts.push(p);
+        }
+        // /tmp, /var/tmp and /dev/shm are shared by every user: another user could create the name
+        // first and receive the window's settings, or connect to the bar's socket if its mode allows
+        const top = parts.slice(0, 2).join("/");
+        if (parts[0] === "tmp" || top === "var/tmp" || top === "dev/shm")
+            return "";
+        return "/" + parts.join("/");
+    }
     property string shellReal: ""
 
     readonly property Process shellResolve: Process {
@@ -118,10 +147,10 @@ Singleton {
             // the control centre's tiles (Wi-Fi ... Night light) are ordered and hidden like the tools
             tilesOrder: { tab: "centre", def: "wifi,bluetooth,dnd,awake,profile,night" },
             tilesHidden: { tab: "centre", def: "" },
-            toolsOrder: { tab: "centre", def: "keybinds,wallpaper,picker,calendar,mixer,palette,settings,shuffle" },
+            toolsOrder: { tab: "centre", def: "keybinds,wallpaper,picker,calendar,mixer,palette,settings,shuffle,keyboard" },
             // the colour picker and Shuffle wallpaper are off until switched on in the Centre island tab (Keybinds took
             // Shuffle wallpaper's place; SUPER + SHIFT + W still shuffles)
-            toolsHidden: { tab: "centre", def: "picker,shuffle" },
+            toolsHidden: { tab: "centre", def: "picker,shuffle,keyboard" },
             // tools the user added: [{ id, label, icon (codepoint), kind: "app"|"command"|"link", value, terminal }], ids stable;
             // and the label / icon a built-in tool is shown with instead of its own: { name: { label, icon } }
             customTools: { tab: "centre", def: [] },
@@ -452,9 +481,10 @@ Singleton {
     // table (the settings window cannot load that file), so a new tool goes in both
     // "wallpapers" is now "calendar"; a stored order or hidden list that still says wallpapers is read as calendar (`renamed`)
     // keybinds is first so a stored order from before it existed gets it at the top, where Shuffle wallpaper was
-    readonly property var toolNames: ["keybinds", "shuffle", "wallpaper", "picker", "calendar", "mixer", "palette", "settings"]
+    readonly property var toolNames: ["keybinds", "keyboard", "shuffle", "wallpaper", "picker", "calendar", "mixer", "palette", "settings"]
     readonly property var toolLabels: ({
             keybinds: "Keybinds",
+            keyboard: "Keyboard",
             shuffle: "Shuffle wallpaper",
             wallpaper: "Wallpapers",
             picker: "Colour picker",
@@ -465,6 +495,7 @@ Singleton {
         })
     readonly property var toolIcons: ({
             keybinds: 0xF030C,   // md-keyboard
+            keyboard: 0xF0313,   // md-keyboard_variant
             shuffle: 0xF049D,
             wallpaper: 0xF0E09,   // md-wallpaper
             picker: 0xF020A,
@@ -478,6 +509,7 @@ Singleton {
     // scripts/theme.py (python3, magick, matugen, awww).
     readonly property var toolRequires: ({
             keybinds: [],   // its own Quickshell instance (sleepykeys.qml), like settings
+            keyboard: ["wtype"],   // the on-screen keyboard types through it (services/Osk.qml)
             shuffle: ["python3", "magick", "matugen", "awww"],
             wallpaper: ["python3", "magick", "matugen", "awww"],
             picker: ["hyprpicker"],
@@ -688,8 +720,9 @@ Singleton {
     // sent to the bar and not yet confirmed saved, by key: { v: the last value sent, n: answers still to come,
     // now: from setNow (no draft) }
     property var inflight: ({})
-    // the bar went away before it saved these keys of an Apply; they are still unapplied
-    signal unsaved(var keys)
+    // these keys of an Apply were not saved and are still unapplied: the bar went away first (`why` is ""), or it
+    // refused them (`why` says so in plain words, see refused())
+    signal unsaved(var keys, string why)
 
     // Why something (hypridle.conf, the theme, the wallpaper) was left alone while the settings file is broken, in plain
     // words, or "" when the file is fine; `notDone` says what did not happen ("The theme wasn't changed"). The scripts
@@ -769,7 +802,35 @@ Singleton {
             writeFile();
         const drafts = keys.filter(k => !f[k].now);
         if (drafts.length > 0)
-            unsaved(drafts);
+            unsaved(drafts, "");
+    }
+
+    // the bar refused a commit of these keys and wrote none of them: `key` is the one it named, `why` "unknown" (a
+    // setting it does not know, as when it runs older code than this window) or "kind" (a value of the wrong kind).
+    // The answer counts like `committed` for the waiting, but an Apply's values stay staged and the tabs are told why.
+    // A value saved at once (setNow) stays in this process only; Apply again would be refused the same way.
+    function refused(keys, key, why) {
+        const f = Object.assign({}, inflight);
+        const drafts = [];
+        for (const k of keys) {
+            if (!f.hasOwnProperty(k))
+                continue;
+            if (f[k].n > 1) {
+                f[k] = { v: f[k].v, n: f[k].n - 1, now: f[k].now };
+                continue;
+            }
+            if (!f[k].now)
+                drafts.push(k);
+            delete f[k];
+        }
+        inflight = f;
+        const name = key !== "" ? "\u201c" + key + "\u201d" : "the settings sent";
+        const text = why === "unknown" ? "Sleepy Shell's bar doesn't know the setting " + name + ", likely because it runs an older version than this window. Restart the bar, then Apply again"
+            : why === "kind" ? "Sleepy Shell's bar refused the value of " + name + " because it isn't the kind of value that setting takes"
+            : "Sleepy Shell's bar refused " + name;
+        console.warn("settings: the bar refused a commit of", keys.join(", ") + ":", key, why);
+        if (drafts.length > 0)
+            unsaved(drafts, text);
     }
 
     // write these values to sleepysettings.toml: the bar does this for the window's commits and for
@@ -989,19 +1050,20 @@ Singleton {
         return typeof v === "number" || typeof v === "boolean" ? { ok: true, value: String(v) } : bad;
     }
 
-    // values that arrive over the settings socket, in the kinds and ranges the schema allows: { ok, values }.
+    // values that arrive over the settings socket, in the kinds and ranges the schema allows: { ok, values }, or
+    // { ok: false, key, why } with why "unknown" (no such setting) or "kind" (a value of the wrong kind).
     // One unknown key or value of the wrong kind refuses the lot, so a bad message never half-applies.
     function validate(values) {
         if (values === null || typeof values !== "object" || Array.isArray(values))
-            return { ok: false };
+            return { ok: false, key: "", why: "kind" };
         const out = {};
         for (const k in values) {
             // own keys only: toString or constructor would otherwise pass as known
             if (!Object.prototype.hasOwnProperty.call(schema, k) && k !== "pathBinds")
-                return { ok: false, key: k };
+                return { ok: false, key: k, why: "unknown" };
             const c = root.coerce(k, values[k]);
             if (!c.ok)
-                return { ok: false, key: k };
+                return { ok: false, key: k, why: "kind" };
             out[k] = typeof c.value === "number" ? root.clamp(k, c.value) : c.value;
         }
         return { ok: true, values: out };

@@ -265,7 +265,6 @@ PanelWindow {
         readonly property bool canExtend: true
         readonly property bool drawsPanel: true
         readonly property Item dropLayer: dropLayerItem
-        readonly property bool needsAnchor: true
         // the card takes the side of the slot it sits under; its place comes back on screen
         function fitPanel(panelX, panelW, drop) {
             root.card = { side: panelX + panelW / 2 < hostX + root.sky.clockMid ? "left" : "right", width: panelW, drop: drop };

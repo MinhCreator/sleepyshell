@@ -206,6 +206,7 @@ TabPage {
 
                             Text {
                                 Layout.preferredWidth: 170
+                                textFormat: Text.PlainText
                                 text: shellRow.modelData.label
                                 font.family: Theme.font
                                 font.pixelSize: Theme.fontSize
@@ -213,6 +214,7 @@ TabPage {
                             }
                             Text {
                                 Layout.preferredWidth: 150
+                                textFormat: Text.PlainText
                                 text: shellRow.bind ? KeyNames.combo(shellRow.bind.combo) : "No key"
                                 font.family: Theme.font
                                 font.pixelSize: Theme.fontSize

@@ -119,6 +119,7 @@ Item {
             Layout.maximumWidth: Math.ceil(dirMetrics.advanceWidth) + 1
             Layout.minimumWidth: 24
             elide: Text.ElideMiddle
+            textFormat: Text.PlainText
             text: fl.path.slice(0, fl.cut)
             font.family: Theme.font
             font.pixelSize: Theme.fontSize - 1
@@ -131,6 +132,7 @@ Item {
             objectName: "fileName"
             Layout.leftMargin: -6
             opacity: fl.copied ? 0 : 1
+            textFormat: Text.PlainText
             text: fl.path.slice(fl.cut)
             font.family: Theme.font
             font.pixelSize: Theme.fontSize - 1

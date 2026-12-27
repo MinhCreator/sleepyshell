@@ -98,7 +98,7 @@ def expand(p):
 def discover():
     """hyprconf.py discover, as the shell itself reads the config ({} when it cannot be read)."""
     import subprocess
-    r = subprocess.run([sys.executable, "-I", str(SHELL / "scripts" / "hyprconf.py"), "discover", "--root", str(HYPR)],
+    r = subprocess.run([sys.executable, "-I", "-B", str(SHELL / "scripts" / "hyprconf.py"), "discover", "--root", str(HYPR)],
                        capture_output=True, text=True, timeout=60)
     try:
         return json.loads(r.stdout)

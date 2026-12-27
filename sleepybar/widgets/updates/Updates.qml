@@ -10,8 +10,10 @@ import qs.sleepybar.components
 // Pending package updates (repo + AUR) from scripts/checkupdates.sh, checked at start and every
 // Settings.updateMinutes minutes (default 30). Click: dropdown with the list; "Update now" opens kitty with scripts/update.sh (a big
 // "UPDATER" banner so the sudo password prompt does not sit in a bare window, then paru -Syu);
-// right click: re-check. It needs pacman, paru and fakeroot (scripts/checkupdates.sh); without them
-// (services/Deps.qml) it never checks, and the dropdown says what is missing.
+// right click: re-check. A package row has a "changes" link to its Arch (official repository) or AUR page.
+// It needs pacman, paru and fakeroot (scripts/checkupdates.sh); without them
+// (services/Deps.qml) it never checks, and the dropdown says what is missing. The script gives up on a hung mirror or
+// AUR (exit 124); the dropdown then says the check timed out, and the last good counts stay.
 BarButton {
     id: root
     required property var bar
@@ -20,6 +22,7 @@ BarButton {
     property var packages: []
     property bool checking: false
     property bool failed: false
+    property bool timedOut: false
     readonly property int total: repo + aur
     // only on the bar while there is something to update; the right island's
     // Loader follows `shown`, and the checks keep running while it is hidden
@@ -51,6 +54,18 @@ BarButton {
         }
     }
 
+    // The page of a package: the Arch package page for one from an official repository (core, extra, multilib),
+    // the AUR page for an AUR one. A package from another repository (cachyos, chaotic-aur, ...) gets no link:
+    // the Arch site does not know it. The name comes from outside, so a name pacman would not accept gives no link.
+    function changesUrl(pkg) {
+        if (!/^[A-Za-z0-9@_+][A-Za-z0-9@._+-]*$/.test(pkg.name))
+            return "";
+        if (pkg.where === "@aur")
+            return "https://aur.archlinux.org/packages/" + pkg.name;
+        const m = /^(core|extra|multilib)\/(x86_64|any)$/.exec(pkg.where);
+        return m ? "https://archlinux.org/packages/" + m[1] + "/" + m[2] + "/" + pkg.name + "/" : "";
+    }
+
     function parse(out) {
         // a failed run (offline, database lock) prints nothing; keep the last good counts
         if (!out.includes("REPO "))
@@ -62,8 +77,16 @@ BarButton {
                 r = parseInt(line.slice(5)) || 0;
             else if (line.startsWith("AUR "))
                 a = parseInt(line.slice(4)) || 0;
-            else if (line.startsWith("PKG "))
-                pkgs.push(line.slice(4));
+            else if (line.startsWith("PKG ")) {
+                // "PKG <where> <name> <old> -> <new>"
+                const f = line.slice(4).split(" ");
+                if (f.length >= 3)
+                    pkgs.push({
+                        where: f[0],
+                        name: f[1],
+                        text: f.slice(1).join(" ")
+                    });
+            }
         }
         repo = r;
         aur = a;
@@ -79,6 +102,7 @@ BarButton {
         onExited: (code, status) => {
             root.checking = false;
             root.failed = code !== 0;
+            root.timedOut = code === 124;
         }
     }
 
@@ -119,7 +143,8 @@ BarButton {
 
             Text {
                 Layout.fillWidth: true
-                text: root.needsText !== "" ? root.needsText : root.checking ? "Checking…" : root.failed ? "Check failed" : root.total === 0 ? "System is up to date" : root.total + " updates  (" + root.repo + " repo, " + root.aur + " AUR)"
+                textFormat: Text.PlainText
+                text: root.needsText !== "" ? root.needsText : root.checking ? "Checking…" : root.timedOut ? "Check timed out, try again later" : root.failed ? "Check failed" : root.total === 0 ? "System is up to date" : root.total + " updates  (" + root.repo + " repo, " + root.aur + " AUR)"
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize
                 font.bold: true
@@ -145,16 +170,43 @@ BarButton {
         Repeater {
             model: root.packages.slice(0, 30)
 
-            Text {
-                required property string modelData
-                Layout.leftMargin: 10
-                textFormat: Text.PlainText   // a package name from pacman or paru, never markup
-                text: modelData
-                font.family: Theme.font
-                font.pixelSize: Theme.fontSize - 1
-                color: Theme.fg
-                elide: Text.ElideMiddle
+            RowLayout {
+                id: pkgRow
+                required property var modelData
+                readonly property string url: root.changesUrl(modelData)
                 Layout.fillWidth: true
+                Layout.leftMargin: 10
+                Layout.rightMargin: 8
+                spacing: 8
+
+                Text {
+                    textFormat: Text.PlainText   // a package name from pacman or paru, never markup
+                    text: pkgRow.modelData.text
+                    font.family: Theme.font
+                    font.pixelSize: Theme.fontSize - 1
+                    color: Theme.fg
+                    elide: Text.ElideMiddle
+                    Layout.fillWidth: true
+                }
+
+                Text {
+                    objectName: "changesLink"
+                    visible: pkgRow.url !== ""
+                    textFormat: Text.PlainText
+                    text: "changes"
+                    font.family: Theme.font
+                    font.pixelSize: Theme.fontSize - 2
+                    font.underline: linkArea.containsMouse
+                    color: linkArea.containsMouse ? Theme.fg : Theme.fgMuted
+
+                    MouseArea {
+                        id: linkArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: DefaultApps.openUrl(pkgRow.url)
+                    }
+                }
             }
         }
 

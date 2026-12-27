@@ -6,7 +6,8 @@
       (`xdg-mime query default <type>`) and the installed applications that say they handle it.
   defaultapps.py apply <category>=<desktop file> [...]
       Sets the defaults with `xdg-mime default <desktop file> <types...>` (the web browser also with
-      `xdg-settings set default-web-browser`). Prints {"ok": bool, "errors": [...]}.
+      `xdg-settings set default-web-browser`), for the category's types the app declares (its MimeType line or
+      mimeinfo.cache); an app that declares none is refused. Prints {"ok": bool, "errors": [...]}.
   defaultapps.py webmail <service> [mailto:...]
       Opens a new message of a web mail service (WEBMAIL) for the link, or the service's start page
       without one, in the default browser through `xdg-open`.
@@ -27,6 +28,10 @@ import shutil
 import subprocess
 import sys
 import urllib.parse
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import xdgdirs  # noqa: E402
 
 # id, label, the types a default is written to (`types` plus every cached type that starts with a
 # `prefix`), and the one type whose default and handlers are shown (`probe`)
@@ -60,16 +65,16 @@ WEBMAIL_ICON = "internet-mail"
 
 
 def env_dirs(name, default):
-    return [d for d in (os.environ.get(name) or default).split(":") if d]
+    # relative entries are ignored, as the XDG Base Directory spec says
+    return [d for d in (os.environ.get(name) or default).split(":") if os.path.isabs(d)]
 
 
 def data_dirs():
-    home = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
-    return [home] + env_dirs("XDG_DATA_DIRS", "/usr/local/share:/usr/share")
+    return [str(xdgdirs.data_home())] + env_dirs("XDG_DATA_DIRS", "/usr/local/share:/usr/share")
 
 
 def config_home():
-    return os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return str(xdgdirs.config_home())
 
 
 def mimeapps_path():
@@ -184,6 +189,14 @@ def scan():
     return {"categories": cats, "mimeapps": mimeapps_path(), "hasSettings": shutil.which("xdg-settings") is not None}
 
 
+def declared(desktop_id, cache):
+    """The types an application says it opens: its .desktop file's MimeType line and every cache entry that lists it."""
+    p = find_desktop(desktop_id)
+    entry = dict(read_ini(p).get("Desktop Entry", [])) if p else {}
+    own = {t for t in entry.get("MimeType", "").split(";") if t}
+    return own | {t for t, apps in cache.items() if desktop_id in apps}
+
+
 def apply(pairs):
     cache = handlers()
     cats = {c["id"]: c for c in CATEGORIES}
@@ -200,7 +213,13 @@ def apply(pairs):
             except OSError as e:
                 errors.append("could not write " + desktop + ": " + str(e))
                 continue
-        cmds = [["xdg-mime", "default", desktop] + expand_types(cats[cid], cache)]
+        # only the types the app declares: an image viewer for PNG and JPEG is not made the default for RAW files
+        mine = declared(desktop, cache)
+        types = [t for t in expand_types(cats[cid], cache) if t in mine]
+        if not types:
+            errors.append(desktop + " does not say it opens any " + cats[cid]["label"].lower() + " type")
+            continue
+        cmds = [["xdg-mime", "default", desktop] + types]
         if cid == "browser":
             cmds.append(["xdg-settings", "set", "default-web-browser", desktop])
         for cmd in cmds:
@@ -235,7 +254,8 @@ def write_webmail(service):
     folder = os.path.join(data_dirs()[0], "applications")
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, WEBMAIL_PREFIX + service + ".desktop")
-    argv = ["python3", os.path.abspath(__file__), "webmail", service]
+    # the shell folder through the config folder's link, so the handler still runs after the clone moves
+    argv = ["python3", str(xdgdirs.shell_dir(__file__) / "scripts" / os.path.basename(__file__)), "webmail", service]
     text = ("[Desktop Entry]\n"
             "# Written by Sleepysettings (Apps, Mail); choosing the service there again rewrites it.\n"
             "Type=Application\n"

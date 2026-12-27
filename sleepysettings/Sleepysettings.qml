@@ -65,9 +65,14 @@ FloatingWindow {
     readonly property bool noMatches: root.query !== "" && !root.pages.some(p => root.pageFound(p))
 
     // Down or Enter in the search field: open the first tab the search finds, and hand the keys
-    // back to the window (a second Escape then clears the search, a third closes)
+    // back to the window (a second Escape then clears the search, a third closes). This is the user's choice of
+    // that tab: clearing the search later keeps it, with no way back to the tab the search came from (#58)
     function jumpToFound() {
         const p = root.listedPages.find(x => root.pageFound(x));
+        if (p) {
+            root.autoFrom = "";
+            root.autoTo = "";
+        }
         if (p && p !== root.current)
             root.leave(() => root.tab = p.key);
         keys.forceActiveFocus();
@@ -571,7 +576,8 @@ FloatingWindow {
     }
 
     // while the window is not linked to the bar (the bar is not running, or its socket is not up yet), a quiet line above the switch says
-    // what that means; BarLink retries every 2 s, so it goes by itself once the bar answers
+    // what that means; BarLink retries every 2 s, so it goes by itself once the bar answers. When the socket is refused
+    // (Settings.socketRefused: no private runtime folder) it never links, and the line says why instead
     Text {
         objectName: "linkNote"
         visible: !Settings.linked
@@ -579,7 +585,7 @@ FloatingWindow {
         y: openToml.y - height - 6
         width: side.width - root.pad - 20
         wrapMode: Text.WordWrap
-        text: "Bar not running: changes show after Apply, no live preview"
+        text: Settings.socketRefused ? "No live preview: this session has no safe place to link to the bar. Changes show after Apply" : "Bar not running: changes show after Apply, no live preview"
         font.family: Theme.font
         font.pixelSize: Theme.fontSize - 2
         color: Theme.fgMuted
@@ -651,7 +657,7 @@ FloatingWindow {
             onClicked: if (openToml.ready) DefaultApps.openInEditor(Settings.path)
             onContainsMouseChanged: {
                 if (containsMouse)
-                    tooltip.show(openToml, "Opens your settings file in your text editor. Changes you save there show up here and on the bar.<br><font color='" + Theme.fgMuted + "'>" + Settings.tilde(Settings.path) + "</font>", false);
+                    tooltip.show(openToml, "Opens your settings file in your text editor. Changes you save there show up here and on the bar.<br><font color='" + Theme.fgMuted + "'>" + FileChecks.esc(Settings.tilde(Settings.path)) + "</font>", false);
                 else
                     tooltip.hide(openToml);
             }
@@ -692,6 +698,7 @@ FloatingWindow {
             Text {
                 objectName: "setupDone"
                 visible: FileChecks.setupNote.text !== "" && FileChecks.setupNote.ok
+                textFormat: Text.PlainText
                 text: FileChecks.setupNote.text
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize - 1

@@ -61,7 +61,9 @@ ShellRoot {
 
     // laptop power: low-battery notifications and the critical action, the profile and
     // idle set per power source, the lid; all idle on a machine without a battery
-    LowBattery {}
+    LowBattery {
+        id: lowBattery   // named for the kit (bar/low-battery.test.py shortens its grace period)
+    }
     PowerPolicy {
         id: power
     }

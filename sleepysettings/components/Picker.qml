@@ -106,6 +106,7 @@ Item {
                     anchors.left: parent.left
                     anchors.leftMargin: (opt.modelData.icon ?? "") !== "" ? 34 : 8
                     anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
                     text: opt.modelData.label
                     // an option may name a font family to draw its label in (the interface font list)
                     font.family: opt.modelData.fontFamily ?? Theme.font
@@ -132,6 +133,7 @@ Item {
                     anchors.right: parent.right
                     anchors.rightMargin: 8
                     anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
                     text: opt.modelData.hint ?? ""
                     font.family: Theme.font
                     font.pixelSize: Theme.fontSize - 1

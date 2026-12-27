@@ -22,7 +22,7 @@ Apply: icons = gsettings icon-theme; font = gsettings font-name; colorScheme = g
 ('prefer-dark' or 'prefer-light', the Theme tab's Light or dark). The mouse pointer is not set here: it comes from the
 matugen tokens that the Hyprland config is rendered from. This script never writes a Hyprland file.
 
-"Match folder colours to the theme" is an overlay icon theme, ~/.local/share/icons/Sleepytheme-Folders, whose
+"Match folder colours to the theme" is an overlay icon theme, $XDG_DATA_HOME/icons/Sleepytheme-Folders, whose
 index.theme says Inherits=<the chosen icon theme> and whose scalable/places folder holds the flat folder icons that
 matugen (or theme.py --preset) renders from ../templates/folders. With the option on, gsettings icon-theme is the
 overlay; off, it is the chosen theme itself.
@@ -44,6 +44,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import theme  # noqa: E402  (the one reader of the settings file: theme.raw_settings)
+import xdgdirs  # noqa: E402
 
 BIN = {
     "gsettings": os.environ.get("APPEARANCE_GSETTINGS", "gsettings"),
@@ -51,7 +52,8 @@ BIN = {
 }
 SCHEMA = "org.gnome.desktop.interface"
 OVERLAY = "Sleepytheme-Folders"
-SHELL = Path(__file__).resolve().parent.parent
+# the templates' input_path in the matugen config names the shell folder through the config folder's link
+SHELL = xdgdirs.shell_dir(__file__)
 FOLDER_TEMPLATES = Path(os.environ.get("APPEARANCE_TEMPLATES") or SHELL / "templates" / "folders")
 # the folder icons the Theme tab compares with and without the matched colours
 FOLDER_SAMPLES = ["folder", "user-home", "folder-download", "folder-documents", "folder-music"]
@@ -70,11 +72,16 @@ def icon_dirs():
     if env is not None:
         return [Path(p) for p in env.split(":") if p]
     # the order GTK looks in: the user's folders first, then the system's
-    return [home() / ".icons", home() / ".local/share/icons", Path("/usr/share/icons")]
+    return [home() / ".icons", overlay_root(), Path("/usr/share/icons")]
+
+
+def overlay_root():
+    """The user's icon folder, $XDG_DATA_HOME/icons, where the overlay theme lives."""
+    return xdgdirs.data_home() / "icons"
 
 
 def cache_dir():
-    return Path(os.environ.get("APPEARANCE_CACHE") or (Path(os.environ.get("XDG_CACHE_HOME") or home() / ".cache") / "sleepyshell"))
+    return Path(os.environ.get("APPEARANCE_CACHE") or xdgdirs.cache_home() / "sleepyshell")
 
 
 def out(obj, code=0):
@@ -288,8 +295,8 @@ def write_atomic_text(path, text):
 
 
 def write_overlay(base):
-    """~/.local/share/icons/Sleepytheme-Folders/index.theme, rewritten only when the base theme changed."""
-    d = home() / ".local/share/icons" / OVERLAY
+    """$XDG_DATA_HOME/icons/Sleepytheme-Folders/index.theme, rewritten only when the base theme changed."""
+    d = overlay_root() / OVERLAY
     idx = d / "index.theme"
     text = ("[Icon Theme]\nName=Sleepytheme Folders\nComment=Folder icons in the colours of the shell's theme (sleepyshell)\n"
             f"Inherits={base}\nDirectories=scalable/places\n\n[scalable/places]\nSize=64\nMinSize=16\nMaxSize=512\n"
@@ -383,7 +390,7 @@ def snippet():
     for n in template_names():
         lines += [f"[templates.sleepy_folder_{n.replace('-', '_')}]",
                   f'input_path = "{tilde(FOLDER_TEMPLATES / (n + ".svg"))}"',
-                  f'output_path = "~/.local/share/icons/{OVERLAY}/scalable/places/{n}.svg"', ""]
+                  f'output_path = "{tilde(overlay_root() / OVERLAY / "scalable" / "places" / (n + ".svg"))}"', ""]
     lines.append(MARK_END)
     return "\n".join(lines) + "\n"
 
@@ -396,14 +403,15 @@ def configured_templates():
     have_in = set()
     for t in conf.get("templates", {}).values():
         if isinstance(t, dict) and "input_path" in t:
-            have_in.add(os.path.normpath(os.path.expanduser(t["input_path"])))
+            # links resolved: a config written while the path named the clone itself still counts
+            have_in.add(os.path.realpath(os.path.expanduser(t["input_path"])))
     return have_in
 
 
 def cmd_folders_state(_a):
     names = template_names()
     have_in = configured_templates()
-    missing = [n for n in names if have_in is None or os.path.normpath(str(FOLDER_TEMPLATES / (n + ".svg"))) not in have_in]
+    missing = [n for n in names if have_in is None or os.path.realpath(FOLDER_TEMPLATES / (n + ".svg")) not in have_in]
     idx = theme_index(OVERLAY)
     block = snippet()
     # the whole block, exactly as folders-setup writes it, and its hash: the window shows the block and passes the hash back

@@ -10,6 +10,8 @@ import qs.services
 SettingRow {
     id: nr
     property string suffix: ""
+    // the user typed or stepped a new number in the spin field (the value is staged already)
+    signal edited(real v)
     // the slider's own wish for width (200); a PairRow of two sliders asks for less so they fit side by side (the Display tab's night light)
     property int sliderWidth: 200
     readonly property var spec: Settings.schema[nr.key] ?? {}
@@ -28,7 +30,10 @@ SettingRow {
         max: nr.max
         step: nr.step
         suffix: nr.suffix
-        onMoved: v => Settings.stage(nr.key, v)
+        onMoved: v => {
+            Settings.stage(nr.key, v);
+            nr.edited(v);
+        }
     }
 
     VSlider {

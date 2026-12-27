@@ -14,6 +14,9 @@ import qs.services
 // A much darker backdrop, the cards on one
 // frosted rounded panel with a quiet key footer inside it, the uptime as a caption pill above.
 //
+// An action whose program is missing (`requires`, services/Deps.qml: log out needs uwsm) is dimmed and runs nothing;
+// a click or key says what is missing.
+//
 // Log out, reboot and shut down must be held for 600 ms (a ring fills around the icon), so one
 // stray click or key press cannot end the session; a tap only shows the hint line. Lock and suspend
 // run at once. Opened by the bar's Power button, SUPER + ESCAPE and
@@ -52,6 +55,7 @@ Scope {
             key: "e",
             icon: 0xF0343,
             cmd: "uwsm stop",
+            requires: ["uwsm"],
             danger: true
         },
         {
@@ -70,7 +74,21 @@ Scope {
         }
     ]
 
+    // what is missing for an action (Deps), "" when it can run
+    function needs(i) {
+        return Deps.needs(actions[i].requires ?? []);
+    }
+
+    // a button whose program is missing runs nothing: it says what is missing instead
+    function refuse(i) {
+        hint = needs(i);
+        hintTimer.restart();
+        rep.itemAt(i).nudge();
+    }
+
     function run(i) {
+        if (needs(i) !== "")
+            return refuse(i);
         held = -1;
         open = false;
         Quickshell.execDetached(["sh", "-c", actions[i].cmd]);
@@ -78,6 +96,8 @@ Scope {
 
     // a danger button runs only after its ring is full (SessionButton.confirmed)
     function beginHold(i) {
+        if (needs(i) !== "")
+            return refuse(i);
         const b = rep.itemAt(i);
         // only one button can be held: an earlier one keeps pressing otherwise, and its ring
         // would finish and run it without its own hold
@@ -319,6 +339,7 @@ Scope {
                             active: root.sel === index
                             keyboard: root.kbd
                             shown: root.open
+                            blocked: root.needs(index) !== ""
                             onHovered: {
                                 root.kbd = false;
                                 if (root.held < 0)

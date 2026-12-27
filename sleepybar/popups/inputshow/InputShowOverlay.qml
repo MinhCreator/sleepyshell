@@ -94,6 +94,7 @@ Scope {
                     id: keyText
                     objectName: "keyPillText"
                     anchors.centerIn: parent
+                    textFormat: Text.PlainText
                     text: InputShow.label + (InputShow.repeats > 1 ? "  ×" + InputShow.repeats : "")
                     color: Theme.fg
                     font.family: Theme.font

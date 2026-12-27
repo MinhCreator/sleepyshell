@@ -66,6 +66,7 @@ Item {
         anchors.leftMargin: icon.visible ? 34 : 10
         anchors.verticalCenter: parent.verticalCenter
         elide: Text.ElideRight
+        textFormat: Text.PlainText
         text: cb.empty ? cb.emptyText : cb.option ? cb.option.label : cb.value ? String(cb.value).replace(/\.desktop$/, "") : cb.unsetText
         font.family: Theme.font
         font.pixelSize: Theme.fontSize

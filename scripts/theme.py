@@ -41,10 +41,13 @@ import tempfile
 import tomllib
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import xdgdirs  # noqa: E402
+
 SETTINGS = Path(os.environ.get("THEME_SETTINGS") or Path(__file__).resolve().parent.parent / "sleepysettings.toml")
 PRESETS = Path(__file__).resolve().parent.parent / "themes"
 MATUGEN_CONFIG = Path(os.environ.get("THEME_MATUGEN_CONFIG") or "~/.config/matugen/config.toml").expanduser()
-LAST = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "theme-last-source"
+LAST = xdgdirs.cache_home() / "theme-last-source"
 IMAGES = {".png", ".jpg", ".jpeg", ".webp"}
 # a settings file that does not parse: nothing is changed (the defaults would be applied)
 EXIT_BROKEN = 9
@@ -265,6 +268,18 @@ def pick_preset(spec, mode):
     return fam, var, roles
 
 
+# The colour roles the shell's palette file (colors.json) carries, listed once here; the template
+# templates/quickshell/colors.json has the same names, and Theme.qml's roleMap reads a part of them
+# (tests/settings/palette-roles.test.sh checks the three agree). corner_radius is the one optional extra.
+PALETTE_ROLES = (
+    "surface", "surface_container", "surface_container_high", "surface_container_highest",
+    "on_surface", "on_surface_variant", "outline", "outline_variant",
+    "primary", "on_primary", "primary_container", "on_primary_container",
+    "secondary_container", "on_secondary_container",
+    "error", "error_container", "on_error_container",
+)
+PALETTE_OPTIONAL = ("corner_radius",)
+
 PLACEHOLDER = re.compile(r"\{\{\s*(?:colors\.([A-Za-z0-9_]+)\.default\.hex|custom\.([A-Za-z0-9_]+))\s*\}\}")
 
 
@@ -359,9 +374,10 @@ def apply_preset(spec, cfg, dry):
     colors_path = Path(os.path.expanduser("~/.local/state/quickshell/colors.json"))
     if not any(d == colors_path for _, d, _ in jobs) and not any(
             d.name == "colors.json" and d.parent.name == "quickshell" for _, d, _ in jobs):
-        body = dict(roles)
-        if "corner_radius" in custom:
-            body["corner_radius"] = custom["corner_radius"]
+        body = {k: roles[k] for k in PALETTE_ROLES if k in roles}
+        for k in PALETTE_OPTIONAL:
+            if k in custom:
+                body[k] = custom[k]
         jobs.append(("quickshell", colors_path, json.dumps(body, indent=2) + "\n"))
     if problems:
         print("theme: nothing written:", file=sys.stderr)

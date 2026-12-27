@@ -114,6 +114,7 @@ ColumnLayout {
     Text {
         visible: root.error !== ""
         Layout.leftMargin: 8
+        textFormat: Text.PlainText
         text: root.error
         font.family: Theme.font
         font.pixelSize: Theme.fontSize - 2

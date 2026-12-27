@@ -12,8 +12,7 @@ Linux and Arch-based distributions; the installer refuses anything else.
 
 **Built to be modified.** sleepyshell is plain QML and Python with no build step: every widget is a folder,
 every settings tab is a file, every setting is one line in a schema, and the bar reloads itself when you save.
-A test kit in the repository lets you compile, preview and deploy a change with a backup and an automatic
-rollback, so breaking your own desktop is hard. See [Make it yours](#make-it-yours).
+See [Make it yours](#make-it-yours).
 
 **It asks before it touches your files.** The shell writes its own files, and changes a file of yours only
 after showing you exactly what will change, with a backup kept. See [Security](#security).
@@ -68,8 +67,10 @@ padding are settings.
     it), Bluetooth (with the device list: connect, pair, forget), Do not disturb, Keep awake (an idle inhibitor
     that survives a reload), Power profile (cycles power-saver, balanced, performance) and Night light;
   - a tools grid: Keybinds (the keybinds window), Wallpapers (the picker), Calendar, Audio mixer, Shuffle
-    colours, Sleepysettings, and a Colour picker (hyprpicker) and Shuffle wallpaper (SUPER + SHIFT + W does the
-    same) that are off until you switch them on in the Centre island tab and drag them into place, plus your
+    colours, Sleepysettings, and a Colour picker (hyprpicker), Shuffle wallpaper (SUPER + SHIFT + W does the
+    same) and Keyboard (a floating tenkeyless on-screen keyboard that types into the focused window through
+    wtype, for when the real keyboard fails: drag it anywhere, pick one of three sizes, or minimise it to a small
+    round button) that are off until you switch them on in the Centre island tab and drag them into place, plus your
     own tools (an installed app, a command with or without a terminal, or a link), each with a label and a
     Material icon picked by name. A tool whose program is missing is greyed with the reason;
   - output and input audio panels (mute, slider, a list of the real devices, without virtual ones such as Easy
@@ -277,6 +278,8 @@ All in `scripts/`, standard-library Python unless noted.
 - `defaultapps.py`: default apps (`scan`, `apply`, `webmail`). `edid.py`: HDR capability from the EDID.
   `sysinfo.py`: the System tab's data. `filecheck.py`: file state for the Config tab. `gen_icons.py`: the
   Material icon index from the Nerd Font.
+- `temps.py`: the CPU, GPU and NVMe temperatures for the CPU / memory panel, from hwmon in sysfs (AMD, Intel,
+  nouveau and xe sensors, in a fixed order).
 - `checkupdates.sh` (repository and AUR updates against a private database copy) and `update.sh` (the terminal
   updater, shell).
 </details>
@@ -320,9 +323,8 @@ everything else works.
 | khal (optional) | The calendar popup and the Calendar tool (hidden without it) |
 | pciutils (optional) | GPU names in the System tab instead of PCI ids |
 | pwvucontrol, hyprpicker (optional) | The Audio mixer tool, and the Colour picker tool once switched on |
+| wtype (optional) | The on-screen keyboard (the Keyboard tool, once switched on) |
 | A terminal, file manager, editor and browser (optional) | Your own choice, set in the Apps tab (the installer offers kitty, the tab's default terminal); the file manager (a terminal one such as Yazi works) opens Show in folder for screenshots. A missing one is reported, never assumed |
-
-The test kit (`tests/`, for development) also needs sway, grim and lua, and its watch mode wayvnc and tigervnc.
 
 ## Install
 
@@ -391,7 +393,7 @@ hl.bind(mainMod .. " + slash", hl.dsp.event("sleepyshell:keybinds"))
 ```
 
 `sleepyshell:toggle:<name>` opens any popup: `clock`, `audio`, `network`, `privacy`, `wallpaper`, `sysinfo`,
-`updates`, `notifications`, `settings`, `session`, `calendar`. `sleepyshell:keybinds` opens and closes the
+`updates`, `notifications`, `settings`, `session`, `calendar`, `keyboard`; the popup of a hidden widget stays closed. `sleepyshell:keybinds` opens and closes the
 Keybinds window. Lid switches send `sleepyshell:lid:closed` and `sleepyshell:lid:open`; hypridle sends
 `sleepyshell:dim` and `sleepyshell:undim`. `sleepyshell:keys` and `sleepyshell:clicks` switch the keybind overlay
 and the click circles.
@@ -426,8 +428,7 @@ Everything below is a normal edit of a text file, picked up by the running shell
   sentence in `services/SettingsDocs.js` (it becomes the comment in the settings file) and one row in the tab's
   file (`NumberRow`, `ChoiceRow`, `SwitchRow`, each with a label, an info tip and search tags). Staging, live
   preview, Apply, Discard, revert-to-default, search and the file write come for free. Then
-  `tools/default-settings.sh` renders the settings file the installer ships again (a test of the kit fails until
-  it matches the schema).
+  `tools/default-settings.sh` renders the settings file the installer ships again.
 - **Add a widget.** A folder under `sleepybar/widgets/` with the piece that sits on the bar and its dropdown.
   Register it by name in `sleepybar/islands/Sleepyright.qml` and add the name and its label to
   `services/Settings.qml`; it then appears in the Right island tab where it can be reordered and hidden. A
@@ -450,9 +451,6 @@ Everything below is a normal edit of a text file, picked up by the running shell
 - **Hot reload and separate processes.** Quickshell reloads the bar when a file changes. Sleepysettings,
   Sleepylock and the Keybinds window are their own processes, and the bar never loads their files, so a mistake
   in one of them cannot take down the bar or unlock a locked session.
-- **Try it safely.** `tests/common/compile.sh` compiles every file in a sandbox, `tests/preview.sh` runs a copy as
-  the real bar and falls back if it does not load, and `tests/deploy.sh` copies a change into place with a
-  backup, verifies it and rolls back by itself. See [Development](#development).
 
 ## Repository layout
 
@@ -484,12 +482,11 @@ sleepyshell/
 ├── scripts/               Python and shell helpers
 ├── themes/, templates/    community colour themes, the bar's colours template, folder-icon templates
 ├── data/                  the Material icon index, Hyprland's default binds, the default settings
-├── tests/                 the test kit: sandbox, compile gate, preview, deploy, focused tests
 ├── gallery/               the gallery: the slideshow and a full-size screenshot of each feature
 ├── assets/                the clips (animated WebP) and the screenshots
 ├── tools/                 merge-dev.sh (dev into main without the dev-only paths), the installer's helper,
 │                          default-settings.sh (renders data/default-settings.toml from the schema)
-├── .github/               CI (dev-only guard; the Claude review, weekly audit and release workflows are off for now) and the git hooks
+├── .github/               workflows and git hooks
 └── SECURITY.md            the security policy: reporting, and what the shell trusts, runs and writes
 ```
 
@@ -497,13 +494,6 @@ sleepyshell/
 
 - Edit a file; Quickshell reloads the bar. Sleepysettings, Sleepylock and the Keybinds window are separate
   processes, so editing their files never touches the bar.
-- `tests/` is the kit. Every check runs inside a bubblewrap sandbox in which the whole system is read-only, only
-  the run's own folder can be written, and there is no session bus, audio server or network; when a run ends its
-  processes die with it. A checksum of every real file the shell could touch is compared before and after a
-  run. `bash tests/common/selftest.sh` proves the isolation on your machine; `bash tests/common/compile.sh .`
-  compiles every file; `bash tests/preview.sh start <copy>` runs a copy as the bar;
-  `bash tests/deploy.sh apply <copy>` puts it in place with a backup and an automatic rollback. The kit's own
-  [README](tests/README.md) has the details.
 - Branches: work happens on `dev`; `main` is what users get. Paths listed in `.github/dev-only` would exist only
   on `dev` and never reach `main`; the list holds only a placeholder at the moment. `tools/merge-dev.sh` is the
   only way between the two: it merges `dev` into `main` without the listed paths, and first brings any commit
@@ -557,58 +547,13 @@ an AUR helper, after its summary. The full list of what it reads, runs and write
 
 ### How the shell is checked
 
-- **Before it reaches a desktop:** every change is compiled in the sandboxed test kit (see
-  [Development](#development)), tested in a copy of the shell, and deployed with a backup and an automatic
-  rollback. Security fixes come with focused tests, for example: a notification with a web address is never
-  fetched, a second copy of the shell cannot reach the running bar's settings, the lock survives a restart of
-  hypridle, a hanging password check is stopped, and the two writers above ask before they replace a file.
 - **By hand:** the risky parts (notifications, the lock screen, the settings socket and file, the scripts that
   write files) were read in adversarial review passes looking for ways to misuse them, and every change is tested
   on a real desktop before it stays.
-- **By an AI review on GitHub**, described next. It is switched off at the moment.
 
-### How the AI review works
+### Continuous integration
 
-The review, weekly audit and release workflows are in the repository but switched off for now, because they
-need paid API credit. Only the checks that need no model, such as the dev-to-main guard, still run. When they
-are switched on, every push is reviewed by Claude in GitHub Actions against a fixed checklist,
-[`.github/review/CHECKLIST.md`](.github/review/CHECKLIST.md): security problems, files changed without asking,
-development-only code on `main`, personal data in the code, and documentation that no longer matches the code.
-
-1. **Sorting, in code.** The generated icon index, media files, pure renames and pure deletions are not counted
-   towards a push's size. A push of nothing but media and the icon index gets no AI review at all; instead
-   each media file must really be what its name says (checked by its first bytes) and stay under 20 MB, and the
-   icon index must be valid. A mismatch fails the check.
-2. **Choosing the reviewer.** A router model sees only the changed file names and line counts and picks the
-   reviewer model and how much it thinks. Changes to security-sensitive files (the lock screen, the polkit
-   prompt, the settings socket and storage, the scripts that run commands or write files, CI; listed in
-   [`.github/review/sensitive-paths`](.github/review/sensitive-paths)), or to code that runs commands or
-   writes files, always get at least Claude Opus at high effort; the router cannot lower that. The run summary
-   names the model, the effort and the reason.
-3. **What the reviewer reads.** The first review reads the whole codebase. Later reviews read the changes with
-   the files needed to judge them, chosen in code: every changed file in full, the files that use them or that
-   they use, the other files on the same security boundary, the README, `SECURITY.md` and a list of every
-   path. A change that reaches more than half of the codebase is read against all of it.
-4. **Findings.** The report is posted on the commit with line annotations. A serious finding marks the commit
-   with a red X and blocks a release. Findings about security, files changed without asking and personal data
-   go only into a private draft security advisory while they are unfixed; the public report just counts them.
-   Other serious findings also open an issue.
-5. **Weekly audit.** Every Monday the whole codebase and the test kit are read again from scratch, with the same
-   checklist and the same private handling of security findings.
-6. **Releases.** A release is made only from `main`, only when no development-only file is on it and the review
-   found nothing serious. Its version follows semantic versioning, with a short reason in the notes; the model
-   that writes them is told to leave out any security problem that is not fixed yet.
-
-### What the review does not cover
-
-- An AI review can miss things. It does not replace a careful human review.
-- A push of only media files gets the file check, not a review.
-- Later pushes are not read against the whole codebase: an effect on code the change does not name (two steps
-  away, or connected only through a signal or a file) can go unnoticed until the weekly audit.
-- Never part of the code the reviewer reads (their changes are still reviewed): the colour themes, templates,
-  data files, media, the gallery, the hash list of CI's own Python packages and the licence.
-- The test kit's suites need a desktop session and do not run in CI; CI runs the unit tests of its own scripts.
-- When the API credit runs out, reviews pause; the next one covers everything since the last completed review.
+The workflows do not run tests at the moment.
 
 Known limitations are listed in [SECURITY.md](SECURITY.md#known-limitations). To report a vulnerability, use
 the repository's **Security** tab (**Report a vulnerability**), as described in [SECURITY.md](SECURITY.md).
@@ -628,6 +573,5 @@ History starts at 2026-11-03: the first commit is a snapshot of earlier work. I 
 sleepyshell is mostly created using AI. Claude Code writes the code; I don't know QML or JavaScript well, and
 this page doesn't pretend otherwise.
 
-I designed the shell and decided every feature, every setting and every "not planned". A test kit previews and
-deploys changes with a backup and rollback. The decisions and the responsibility are mine. Bug reports and
+I designed the shell and decided every feature, every setting and every "not planned". The decisions and the responsibility are mine. Bug reports and
 contributions are welcome, with or without AI.

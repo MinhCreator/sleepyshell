@@ -26,7 +26,7 @@ Singleton {
 
     // ---- test hooks (the harness sets them; nothing in the shell does) ----
     property var khalCmd: ["khal"]
-    property string configPath: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/khal/config"
+    property string configPath: Xdg.configHome + "/khal/config"
 
     // ---- state ----
     property bool available: true          // false once the probe finds no khal

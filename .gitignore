@@ -10,6 +10,9 @@
 __pycache__/
 *.pyc
 
+# agent work (#124): each session's clone, kit trees, ledger, handoffs; temporary, emptied after a retro
+/.agents/
+
 # Claude Code files: per-machine notes and settings, never part of the project
 CLAUDE.md
 CLAUDE.local.md

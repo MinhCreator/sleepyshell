@@ -43,6 +43,7 @@ Item {
         // (TabPage.labelCol, PairRow); only past the cap is a label cut, and then the full text
         // shows in the tooltip on hover
         elide: Text.ElideRight
+        textFormat: Text.PlainText
         text: fl.text
         font.family: Theme.font
         font.pixelSize: Theme.fontSize

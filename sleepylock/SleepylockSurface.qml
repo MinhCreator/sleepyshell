@@ -3,6 +3,7 @@ import QtQuick.Effects
 import QtQuick.Layouts
 import Quickshell
 import qs
+import qs.components
 import qs.services
 
 // What one screen shows while the session is locked (Sleepylock.qml puts it inside a WlSessionLockSurface):
@@ -17,29 +18,38 @@ Rectangle {
     readonly property string wallpaper: context.wallpapers[screenName] ?? ""
     readonly property string user: Quickshell.env("USER")
     readonly property int blurRadius: 48   // MultiEffect blurMax: the pixel radius a blur of 1.0 reaches
+    // the on-screen keyboard (LockKeyboard.qml), opened by the button under the field
+    property bool keyboardOpen: false
 
     color: Theme.surface
 
     SystemClock {
         id: clock
-        precision: SystemClock.Minutes
+        precision: Settings.clockFormat.includes("s") ? SystemClock.Seconds : SystemClock.Minutes
     }
 
     // The image is oversized by the blur radius so the blur's fade-out at the texture edge falls
     // off screen, and autoPaddingEnabled is off so the effect keeps the size of the image.
-    Image {
+    // The outer layer keeps the blurred result as a finished picture: without it every redraw (the text
+    // cursor, a key under the pointer) ran the blur's full-screen pass again.
+    Item {
         anchors.fill: parent
-        anchors.margins: -root.blurRadius
-        source: root.wallpaper === "" ? "" : "file://" + root.wallpaper.split("/").map(encodeURIComponent).join("/")
-        fillMode: Image.PreserveAspectCrop
-        asynchronous: true
-        cache: false
         layer.enabled: true
-        layer.effect: MultiEffect {
-            autoPaddingEnabled: false
-            blurEnabled: true
-            blur: 1.0
-            blurMax: root.blurRadius
+
+        Image {
+            anchors.fill: parent
+            anchors.margins: -root.blurRadius
+            source: root.wallpaper === "" ? "" : "file://" + root.wallpaper.split("/").map(encodeURIComponent).join("/")
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+            cache: false
+            layer.enabled: true
+            layer.effect: MultiEffect {
+                autoPaddingEnabled: false
+                blurEnabled: true
+                blur: 1.0
+                blurMax: root.blurRadius
+            }
         }
     }
 
@@ -75,10 +85,10 @@ Rectangle {
         anchors.centerIn: parent
         spacing: 4
 
-        // clock in the centre island's font (Settings.clockFont), the date in small caps under it
+        // clock in the centre island's font and format (Settings.clockFont, Settings.clockFormat), the date under it
         Text {
             Layout.alignment: Qt.AlignHCenter
-            text: Qt.formatDateTime(clock.date, "HH:mm")
+            text: Qt.formatDateTime(clock.date, Settings.clockFormat)
             font.family: Settings.clockFont
             font.pixelSize: 96
             color: Theme.fg
@@ -109,6 +119,7 @@ Rectangle {
 
                 Text {
                     anchors.centerIn: parent
+                    textFormat: Text.PlainText
                     text: root.user.charAt(0).toUpperCase()
                     font.family: Theme.font
                     font.pixelSize: Theme.fontSize + 1
@@ -119,6 +130,7 @@ Rectangle {
 
             Text {
                 anchors.verticalCenter: parent.verticalCenter
+                textFormat: Text.PlainText
                 text: root.user
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize + 1
@@ -232,6 +244,7 @@ Rectangle {
                 Text {
                     anchors.centerIn: parent
                     visible: input.text === ""
+                    textFormat: Text.PlainText
                     text: root.context.unlockInProgress ? "Checking…" : pill.failed ? root.context.failureText : "Password"
                     font.family: Theme.font
                     font.pixelSize: Theme.fontSize + 1
@@ -302,5 +315,52 @@ Rectangle {
                 color: Theme.urgentFg
             }
         }
+
+        // opens the on-screen keyboard, for unlocking with the pointer alone
+        Item {
+            objectName: "osk-toggle"
+            Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: 36
+            implicitWidth: 36
+            implicitHeight: 36
+
+            Rectangle {
+                id: oskFace
+                anchors.fill: parent
+                radius: height / 2
+                color: root.keyboardOpen ? Theme.accent : Theme.tileBg
+
+                Lift {
+                    radius: oskFace.radius
+                }
+            }
+
+            Text {
+                anchors.centerIn: parent
+                z: oskFace.z   // the Lift raises the face while hovered
+                text: String.fromCodePoint(root.keyboardOpen ? 0xF030F : 0xF030C)
+                font.family: Theme.iconFont
+                font.pixelSize: 18
+                color: root.keyboardOpen ? Theme.accentFg : Theme.fg
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    root.keyboardOpen = !root.keyboardOpen;
+                    input.forceActiveFocus();
+                }
+            }
+        }
+    }
+
+    // at the bottom, so opening it does not move the clock and the field
+    LockKeyboard {
+        visible: root.keyboardOpen
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 48
+        context: root.context
     }
 }

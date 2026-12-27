@@ -193,6 +193,7 @@ PanelWindow {
 
                 Text {
                     Layout.fillWidth: true
+                    textFormat: Text.PlainText
                     text: root.hoveredPath.split("/").pop()
                     elide: Text.ElideMiddle
                     font.family: Theme.font

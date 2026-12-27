@@ -66,7 +66,9 @@ SideIsland {
     }
     Component {
         id: bluetoothC
-        BluetoothStatus {}
+        BluetoothStatus {
+            bar: sleepyright.bar
+        }
     }
     Component {
         id: batteryC
