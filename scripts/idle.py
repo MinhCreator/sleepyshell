@@ -526,12 +526,17 @@ def backup(target):
 
 
 def write_through(target, text):
-    """Replace the file whole and atomically: a temporary file beside it, then a rename over it."""
+    """Replace the file whole and atomically: a temporary file beside it, then a rename over it. An existing file that is
+    stricter than 0644 stays so."""
+    try:
+        mode = target.stat().st_mode & 0o644
+    except FileNotFoundError:
+        mode = 0o644
     fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".hypridle-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w") as f:
             f.write(text)
-        os.chmod(tmp, 0o644)
+        os.chmod(tmp, mode)
         os.replace(tmp, target)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)

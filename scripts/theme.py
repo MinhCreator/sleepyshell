@@ -390,7 +390,7 @@ class LinkNowhere(OSError):
 
 
 def write_target(path):
-    """The file an atomic write to path replaces (shared by appearance.py and defaultapps.py). A link is followed: a
+    """The file an atomic write to path replaces (appearance.py and defaultapps.py write through write_atomic). A link is followed: a
     config kept as a link (into a dotfiles repository, say) stays a link and the file it points to gets the text, and
     the temporary file goes beside that file, the only folder where the rename is atomic. A link that leads nowhere
     raises LinkNowhere instead of making its file: where it points may be a repository that is not there."""
@@ -409,7 +409,7 @@ def write_atomic(path, text):
         mode = 0o644
     fd, tmp = tempfile.mkstemp(dir=real.parent, prefix="." + real.name + ".")
     try:
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
         os.chmod(tmp, mode)
         os.replace(tmp, real)

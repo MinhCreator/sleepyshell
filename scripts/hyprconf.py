@@ -1392,19 +1392,9 @@ def add_require(target_arg, root_arg=None):
         return fail("Can't read " + str(main) + " well enough to change it safely (a string or comment is not closed).")
     at = insertion_point(text, fmt)
     new = text[:at] + ("" if at == 0 or text[:at].endswith("\n") else "\n") + line + "\n" + text[at:]
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    backup = Path(str(real) + ".bak-" + stamp)
-    n = 1
-    while backup.exists():
-        backup = Path(str(real) + ".bak-" + stamp + "-" + str(n))
-        n += 1
     try:
-        shutil.copy2(real, backup)
-        out["backup"] = str(backup)
-        tmp = real.with_name(real.name + ".tmp-" + str(os.getpid()))
-        tmp.write_text(new, encoding="utf-8")
-        shutil.copymode(real, tmp)
-        os.replace(tmp, real)
+        out["backup"] = str(backup_copy(real))
+        write_user_text(real, new, True, in_place=False)
     except OSError as e:
         return fail("Could not write " + str(main) + " (" + str(e.strerror) + "). It was left as it was.")
     d2 = discover(root_arg)
@@ -1502,19 +1492,9 @@ def add_keyreport(expect, root_arg=None):
         return out, 1
     at = first_statement(text)
     new = text[:at] + ("" if at == 0 or text[:at].endswith("\n") else "\n") + st["line"] + "\n" + text[at:]
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    backup = Path(str(real) + ".bak-" + stamp)
-    n = 1
-    while backup.exists():
-        backup = Path(str(real) + ".bak-" + stamp + "-" + str(n))
-        n += 1
     try:
-        shutil.copy2(real, backup)
-        out["backup"] = str(backup)
-        tmp = real.with_name(real.name + ".tmp-" + str(os.getpid()))
-        tmp.write_text(new, encoding="utf-8")
-        shutil.copymode(real, tmp)
-        os.replace(tmp, real)
+        out["backup"] = str(backup_copy(real))
+        write_user_text(real, new, True, in_place=False)
     except OSError as e:
         out["message"] = "Could not write " + str(main) + " (" + str(e.strerror) + "). It was left as it was."
         return out, 1
@@ -1560,7 +1540,8 @@ def write_user_text(real, text, exists, in_place):
         return
     tmp = real.with_name(real.name + ".tmp-" + str(os.getpid()))
     try:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        # no wider than the file it replaces, also before its mode is copied
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600 if exists else 0o644)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
         if exists:
@@ -1805,30 +1786,17 @@ def set_programs(pairs, root_arg=None, dry=False):
         return out
     if not os.access(real, os.W_OK) or not os.access(real.parent, os.W_OK | os.X_OK):
         return fail("Can't change " + str(path) + ": it is read-only for you.")
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    backup = Path(str(real) + ".bak-" + stamp)
-    n = 1
-    while backup.exists():
-        backup = Path(str(real) + ".bak-" + stamp + "-" + str(n))
-        n += 1
-
-    def write(content):
-        tmp = real.with_name(real.name + ".tmp-" + str(os.getpid()))
-        tmp.write_text(content, encoding="utf-8")
-        shutil.copymode(real, tmp)
-        os.replace(tmp, real)
-
     try:
-        shutil.copy2(real, backup)
+        backup = backup_copy(real)
         out["backup"] = str(backup)
-        write("".join(new_lines))
+        write_user_text(real, "".join(new_lines), True, in_place=False)
     except OSError as e:
         return fail("Could not write " + str(path) + " (" + str(e.strerror) + "). It was left as it was.")
     expect = dict(cur["values"])
     expect.update({c["key"]: c["new"] for c in out["changes"]})
     if programs(root_arg)["values"] != expect:
         try:
-            write(text)
+            write_user_text(real, text, True, in_place=False)
         except OSError:
             return fail("The new values did not read back and " + str(path) + " could not be put back: the backup is " + str(backup) + ".")
         return fail("The new values did not read back from " + str(path) + ", so it was put back.")
