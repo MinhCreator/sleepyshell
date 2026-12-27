@@ -198,6 +198,9 @@ Singleton {
         };
         for (const s of [n.summaryChanged, n.bodyChanged, n.imageChanged, n.appIconChanged, n.hintsChanged, n.actionsChanged, n.urgencyChanged])
             s.connect(f);
+        // an update may name another reader of a secret, or none
+        for (const s of [n.appNameChanged, n.bodyChanged])
+            s.connect(() => root.noteCaller(n, true));
     }
     function flushReplaced() {
         const all = server.trackedNotifications.values;
@@ -240,16 +243,7 @@ Singleton {
 
     function forget(n) {
         delete root.times[n.id];
-        if (root.callers[n.id] !== undefined) {
-            const rest = Object.assign({}, root.callers);
-            delete rest[n.id];
-            root.callers = rest;
-        }
-        if (root.callerPending[n.id] !== undefined) {
-            const waiting = Object.assign({}, root.callerPending);
-            delete waiting[n.id];
-            root.callerPending = waiting;
-        }
+        root.dropCaller(n.id);
         root.popups = root.popups.filter(p => p !== n);
         // the last card of a Clear all gone: the clear is over, though newer ones may still be listed
         if (root.clearing && root.clearSet.includes(n)) {
@@ -481,7 +475,7 @@ Singleton {
     property var callers: ({})
     // lookups waiting for the one /proc reader, oldest first; capped, the oldest dropped
     property var callerQueue: []
-    // by notification id: the caller's command, for the reader's answer
+    // by notification id: the caller's { cmd, pid }, for the reader's answer
     property var callerPending: ({})
 
     // pure: the command and PID in a KeePassXC notification, { cmd, pid }, else null. The command is cut to
@@ -526,14 +520,29 @@ Singleton {
         root.callers = Object.assign({}, root.callers, { [id]: card });
     }
 
+    function dropCaller(id) {
+        if (root.callers[id] !== undefined) {
+            const rest = Object.assign({}, root.callers);
+            delete rest[id];
+            root.callers = rest;
+        }
+        if (root.callerPending[id] !== undefined) {
+            const waiting = Object.assign({}, root.callerPending);
+            delete waiting[id];
+            root.callerPending = waiting;
+        }
+        root.callerQueue = root.callerQueue.filter(job => job.id !== id);
+    }
+
     function noteCaller(n, lookUp) {
+        root.dropCaller(n.id);
         const c = root.keepassCaller(n.appName, n.body);
         if (!c)
             return;
         root.setCaller(n.id, root.callerCard(root.callerApp(c.cmd, [])));
         if (!lookUp || !root.secretHelpers.includes(c.cmd) || c.pid === null || c.pid <= 1)
             return;
-        root.callerPending = Object.assign({}, root.callerPending, { [n.id]: c.cmd });
+        root.callerPending = Object.assign({}, root.callerPending, { [n.id]: { cmd: c.cmd, pid: c.pid } });
         root.callerQueue = root.callerQueue.concat([{ id: n.id, pid: c.pid }]).slice(-8);
         root.nextCaller();
     }
@@ -543,26 +552,27 @@ Singleton {
             return;
         const job = root.callerQueue[0];
         root.callerQueue = root.callerQueue.slice(1);
-        chainReader.command = ["awk", "-v", "id=" + job.id, "-v", "p=" + job.pid, root.chainScript];
+        // the PID comes back with the answer: one for a process looked up before an update is not taken
+        chainReader.command = ["awk", "-v", "id=" + job.id + " " + job.pid, "-v", "p=" + job.pid, root.chainScript];
         chainReader.running = true;
     }
 
-    // The reader's answer: the notification id, then the names from the caller up to 6 processes, one a line
+    // The reader's answer: the notification id and the PID asked for, then the names from the caller up to 6 processes, one a line
     // (/proc escapes a newline in a name). A notification gone meanwhile is ignored.
     function gotChain(text) {
         const lines = String(text).slice(0, 2048).split("\n");
-        const id = Number(lines[0]);
-        const cmd = root.callerPending[id];
-        if (cmd === undefined)
+        const [id, pid] = lines[0].split(" ").map(Number);
+        const asked = root.callerPending[id];
+        if (asked === undefined || asked.pid !== pid)
             return;
         const rest = Object.assign({}, root.callerPending);
         delete rest[id];
         root.callerPending = rest;
         if (root.callers[id] !== undefined)
-            root.setCaller(id, root.callerCard(root.callerApp(cmd, lines.slice(1, 7))));
+            root.setCaller(id, root.callerCard(root.callerApp(asked.cmd, lines.slice(1, 7))));
     }
 
-    // prints id, then Name: of /proc/<p>/status and each parent's, until PID 1, a missing process or 6 names
+    // prints id (and the PID after it), then Name: of /proc/<p>/status and each parent's, until PID 1, a missing process or 6 names
     readonly property string chainScript: 'BEGIN { print id; for (i = 0; i < 6 && p > 1; i++) { f = "/proc/" p "/status"; n = ""; q = 0; ' +
         'while ((getline l < f) > 0) { if (l ~ /^Name:/) { sub(/^Name:[ \\t]*/, "", l); n = l } else if (l ~ /^PPid:/) { sub(/^PPid:[ \\t]*/, "", l); q = l + 0 } } ' +
         'close(f); if (n == "") exit; print n; p = q } }'
