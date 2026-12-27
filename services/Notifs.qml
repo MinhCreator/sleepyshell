@@ -6,6 +6,7 @@ import Quickshell.Io
 import Quickshell.Services.Notifications
 import "Lua.js" as Lua
 import "LocalImage.js" as LocalImage
+import "NotifText.js" as NotifText
 import qs.services
 
 // The bar is the notification daemon; it replaced swaync. Notifications arrive here, stay in `list` until dismissed, and new ones pop
@@ -442,7 +443,7 @@ Singleton {
     // The app name shown on a card: empty for notify-send, which sends its own name when a script does not pass
     // one (-a), and that name tells the reader nothing about who sent it
     function appLabel(n) {
-        const a = n?.appName ?? "";
+        const a = NotifText.name(n?.appName);
         return a.toLowerCase() === "notify-send" ? "" : a;
     }
 
@@ -450,7 +451,18 @@ Singleton {
     // KeePassXC stays on the small line (appLabel).
     function titleOf(n) {
         const caller = n ? root.callers[n.id] : undefined;
-        return caller ? caller.label : (n?.summary ?? "");
+        return NotifText.title(caller ? caller.label : n?.summary);
+    }
+
+    // the rest of what a card says (NotifText.js): the app's own strings reach no card any other way
+    function bodyOf(n) {
+        return NotifText.body(n?.body);
+    }
+    function buttonsOf(n) {
+        return NotifText.buttons(n?.actions);
+    }
+    function actionLabel(a) {
+        return NotifText.action(a?.text);
     }
 
     // ---- KeePassXC: which app read the secret ----

@@ -37,7 +37,7 @@ Item {
     readonly property var previewSource: previewPath !== "" ? ImageGate.url(Notifs.fileUrl(previewPath)) : "" // qmllint disable unqualified
     // "Copied to clipboard" for a moment after a click on a screenshot, then the card goes
     property bool copied: false
-    readonly property var extraActions: (notif?.actions ?? []).filter(a => a.identifier !== "default")
+    readonly property var extraActions: Notifs.buttonsOf(notif) // qmllint disable unqualified
     // the hover lean in degrees: 4 in the dropdown, less on the toasts (NotifPopups)
     property real tiltMax: 4
     signal activated()
@@ -217,6 +217,7 @@ Item {
                         font.bold: true
                         color: Theme.fg
                         elide: Text.ElideRight
+                        maximumLineCount: 1
                     }
 
                     BarButton {
@@ -274,14 +275,14 @@ Item {
                         font.pixelSize: Theme.fontSize + 1
                         color: Theme.fgMuted
                         elide: Text.ElideRight
+                        maximumLineCount: 1
                     }
                 }
 
                 Text {
                     Layout.fillWidth: true
                     visible: text !== ""
-                    // apps send <b>/<i>/<u> even unasked (Hyprshot's saved path); dropped, not rendered
-                    text: (root.notif?.body ?? "").replace(/<\/?[biu]>/g, "")
+                    text: Notifs.bodyOf(root.notif) // qmllint disable unqualified
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                     maximumLineCount: 3
@@ -366,7 +367,7 @@ Item {
                             Component.onDestruction: if (hovered)
                                 root.buttonHovers -= 1
                             required property var modelData
-                            text: modelData.text
+                            text: Notifs.actionLabel(modelData) // qmllint disable unqualified
                             glued: false
                             hpad: 10
                             bg: Theme.tileBg

@@ -62,6 +62,7 @@ Rectangle {
             text: Notifs.titleOf(row.notif)
             textFormat: Text.PlainText   // app text, never markup (review 4)
             elide: Text.ElideRight
+            maximumLineCount: 1
             font.family: Theme.font
             font.pixelSize: Theme.fontSize + 1
             font.weight: Font.Medium
@@ -72,6 +73,7 @@ Rectangle {
             text: Notifs.appLabel(row.notif)
             textFormat: Text.PlainText
             elide: Text.ElideRight
+            maximumLineCount: 1
             Layout.maximumWidth: 120
             font.family: Theme.font
             font.pixelSize: Theme.fontSize - 1
