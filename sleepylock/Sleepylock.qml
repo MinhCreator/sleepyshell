@@ -29,6 +29,8 @@ Scope {
     readonly property bool locked: persist.locked
     // the compositor holds the lock for this instance (sleepylock.qml ends when it never comes or goes)
     readonly property bool secure: sessionLock.secure
+    // the compositor refused the lock or ended it (the watchdog below), so the unlock that follows is not the user's
+    property bool refused: false
     property string currentText: ""
     // the password as it was when the check started: PAM asks for it a moment later, and Escape (which empties the
     // field) or more typing in between must not change what is checked, above all never answer with an empty one
@@ -81,6 +83,7 @@ Scope {
         showFailure = false;
         sleeping = true;
         sleepQuery.running = true;
+        refused = false;
         wallpaperQuery.running = true;
         persist.locked = true;
     }
@@ -329,7 +332,12 @@ Scope {
         interval: 1000
         repeat: true
         running: persist.locked
-        onTriggered: if (!sessionLock.locked) persist.locked = false
+        onTriggered: {
+            if (sessionLock.locked)
+                return;
+            root.refused = true;
+            persist.locked = false;
+        }
     }
 
     WlSessionLock {

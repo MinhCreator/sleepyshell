@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""A lock screen that dies must not leave the launch guard (sleepylock.lock) taken.
+
+The lock starts helpers (gdbus monitor) that outlive it when it is killed or crashes. With the flock's file
+descriptor inherited by them, every later lock from the Bar or hypridle exited 75 without a word.
+Runs the command of services/SleepylockLauncher.qml's kind (hypridle.conf's lock_cmd, from scripts/idle.py)
+and the launcher's own, each with a fake qs that leaves a child behind and dies. Needs flock.
+
+    python3 tests/lock_flock.py
+"""
+import fcntl
+import os
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def free(path):
+    with open(path) as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+    return True
+
+
+def launcher_command():
+    text = (ROOT / "services" / "SleepylockLauncher.qml").read_text()
+    script = re.search(r"execDetached\(\[\"sh\", \"-c\", '(.*?)', \"sh\"", text, re.S).group(1)
+    return ["sh", "-c", script, "sh", "/nowhere/sleepylock.qml"]
+
+
+def idle_command(env):
+    out = subprocess.run([sys.executable, "-I", str(ROOT / "scripts" / "idle.py"), "--print", "--ac"], env=env,
+                         capture_output=True, text=True, check=True).stdout
+    return ["sh", "-c", re.search(r"^    lock_cmd = (.*)$", out, re.M).group(1)]
+
+
+def main():
+    bad = 0
+    with tempfile.TemporaryDirectory(prefix="lockflock-") as tmp:
+        tmp = Path(tmp)
+        (tmp / "bin").mkdir()
+        (tmp / "run").mkdir(mode=0o700)
+        # a lock screen that starts a helper, then dies; the helper's output is not the test's pipe
+        for name, body in {"qs": 'sleep 600 >/dev/null 2>&1 &\necho $! >"$PIDFILE"\nexit 1', "notify-send": "exit 0",
+                           "systemd-run": "exit 1"}.items():
+            (tmp / "bin" / name).write_text("#!/bin/sh\n" + body + "\n")
+            (tmp / "bin" / name).chmod(0o755)
+        env = {"PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "HOME": str(tmp), "XDG_RUNTIME_DIR": str(tmp / "run"),
+               "XDG_CONFIG_HOME": str(tmp / "config"), "PIDFILE": str(tmp / "pid"),
+               "SLEEPYSHELL_SETTINGS": str(tmp / "none.toml")}
+        for name, command in (("launcher", launcher_command()), ("hypridle lock_cmd", idle_command(env))):
+            subprocess.run(command, env=env, timeout=30)
+            child = int((tmp / "pid").read_text())
+            try:
+                ok = free(tmp / "run" / "sleepylock.lock")
+            finally:
+                os.kill(child, signal.SIGKILL)
+            print(f"lock_flock: {name}: guard free after the lock died: {'PASS' if ok else 'FAIL'}")
+            bad |= not ok
+    return bad
+
+
+if __name__ == "__main__":
+    sys.exit(main())
