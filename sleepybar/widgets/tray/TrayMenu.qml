@@ -7,6 +7,7 @@ import qs.components
 import qs.services
 import qs.sleepybar.components
 import "../../../services/LocalImage.js" as LocalImage
+import "../../../services/NotifText.js" as NotifText
 
 // Themed tray menu: the entries of a tray item's DBus menu drawn in an IslandDropdown instead of the
 // unthemed platform menu. Submenus open in place with a Back row.
@@ -25,7 +26,9 @@ IslandDropdown {
     property var hideLabels: []
     // the opener of the menu on show: the app's own menu, or the last submenu of `path`
     property QsMenuOpener level: mainOpener
-    readonly property var entries: root.path.length === 0 ? root.visibleEntries(mainOpener.children.values) : root.level.children.values
+    readonly property var entries: (root.path.length === 0 ? root.visibleEntries(mainOpener.children.values) : root.level.children.values).slice(0, root.maxEntries)
+    // the app decides how many entries it sends, and each becomes a row here: far more than a screen holds stop the bar
+    readonly property int maxEntries: 200
     pad: 6
     fixedWidth: 230
 
@@ -91,7 +94,8 @@ IslandDropdown {
     }
 
     function clean(s) {
-        return String(s ?? "").replace(/_(?!_)/g, "");
+        // cut, one line, no characters that reorder the text (NotifText.js)
+        return NotifText.menu(s).replace(/_(?!_)/g, "");
     }
 
     Item {
