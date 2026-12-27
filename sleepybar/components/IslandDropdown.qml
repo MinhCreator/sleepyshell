@@ -8,8 +8,9 @@ import qs.components
 
 // Dropdown under a bar item. It hangs from the island the way the islands hang from the screen edge:
 // square top flush with the island's bottom edge, inverted fillets outside the top corners where the
-// island continues above them, rounded bottom. Closed by a click outside, one open at a time. Children
-// go into a ColumnLayout.
+// island continues above them, rounded bottom. Children go into a ColumnLayout.
+// Refused while its widget is hidden (one line in the log). Closes when its widget hides or closes it, when
+// something else tells Popouts it opened (one open at a time), and on a click outside (not a hover panel).
 //
 // One shape with its island: the panel is drawn in its island's layer surface, not in a surface of its own: the
 // bar's (Sleepybar.qml, `dropLayer`) under a side island, the centre island's own under one of its slots. Two

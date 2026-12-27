@@ -394,8 +394,9 @@ hl.bind(mainMod .. " + slash", hl.dsp.event("sleepyshell:keybinds"))
 ```
 
 `sleepyshell:toggle:<name>` opens any popup: `clock`, `audio`, `network`, `privacy`, `wallpaper`, `sysinfo`,
-`updates`, `notifications`, `settings`, `session`, `calendar`, `keyboard`; the popup of a hidden widget stays closed. `sleepyshell:keybinds` opens and closes the
-Keybinds window. Lid switches send `sleepyshell:lid:closed` and `sleepyshell:lid:open`; hypridle sends
+`updates`, `notifications`, `settings`, `session`, `calendar`, `keyboard`; the dropdown of a hidden widget stays
+closed. `sleepyshell:keybinds` opens and closes the Keybinds window. Lid switches send
+`sleepyshell:lid:closed` and `sleepyshell:lid:open`; hypridle sends
 `sleepyshell:dim` and `sleepyshell:undim`. `sleepyshell:keys` and `sleepyshell:clicks` switch the keybind overlay
 and the click circles.
 
@@ -495,11 +496,12 @@ sleepyshell/
 
 - Edit a file; Quickshell reloads the bar. Sleepysettings, Sleepylock and the Keybinds window are separate
   processes, so editing their files never touches the bar.
-- Branches: work happens on `dev`; `main` is what users get. Paths listed in `.github/dev-only` would exist only
-  on `dev` and never reach `main`; the list holds only a placeholder at the moment. `tools/merge-dev.sh` is the
-  only way between the two: it merges `dev` into `main` without the listed paths, and first brings any commit
-  made straight on `main` back into `dev`. A plain `git merge` between the branches could carry listed paths
-  into `main` or delete them from `dev`, so the hooks refuse it. Enable them once per clone:
+- Branches: work happens on `dev`; `main` is what users get. Features reach `dev` through a pull request, and
+  `dev` reaches `main` through a pull request merged with a merge commit, never squashed; GitHub refuses a
+  direct push to `main`. Paths listed in `.github/dev-only` must never reach `main`; the list holds only a placeholder at
+  the moment. A pull request does not leave them out. `tools/merge-dev.sh` does, but GitHub refuses its `--push`.
+  A plain `git merge` between the branches could carry listed paths into `main` or delete them from `dev`, so the
+  hooks refuse it. Enable them once per clone:
   ```sh
   git config core.hooksPath .github/hooks
   git config branch.main.mergeoptions --no-ff

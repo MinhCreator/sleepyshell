@@ -10,7 +10,7 @@ while read -r _local_ref local_sha remote_ref _remote_sha; do
     extra=()
     git rev-parse --verify --quiet refs/heads/dev >/dev/null && extra+=(refs/heads/dev)
     if ! bash "$top/.github/scripts/guard.sh" "$local_sha" "${extra[@]}"; then
-        echo "pre-push: refusing to push dev-only content to main (use tools/merge-dev.sh)" >&2
+        echo "pre-push: refusing to push dev-only content to main (open a pull request from dev into main)" >&2
         status=1
     fi
 done
