@@ -3,15 +3,15 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import qs
+import qs.services
 
 // Body of the CPU / memory hover panel (see SysInfo): usage with a thin track bar under it, load,
 // memory, storage (the system disk, /), the GPU's video memory (amdgpu only), and the CPU, GPU
 // and NVMe temperatures (scripts/temps.py picks the sensors). One sh run every 2 s, and only while the
-// panel is open (`active`); the CPU percentage comes from SysInfo's own sampler, which runs anyway.
+// panel is open (`active`); the CPU percentage comes from services/SysUsage.qml, which reads for it that long.
 ColumnLayout {
     id: root
     property bool active: false
-    property int cpu: 0
     // sizes in kB as /proc/meminfo gives them; temps maps "CPU", "GPU", "GPU junction" and
     // "nvme <label> <node>" to °C
     property string loadAvg: ""
@@ -29,6 +29,10 @@ ColumnLayout {
     readonly property var nvmeKeys: Object.keys(temps).filter(k => k.startsWith("nvme Composite")).sort()
     spacing: 6
     Layout.fillWidth: true
+
+    SysUsageWatch {
+        active: root.active
+    }
 
     // The temperatures come from scripts/temps.py (its header has the sensor order); its path is the
     // script's $1, so a path with spaces stays one word.
@@ -143,9 +147,9 @@ ColumnLayout {
 
     Metric {
         label: "CPU"
-        value: root.cpu + "%"
+        value: SysUsage.cpu + "%" // qmllint disable unqualified
         note: root.loadAvg !== "" ? "load " + root.loadAvg : ""
-        frac: root.cpu / 100
+        frac: SysUsage.cpu / 100 // qmllint disable unqualified
     }
 
     Meter { label: "Memory"; used: root.memUsed; total: root.memTotal }

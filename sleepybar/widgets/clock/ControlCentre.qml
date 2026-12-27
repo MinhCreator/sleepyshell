@@ -29,7 +29,7 @@ RowLayout {
     id: root
 
     // ---- API ----
-    // the centre island this body opens in (its `open` state, its widgets beside the clock)
+    // the centre island this body opens in (its `open` state)
     required property var centre
     property date date
     readonly property Item leftColumn: hwCol
@@ -222,16 +222,13 @@ RowLayout {
             color: Theme.fgMuted
         }
 
-        // the CPU/memory hover panel's body; samples only while the control centre is open,
-        // the CPU figure comes from the readout beside the clock
+        // the CPU/memory hover panel's body; samples only while the control centre is open
         SysInfoPanel {
             Layout.leftMargin: 10
             Layout.rightMargin: 4
             Layout.topMargin: 4
             active: root.centre.open
             drives: false
-            // the island's CPU readout, on whichever side centreLeft put it
-            cpu: (Settings.centreLeft === "audio" ? root.centre.rightItem : root.centre.leftItem)?.cpu ?? 0
         }
     }
 
