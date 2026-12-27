@@ -27,6 +27,9 @@ it does. Both are promises to users and are checked against the code.
   a user file, no symlink-following writes into places the shell does not own.
 - Privilege: the shell never asks for root. Anything that adds `sudo`, `pkexec` or a polkit action, or
   installs system files, is called out.
+- Arch Wiki: a pull request that adds or redesigns a feature names the Arch Wiki pages it follows, `Security`
+  first. Where the change differs from them, the text says why. A missing list is a **note**; a difference
+  that weakens security and is not explained is a finding by its own severity.
 
 ### 2. Ask first
 
