@@ -39,9 +39,9 @@ PanelWindow {
     // the newest Settings.toastMax (4 by default); "New toasts" puts the newest on top (default) or at the bottom
     readonly property bool newestOnTop: Settings.toastStack !== "bottom"
     readonly property int maxShown: Math.max(1, Settings.toastMax)
-    // Urgent toasts (Notifs.isUrgent) keep their place: the slots go to them first, then to the newest others.
-    // They leave one slot to a normal toast: they have no timeout, so enough of them hid every new one. The
-    // urgent one that gives way waits, and comes back when the normal one goes.
+    // Urgent toasts (Notifs.isUrgent) get the slots first, all but one while a normal toast is there: they have no
+    // timeout, so enough of them hid every new one. The urgent one that gives way waits, and comes back when the
+    // normal one goes. The other slots go to the newest others. With a single slot (toastMax 1) the urgent one has it.
     // `kept` stays in admitted order (newest first).
     // Toasts under the pointer are held too: they keep their slot ahead of newer normal ones.
     // Updated a tick later: a hover change can reshuffle `kept`, which destroys or creates cards,
@@ -70,7 +70,7 @@ PanelWindow {
         held = h.filter(n => Notifs.popups.includes(n));
     }
     readonly property var kept: {
-        const spare = admitted.some(n => !Notifs.isUrgent(n)) ? 1 : 0;
+        const spare = maxShown > 1 && admitted.some(n => !Notifs.isUrgent(n)) ? 1 : 0;
         const crit = admitted.filter(n => Notifs.isUrgent(n)).slice(0, maxShown - spare);
         const hov = admitted.filter(n => held.includes(n) && !crit.includes(n)).slice(0, Math.max(0, maxShown - crit.length));
         const rest = admitted.filter(n => !crit.includes(n) && !hov.includes(n)).slice(0, Math.max(0, maxShown - crit.length - hov.length));
