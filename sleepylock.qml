@@ -17,6 +17,9 @@ import qs.components
 
 ShellRoot {
     id: root
+    // no reload while locked: a file saved, pulled or switched in the shell folder would run unchecked code in the
+    // locked process, which could unlock or leave a face that takes no password. A change applies at the next lock.
+    Component.onCompleted: Quickshell.watchFiles = false
     // the compositor confirmed the lock at least once: an unlock after that is a normal end, never "did not take the lock"
     property bool taken: false
 
@@ -64,7 +67,6 @@ ShellRoot {
         }
     }
 
-    // keeps Quickshell's own reload popup away, as in the bar (a lock file edited while locked
-    // reloads this instance; the lock state survives the reload, see Sleepylock.qml)
+    // keeps Quickshell's own reload popup away, as in the bar
     ReloadToast {}
 }

@@ -145,7 +145,8 @@ a command line or in a log line. The lock keeps the typed password only in memor
 across a reload (that is only whether it is locked), and empties it when a check ends or is stopped. The lock's field takes
 typing only: no undo (it would bring an erased password back) and no paste, by key or middle click.
 
-**The lock.** Sleepylock is its own process, so a crash or reload of the bar can never unlock a session. It
+**The lock.** Sleepylock is its own process, so a crash or reload of the bar can never unlock a session. Its own
+process does not reload either: files changed in the shell folder while locked take effect at the next lock. It
 listens to logind's `Lock` and `Unlock` only for its own session (it asks logind for the session's object path
 and fails closed until it has it), so another session being unlocked leaves it locked. A flock allows one lock
 process at a time. If the compositor never confirms the lock, a watchdog gives up and the lock exits, so the
