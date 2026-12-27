@@ -30,7 +30,9 @@ STARTS = [
 def main():
     failures = []
     # only the files Git tracks: a git-ignored script in the project folder is not part of the shell
-    listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True, text=True, check=True).stdout
+    # (on GitHub the tests run as another user than the checkout's owner, which Git refuses without safe.directory)
+    listed = subprocess.run(["git", "-c", f"safe.directory={ROOT}", "-C", str(ROOT), "ls-files", "-z"],
+                            capture_output=True, text=True, check=True).stdout
     names = [Path(n) for n in listed.split("\0") if n]
     if not names:
         sys.exit("python_isolated: Git lists no files")
