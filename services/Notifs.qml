@@ -7,6 +7,7 @@ import Quickshell.Services.Notifications
 import "Lua.js" as Lua
 import "LocalImage.js" as LocalImage
 import "NotifText.js" as NotifText
+import "NotifCap.js" as NotifCap
 import qs.services
 
 // The bar is the notification daemon; it replaced swaync. Notifications arrive here, stay in `list` until dismissed, and new ones pop
@@ -217,21 +218,17 @@ Singleton {
     // The history is capped at the newest `maxHistory` notifications (SECURITY.md finding #40: an app that sends
     // notifications in a loop grew the list, the popups and the bell without limit). When a new one arrives and the list is over the cap,
     // the oldest are dismissed, silently: no popup, no sound, the sending app is only told the notification closed. An urgent
-    // notification that is still a popup on screen is skipped, so an urgent one is never taken away before it was seen; the next
-    // oldest goes instead.
+    // notification that is still a popup on screen is skipped; the next oldest goes instead. Only past `maxHeld` do those go too
+    // (NotifCap.js): any program may call itself urgent.
     readonly property int maxHistory: 100
+    readonly property int maxHeld: 200
     // `arriving` is the one that triggered the cap: it is never the one dismissed (it is not yet a popup, so the
     // urgent exemption cannot see it; dismissed here it would still be added to the popups as a closed object)
     function capHistory(arriving) {
-        const all = server.trackedNotifications.values;
-        let over = all.length - root.maxHistory;
-        for (let i = 0; i < all.length && over > 0; i++) {
-            const o = all[i];
-            if (o === arriving || (root.isUrgent(o) && root.popups.includes(o)))
-                continue;
-            o.dismiss();
-            over--;
-        }
+        const all = server.trackedNotifications.values.slice();
+        const held = n => root.isUrgent(n) && root.popups.includes(n);
+        for (const n of NotifCap.leaving(all, root.maxHistory, root.maxHeld, arriving, held, n => String(n.appName ?? "")))
+            n.dismiss();
     }
 
     Timer {
