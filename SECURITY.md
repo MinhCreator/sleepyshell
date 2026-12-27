@@ -268,3 +268,7 @@ the installer's helpers need it.
 - An IPC `toggle` with a name that is not a popup changes nothing; the bar logs one line naming the popups it knows.
 - The shell relies on trusted companions: Hyprland, matugen, ImageMagick, awww or swww, and the user's own
   launcher, terminal, file manager, editor and mixer. Their security is out of scope.
+- The microphone, camera and screen-share indicator is a convenience, not a control: it reads what each program says
+  about its own stream. A recorder that calls its stream "monitor" or "peak detect", sets `stream.monitor` or
+  `stream.capture.sink`, or names itself "cava" or like Easy Effects is left out. A real level meter records the
+  microphone just as a recorder does, so the two cannot be told apart.
