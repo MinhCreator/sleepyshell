@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The files the scripts rewrite keep their mode, no planted link is written through under a name the script chose.
+"""The files the scripts rewrite keep their mode, no planted link is written through under a name the script chose, and
+a failed write is not reported as "left as it was" when it is not.
 
 Calls scripts/idle.py, appearance.py, defaultapps.py and hyprconf.py on files in a throwaway folder that is also HOME.
 Needs python. Exits 0 when every case passes.
@@ -7,6 +8,7 @@ Needs python. Exits 0 when every case passes.
     python3 tests/file_writes.py
 """
 import os
+import resource
 import shutil
 import sys
 import tempfile
@@ -93,6 +95,18 @@ def main():
                 if kind == "backup":
                     check(f"{what}: not done beside links at the backup names", ok and real.read_text() != before)
                     check(f"{what}: mode 600 became {mode(real):o}", mode(real) == 0o600)
+
+        # the disk takes 300 bytes: the write of the longer text stops halfway
+        binds = made("sleepybinds.lua", hyprconf.BINDS_MARK + "\n")
+        limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (300, limits[1]))
+        try:
+            answer, code = hyprconf.write_binds(str(binds), "", hyprconf.BINDS_MARK + "\n" + "-- x\n" * 200)
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+        kept = binds.read_text() == hyprconf.BINDS_MARK + "\n"
+        check(f"write-binds: {answer['message']!r}, the file {'is' if kept else 'is not'} as it was",
+              code == 1 and ("left as it was" in answer["message"]) == kept and kept)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     for f in failures:

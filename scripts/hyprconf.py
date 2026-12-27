@@ -1555,6 +1555,20 @@ def write_user_text(real, text, exists, in_place):
         raise
 
 
+def put_back(real, old, exists):
+    """After a failed write in place: whether real is (again) as it was before."""
+    for _ in range(2):
+        try:
+            if not exists:
+                return not os.path.lexists(real)
+            if real.read_text(encoding="utf-8") == old:
+                return True
+            write_user_text(real, old, True, in_place=True)
+        except (OSError, UnicodeDecodeError):
+            pass
+    return False
+
+
 def user_target(path_arg, out):
     """(path, real, exists) for an absolute path that is a regular file or missing; a message in out otherwise."""
     path = Path(os.path.expanduser(path_arg))
@@ -1608,7 +1622,12 @@ def write_binds(path_arg, expect, text):
             out["backup"] = str(backup_copy(real))
         write_user_text(real, text, exists, in_place=True)
     except OSError as e:
-        return dict(out, message="Could not write " + str(path) + " (" + str(e.strerror or e) + "). It was left as it was."), 1
+        message = "Could not write " + str(path) + " (" + str(e.strerror or e) + "). "
+        if put_back(real, old, exists):
+            message += "It was left as it was."
+        else:
+            message += "It may be incomplete now." + (" The old text is in " + out["backup"] + "." if out["backup"] else "")
+        return dict(out, message=message), 1
     out.update(ok=True, changed=True, message="Saved to " + str(path) + ".")
     return out, 0
 
