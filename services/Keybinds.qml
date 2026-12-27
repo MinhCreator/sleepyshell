@@ -20,17 +20,17 @@ Singleton {
     readonly property string mainPath: HyprConfig.main !== "" ? HyprConfig.main : dir + "/hyprland.lua"
     // the file the Config tab names (pathCustombinds, applied); whether Hyprland loads it is FileChecks' question
     readonly property string customPath: Settings.pathCustombinds
-    readonly property string defaultCustomPath: dir + "/modules/sleepybinds.lua"
+    readonly property string defaultCustomPath: HyprMain.part("sleepybinds") // qmllint disable unqualified
     // the fallback's binds file, when hyprconf.py gave no answer
-    readonly property string fallbackBindsPath: dir + "/modules/binds.lua"
+    readonly property string fallbackBindsPath: HyprMain.part("binds") // qmllint disable unqualified
 
     property string bindsText: ""
     property string programsText: ""
     property string customText: ""
     property string mainText: ""
 
-    // hyprland.lua loads the custombinds file (the discovery says so; without it, the old test: the require line for modules/sleepybinds.lua)
-    readonly property bool customRequired: HyprConfig.ok ? HyprConfig.isLoaded(customPath) : /^\s*require\(\s*["']modules\.sleepybinds["']\s*\)/m.test(mainText)
+    // hyprland.lua loads the custombinds file (the discovery says so; without it, the old test: the require line for sleepybinds.lua)
+    readonly property bool customRequired: HyprConfig.ok ? HyprConfig.isLoaded(customPath) : /^\s*require\(\s*["'](?:modules\.)?sleepybinds["']\s*\)/m.test(mainText)
     // the binds written to customPath load (without the discovery: and customPath is the file the line names)
     readonly property bool customEnabled: HyprConfig.ok ? customRequired : customRequired && customPath === defaultCustomPath
     readonly property var app: parseAssignments(programsText, /(\w+)\s*=\s*"((?:[^"\\]|\\.)*)"/g)
@@ -410,7 +410,7 @@ Singleton {
         }
         const fresh = text.trim() === "";
         if (fresh)
-            text = ["-- Keybinds added in Sleepysettings: managed by Sleepysettings (Keybinds tab), loaded by require(\"modules.sleepybinds\")",
+            text = ["-- Keybinds added in Sleepysettings: managed by Sleepysettings (Keybinds tab), loaded by its require line",
                 "-- in hyprland.lua. The tab deletes the line of a removed bind and appends added ones; the rest is left alone.", ""].join("\n");
         // an imported bind brings its canonical line (hyprconf.py parse-binds built it from the parsed values, with its options)
         const added = list.filter(b => !b.src).map(b => b.lua ? b.lua : "hl.bind(" + luaString(b.combo) + ", hl.dsp.exec_cmd(" + luaString(b.run) + "))");
@@ -1106,7 +1106,7 @@ Singleton {
 
     FileView {
         id: programsFile
-        path: root.dir + "/modules/programs.lua"
+        path: HyprMain.part("programs") // qmllint disable unqualified
         watchChanges: true
         onFileChanged: reload()
         onLoaded: root.programsText = text()

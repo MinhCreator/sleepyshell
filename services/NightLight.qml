@@ -6,7 +6,7 @@ import "Lua.js" as Lua
 
 // Night light (it took the control-centre slot of the Notifications tile once
 // notifications moved to the right island). A warm screen shader, $XDG_CONFIG_HOME/hypr/shaders/nightlight.frag,
-// switched by writing $XDG_CONFIG_HOME/hypr/modules/nightlight.lua (Xdg.configHome), which hyprland.lua requires after
+// switched by writing nightlight.lua in the Hyprland folder (HyprMain says where), which hyprland.lua requires after
 // decorations.lua. A file rather than `hyprctl eval`: a runtime setting is lost on every config
 // reload (any save of a hypr module), while the file survives reloads and restarts and is the
 // state the tile shows. No hyprsunset (no extra packages).
@@ -23,10 +23,10 @@ import "Lua.js" as Lua
 Singleton {
     id: root
 
-    readonly property string path: Xdg.configHome + "/hypr/modules/nightlight.lua"
+    readonly property string path: HyprMain.part("nightlight") // qmllint disable unqualified
     readonly property string shaderPath: Xdg.configHome + "/hypr/shaders/nightlight.frag"
     readonly property string header: ["-- Night light, written by the Quickshell bar (control centre tile, services/NightLight.qml) and",
-        "-- loaded after decorations.lua by require(\"modules.nightlight\") in hyprland.lua. Off: this",
+        "-- loaded after decorations.lua by its require line in hyprland.lua. Off: this",
         "-- comment only. On: one hl.config line setting decoration.screen_shader to",
         "-- shaders/nightlight.frag in the Hyprland config folder.", ""].join("\n")
     // a shader under the home folder is named through os.getenv("HOME"), so the file holds no home path
@@ -78,7 +78,7 @@ Singleton {
     function shaderSource(c) {
         return ["#version 300 es",
             "// Night light: a warm tint over the whole screen, switched by the Night light tile in the",
-            "// Quickshell bar's control centre through modules/nightlight.lua. Written by",
+            "// Quickshell bar's control centre through nightlight.lua. Written by",
             "// services/NightLight.qml from the warmth and strength in Sleepysettings, Display:",
             "// one multiplier for red, green and blue below. Edits here are overwritten.",
             "precision highp float;",
