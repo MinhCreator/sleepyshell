@@ -4,7 +4,8 @@
 The lock starts helpers (gdbus monitor) that outlive it when it is killed or crashes. With the flock's file
 descriptor inherited by them, every later lock from the Bar or hypridle exited 75 without a word.
 Runs the command of services/SleepylockLauncher.qml's kind (hypridle.conf's lock_cmd, from scripts/idle.py)
-and the launcher's own, each with a fake qs that leaves a child behind and dies. Needs flock.
+and the launcher's own, each with a fake qs that leaves a child behind and dies: the guard is free again and the user
+is told. Needs flock.
 
     python3 tests/lock_flock.py
 """
@@ -48,15 +49,19 @@ def main():
         (tmp / "bin").mkdir()
         (tmp / "run").mkdir(mode=0o700)
         # a lock screen that starts a helper, then dies; the helper's output is not the test's pipe
-        for name, body in {"qs": 'sleep 600 >/dev/null 2>&1 &\necho $! >"$PIDFILE"\nexit 1', "notify-send": "exit 0",
+        for name, body in {"qs": 'sleep 600 >/dev/null 2>&1 &\necho $! >"$PIDFILE"\nexit 1', "notify-send": 'echo "$*" >"$NOTED"',
                            "systemd-run": "exit 1"}.items():
             (tmp / "bin" / name).write_text("#!/bin/sh\n" + body + "\n")
             (tmp / "bin" / name).chmod(0o755)
         env = {"PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "HOME": str(tmp), "XDG_RUNTIME_DIR": str(tmp / "run"),
-               "XDG_CONFIG_HOME": str(tmp / "config"), "PIDFILE": str(tmp / "pid"),
+               "XDG_CONFIG_HOME": str(tmp / "config"), "PIDFILE": str(tmp / "pid"), "NOTED": str(tmp / "noted"),
                "SLEEPYSHELL_SETTINGS": str(tmp / "none.toml")}
         for name, command in (("launcher", launcher_command()), ("hypridle lock_cmd", idle_command(env))):
+            (tmp / "noted").unlink(missing_ok=True)
             subprocess.run(command, env=env, timeout=30)
+            said = (tmp / "noted").exists()
+            print(f"lock_flock: {name}: a lock that failed says so: {'PASS' if said else 'FAIL'}")
+            bad |= not said
             child = int((tmp / "pid").read_text())
             try:
                 ok = free(tmp / "run" / "sleepylock.lock")
@@ -64,6 +69,15 @@ def main():
                 os.kill(child, signal.SIGKILL)
             print(f"lock_flock: {name}: guard free after the lock died: {'PASS' if ok else 'FAIL'}")
             bad |= not ok
+            # another lock holds the guard: nothing failed, so nothing is said
+            (tmp / "noted").unlink(missing_ok=True)
+            (tmp / "pid").unlink(missing_ok=True)
+            with open(tmp / "run" / "sleepylock.lock") as f:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                subprocess.run(command, env=env, timeout=30)
+            quiet = not (tmp / "noted").exists() and not (tmp / "pid").exists()
+            print(f"lock_flock: {name}: quiet while another lock runs: {'PASS' if quiet else 'FAIL'}")
+            bad |= not quiet
     return bad
 
 
