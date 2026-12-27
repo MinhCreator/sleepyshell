@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""A keybind file from someone else must not be able to use up the memory of the machine that reads it.
+"""A keybind file from someone else must not be able to use up the memory of the machine that reads it, nor
+to add a command that reads differently from what runs.
 
 Runs scripts/hyprconf.py parse-binds on files made in a temporary folder.
 
@@ -45,6 +46,16 @@ def main():
         check(got is not None, "variables that multiply each other are read to the end")
         check(got is not None and [b["run"] for b in got["binds"]] == ["kitty"] and len(got["errors"]) == 1,
               "the huge line is refused, the next one is imported")
+
+    with tempfile.TemporaryDirectory() as folder:
+        # right-to-left override, isolate, zero width space, byte order mark, line separator, a C1 control
+        hidden = ["\u202e", "\u2066", "\u200b", "\ufeff", "\u2028", "\u0085"]
+        lines = ['hl.bind("SUPER + F%d", hl.dsp.exec_cmd("echo %s hi"))' % (i + 1, c) for i, c in enumerate(hidden)]
+        lines.append('hl.bind("SUPER + T", hl.dsp.exec_cmd("echo café 日本 🎵"))')
+        got = parse(folder, "hidden.lua", "\n".join(lines) + "\n")
+        check(got is not None and [b["run"] for b in got["binds"]] == ["echo café 日本 🎵"],
+              "a command with a character that hides or reorders text is refused, ordinary letters are not")
+        check(got is not None and len(got["errors"]) == len(hidden), "each refused line is listed")
 
     print("FAILED %d" % len(fails) if fails else "PASS")
     return 1 if fails else 0

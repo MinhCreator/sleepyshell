@@ -124,6 +124,7 @@ import re
 import shutil
 import sys
 import time
+import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1906,6 +1907,9 @@ def import_bind(keys, name, args, flags, line, raw):
             return None, "the command is longer than %d characters" % IMPORT_MAX_COMMAND
         if any(ord(c) < 32 or ord(c) == 127 for c in run):
             return None, "the command has a line break or another control character in it"
+        # direction overrides, zero width characters, line separators: the window would not show what runs
+        if any(unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") for c in run):
+            return None, "the command has an invisible or direction-changing character in it, so it may not run as it reads"
         argtext = lua_quote(run)
         args = [run]
     elif shape == "none":
