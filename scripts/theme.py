@@ -49,7 +49,8 @@ import xdgdirs  # noqa: E402
 
 SETTINGS = Path(os.environ.get("THEME_SETTINGS") or Path(__file__).resolve().parent.parent / "sleepysettings.toml")
 PRESETS = Path(__file__).resolve().parent.parent / "themes"
-MATUGEN_CONFIG = Path(os.environ.get("THEME_MATUGEN_CONFIG") or "~/.config/matugen/config.toml").expanduser()
+# the file matugen itself reads, so a preset renders the same templates a matugen run does
+MATUGEN_CONFIG = Path(os.environ.get("THEME_MATUGEN_CONFIG") or xdgdirs.config_home() / "matugen" / "config.toml").expanduser()
 LAST = xdgdirs.cache_home() / "theme-last-source"
 IMAGES = {".png", ".jpg", ".jpeg", ".webp"}
 # a settings file that does not parse: nothing is changed (the defaults would be applied)

@@ -160,9 +160,12 @@ A file the user owns is changed only after a question that shows exactly what wi
 kept; everything else is written on Apply or on an explicit action. The one thing written in the background is
 named under `hypridle.conf`.
 
-- Its own files: `sleepysettings.toml` beside the shell; the colours under `$XDG_STATE_HOME/quickshell/`; the
-  folder-icon overlay under `$XDG_DATA_HOME/icons`; hidden desktop entries for the web mail services chosen in
-  the Apps tab; previews in the cache folder.
+- Its own files: `sleepysettings.toml` beside the shell; the colours in
+  `~/.local/state/quickshell/colors.json` (`XDG_STATE_HOME` is not read) or in the file the settings key
+  `pathColors` names (a community theme writes it also when no matugen template does; a path other than the default
+  must then be a full path to a palette file or to no file yet); the folder-icon overlay under
+  `$XDG_DATA_HOME/icons`; hidden desktop entries for the web mail services chosen in the Apps tab; the last seed
+  colour and previews in the cache folder.
 - The Hyprland files it owns: `monitors.lua`, `nightlight.lua` with `nightlight.frag`, and `sleepybinds.lua` (a
   dated backup before every write that changes it). They are written in place (Hyprland's file watcher needs a plain
   modification), from values the shell formatted or escaped itself (`\`, `"`, newline, carriage return and
