@@ -70,6 +70,9 @@ Item {
         function onRawEvent(e) {
             if (e.name === "activespecial")
                 Hyprland.refreshMonitors();
+            // nor does a new or newly pinned window bring its `pinned` along (`occupied` reads it)
+            else if (e.name === "openwindow" || e.name === "pin")
+                Hyprland.refreshToplevels(); // qmllint disable unqualified
         }
     }
 
@@ -202,8 +205,9 @@ Item {
             // with two monitors). An open special workspace covers the active one, so that one gives the disc up meanwhile
             readonly property bool isFocused: isSpecial || (ws?.active ?? false) && root.specialFull === "" && (!root.monitor || !ws || ws.monitor === root.monitor)
             readonly property bool urgent: ws?.urgent ?? false
-            // a workspace with windows is a solid dot, an empty one a ring
-            readonly property bool occupied: (ws?.toplevels?.values?.length ?? 0) > 0
+            // a workspace with windows is a solid dot, an empty one a ring. A pinned window does not count: Hyprland moves
+            // it along to whichever workspace is open, so that one never looked empty
+            readonly property bool occupied: (ws?.toplevels?.values ?? []).some(w => !(w.lastIpcObject?.pinned ?? false))
             readonly property bool hovered: mouse.containsMouse
             visible: onThisMonitor && (slot || isSpecial || wsId > root.persistent.length)
             width: root.number ? Math.max(root.disc, numText.implicitWidth + 8) : root.disc
