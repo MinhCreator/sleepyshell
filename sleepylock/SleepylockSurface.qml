@@ -241,10 +241,18 @@ Rectangle {
                 anchors.bottom: parent.bottom
                 clip: true
 
+                // PAM's reason for a failed check is longer than the field is wide: up to three lines, smaller if needed
                 Text {
-                    anchors.centerIn: parent
+                    anchors.fill: parent
                     visible: input.text === ""
                     textFormat: Text.PlainText
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 3
+                    elide: Text.ElideRight
+                    fontSizeMode: Text.Fit
+                    minimumPixelSize: 9
                     text: root.context.unlockInProgress ? "Checking…" : pill.failed ? root.context.failureText : "Password"
                     font.family: Theme.font
                     font.pixelSize: Theme.fontSize + 1

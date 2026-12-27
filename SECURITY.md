@@ -133,7 +133,9 @@ one the lock starts without it rather than not at all.
 **Passwords.** Sleepylock checks the password with PAM directly, using the `login` service, so `pam_faillock`
 counts wrong attempts like a TTY login. PAM is answered with the password as it was when the check started, so
 Escape or more typing during the check never changes it. A check that takes longer than 30 seconds is stopped
-and the lock says so; the field then takes a new password. The polkit prompt answers through Quickshell's polkit
+and the lock says so; the field then takes a new password. When PAM says why it refused (an account
+blocked after too many wrong passwords), the lock shows that text as plain text, without control characters and
+with a bounded length. The polkit prompt answers through Quickshell's polkit
 agent flow; Escape cancels it at any time, also while PAM is checking, and a check that takes longer than 30
 seconds is cancelled with a notification. A Wi-Fi key goes to NetworkManager over D-Bus. No password is put on
 a command line or in a log line. The lock keeps the typed password only in memory, never in the state it keeps
