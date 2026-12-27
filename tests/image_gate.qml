@@ -118,6 +118,19 @@ ShellRoot {
             t.subject = tray.createObject(host, { icon: icon });
         };
         switch (t.name) {
+        // a path too long to be one, then more paths than are remembered
+        case "many":
+            if (ImageGate.url(file("a".repeat(20000))) !== "")
+                return;
+            ImageGate.answersChanged.connect(() => {
+                if (ImageGate.waiting.size === 0 && Object.keys(ImageGate.answers).length <= 500) {
+                    console.log("GATETEST []");
+                    Qt.quit();
+                }
+            });
+            for (let i = 0; i < 600; i++)
+                ImageGate.url(file("no-" + i));
+            return;
         case "card-fifo": make(card, { image: file("fifo.png") }); break;
         case "toast-fifo": make(toast, { appIcon: t.dir + "/fifo.png" }); break;
         case "card-svg": make(card, { appIcon: t.dir + "/ref.svg" }); break;

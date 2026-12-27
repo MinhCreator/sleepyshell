@@ -120,7 +120,7 @@ def harness(tmp, files, env):
     (files / "ref.svg").write_bytes(svg(f'<image width="8" height="8" xlink:href="{files}/fifo.png"/>'))
     (files / "good #.png").write_bytes(png(8))
     cases = ("card-fifo", "toast-fifo", "card-svg", "card-traversal", "card-preview", "card-good", "tray-fifo",
-             "tray-file", "tray-good")
+             "tray-file", "tray-good", "many")
     for case in cases:
         try:
             # the timeout only fails the test: the harness reports on a signal

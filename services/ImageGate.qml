@@ -22,6 +22,9 @@ Singleton {
         const s = String(source ?? "");
         if (!s.startsWith("file:"))
             return s;
+        // longer than any path (PATH_MAX, each byte written as %XX): not worth keeping or asking about
+        if (s.length > 12300)
+            return "";
         const known = root.answers[s];
         if (known !== undefined)
             return known;
@@ -49,7 +52,9 @@ Singleton {
     function answer(line) {
         const [source, path] = JSON.parse(line);
         root.waiting.delete(source);
-        root.answers = Object.assign({}, root.answers, { [source]: LocalImage.fileUrl(path) });
+        // a sender can name a new path every time: start over rather than grow. What is still shown is asked again
+        const kept = Object.keys(root.answers).length < 500 ? root.answers : {};
+        root.answers = Object.assign({}, kept, { [source]: LocalImage.fileUrl(path) });
     }
 
     Process {
