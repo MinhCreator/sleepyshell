@@ -4,7 +4,7 @@ The first review (no completed review yet) reads the whole codebase; the weekly 
 review gets, chosen here in code with no API call:
 
 1. always: the full text of every changed file, README.md and SECURITY.md (the promises the checklist checks
-   against), the test kit's README when the kit changed, and the list of every path;
+   against), tests/README.md when a file under tests/ changed and the tree has it, and the list of every path;
 2. the whole group of a sensitive path that changed (.github/review/sensitive-paths: the socket with its
    window end and the settings parser, the lock files, ...);
 3. names in the changed lines that wire things through strings (settings keys, `sleepyshell:` events,

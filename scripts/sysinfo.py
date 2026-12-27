@@ -114,7 +114,7 @@ def displays():
         if "serial" in m:  # trusted when present, so a model name that looks like hex stays whole
             return desc[:-len(serial)].rstrip() if serial and desc.endswith(serial) else desc
         return re.sub(r"\s+(0x)?[0-9A-Fa-f]{6,}$", "", desc)
-    # the test kit's virtual monitors ("sleepytest…") are not the user's: left out, like in the Display tab
+    # virtual monitors named "sleepytest…" are for testing, not the user's: left out, like in the Display tab
     mons = [m for m in mons if not str(m.get("name", "")).startswith("sleepytest")]
     return [f"{label(m)}: {m['width']}x{m['height']} @ {round(m['refreshRate'])} Hz" for m in mons]
 

@@ -1,7 +1,6 @@
 # showoff
 
-A small tool for recording demos of sleepyshell. It is **not part of the shell**: the shell never loads it, the
-test kit never deploys it, and it only exists on the `dev` branch.
+A small tool for recording demos of sleepyshell. It is **not part of the shell**: the shell never loads it.
 
 - **Screen recorder** (SUPER + SHIFT + R): records the focused monitor with
   [gpu-screen-recorder](https://git.dec05eba.com/gpu-screen-recorder/about/), H.264 in MP4 at 60 fps, to

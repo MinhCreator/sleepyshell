@@ -2,14 +2,14 @@ pragma Singleton
 import QtQuick
 import Quickshell
 
-// Every command the laptop power features run, in one place, so the test kit can
-// replace them all with log lines (build_sandbox.py patches this file) and nothing outside the
-// shell is started by a test. Argument arrays only, never a shell string (except `custom`: the user's own command line).
+// Every command the laptop power features run, in one place, so a test can
+// replace them all with log lines and then starts nothing outside the
+// shell. Argument arrays only, never a shell string (except `custom`: the user's own command line).
 Singleton {
     id: root
 
     // the lid-switch inhibitor PowerPolicy holds for as long as the shell runs: logind then leaves the
-    // lid to the shell. `property`, not readonly: the tests swap it for a command that fails.
+    // lid to the shell. `property`, not readonly: a test can swap it for a command that fails.
     property var inhibitCommand: ["systemd-inhibit", "--what=handle-lid-switch", "--mode=block", "--who=sleepyshell", "--why=sleepyshell handles the lid itself", "sleep", "infinity"]
 
     // urgency: "low" | "normal" | "critical"

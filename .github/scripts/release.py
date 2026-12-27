@@ -3,7 +3,7 @@ release: the whole shell) and decides, by Semantic Versioning 2.0.0, whether to 
 Its verdict, the version and a short rationale for users open the release notes and the run summary.
 
 For the first release the model also reads the README and a block of facts computed from the tree (installer,
-test kit, CI checks, the known limitations), so it judges maturity from what the shell has, not from the size of
+tests/, CI checks, the known limitations), so it judges maturity from what the shell has, not from the size of
 the code. TASKS.md is read too when the tree has it (it is local-only, so on GitHub it never does).
 
     release.py --head SHA

@@ -271,7 +271,7 @@ def pick_preset(spec, mode):
 
 # The colour roles the shell's palette file (colors.json) carries, listed once here; the template
 # templates/quickshell/colors.json has the same names, and Theme.qml's roleMap reads a part of them
-# (tests/settings/palette-roles.test.sh checks the three agree). corner_radius is the one optional extra.
+# (keep the three in step). corner_radius is the one optional extra.
 PALETTE_ROLES = (
     "surface", "surface_container", "surface_container_high", "surface_container_highest",
     "on_surface", "on_surface_variant", "outline", "outline_variant",

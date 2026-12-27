@@ -7,13 +7,13 @@ import Quickshell
 //   app      value is a desktop entry id (the DesktopEntries list); launching runs the entry itself
 //   command  value is a shell command; `terminal` runs it in the terminal chosen in the Apps tab (DefaultApps.terminalShell)
 //   link     value is an address; the desktop opener (`openerProgram` below) opens it
-// Every launch ends in one of the two lines marked "launch" below, which the test kit's sandbox replaces with a log line.
+// Every launch ends in one of the two lines marked "launch" below, so a test can replace them with log lines.
 // A tool whose program is missing is greyed out in the control centre and in the editor with "Needs ..." (needs()); the first
 // word of a command is asked of Deps (Deps.want), like the editor named in programs.lua.
 Singleton {
     id: root
 
-    // the desktop's opener, which runs a link tool (Deps probes it; the test kit splits the literal)
+    // the desktop's opener, which runs a link tool (Deps probes it)
     readonly property string openerProgram: "xdg-open"
 
     // the terminal that runs a command tool with "Run in terminal": the Apps tab's choice
