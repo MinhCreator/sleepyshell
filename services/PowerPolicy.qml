@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 import qs.services
 
@@ -15,12 +16,13 @@ import qs.services
 //  - Lid: logind would suspend on its own, so the shell holds a handle-lid-switch inhibitor
 //    (PowerActions.inhibitCommand) and does what lidAc / lidBat says when Hyprland reports the lid
 //    (`switch:on:Lid Switch` bound to the custom event "sleepyshell:lid:closed", shell.qml hands it to
-//    lid()). If the inhibitor cannot be taken, logind stays in charge: lid() then does nothing
+//    lid()). Without such a bind the shell never hears of the lid, so it takes no inhibitor and logind stays in
+//    charge (Battery.lidControl says "unbound"). If the inhibitor cannot be taken, logind stays in charge: lid() then does nothing
 //    (or both would act) and Battery.lidControl says "logind", which the Power tab shows.
 QtObject {
     id: root
 
-    // "off" | "starting" | "active" | "failed"
+    // "off" | "unbound" | "starting" | "active" | "failed"
     property string inhibitor: "off"
     // the source the last set was applied for ("ac" | "battery" | "")
     property string applied: ""
@@ -36,6 +38,7 @@ QtObject {
         root.applied = root.sourceWatch;
     }
     Component.onCompleted: {
+        root.askLid();
         if (root.sourceWatch !== "") {
             root.applySource(false);
             root.applied = root.sourceWatch;
@@ -92,19 +95,55 @@ QtObject {
             PowerActions.lockSession();
     }
 
+    // Is the lid bound? Asked when a battery is there and again when Hyprland has read its config again; the old answer
+    // counts until the new one is there.
+    property bool lidBound: false
+    property bool askAgain: false
+    readonly property bool laptop: Battery.present
+    onLaptopChanged: root.askLid()
+    function askLid() {
+        // the first change can come before the check below exists: onCompleted asks then
+        if (!root.laptop || !root.bindCheck)
+            return;
+        if (root.bindCheck.running)
+            root.askAgain = true;
+        else
+            root.bindCheck.running = true;
+    }
+    readonly property Process bindCheck: Process {
+        command: PowerActions.lidBoundCommand
+        onExited: code => {
+            root.lidBound = code === 0;
+            if (!root.lidBound)
+                root.inhibitor = root.laptop ? "unbound" : "off";
+            if (root.askAgain) {
+                root.askAgain = false;
+                Qt.callLater(root.askLid);
+            }
+        }
+    }
+    readonly property Connections configRead: Connections {
+        target: Hyprland
+        function onRawEvent(e) {
+            if (e.name === "configreloaded")
+                root.askLid();
+        }
+    }
+
     // the inhibitor lives as long as the process does; it is taken only on a machine with a battery
     // (a laptop), so a desktop never holds a lid inhibitor
     readonly property Process hold: Process {
         command: PowerActions.inhibitCommand
-        running: Battery.present
+        stdinEnabled: true
+        running: root.laptop && root.lidBound
         onRunningChanged: {
             if (running) {
                 root.inhibitor = "starting";
-                settle.restart();
+                root.settle.restart();
             } else {
-                // gone while wanted: refused or killed, logind decides again; gone because the battery went: off
-                settle.stop();
-                root.inhibitor = Battery.present ? "failed" : "off";
+                // gone while wanted: refused or killed, logind decides again; gone because the battery or the bind went
+                root.settle.stop();
+                root.inhibitor = !root.laptop ? "off" : root.lidBound ? "failed" : "unbound";
             }
         }
     }
@@ -116,6 +155,6 @@ QtObject {
             root.inhibitor = "active"
     }
 
-    readonly property string control: root.inhibitor === "active" ? "shell" : root.inhibitor === "failed" ? "logind" : ""
+    readonly property string control: root.inhibitor === "active" ? "shell" : root.inhibitor === "failed" ? "logind" : root.inhibitor === "unbound" ? "unbound" : ""
     onControlChanged: Battery.lidControl = root.control
 }

@@ -14,6 +14,7 @@ is an SVG that refers to nothing outside itself and does not ask for more drawin
 hundred bytes of <use> inside <use> kept Qt busy for minutes). The size in pixels is left to Qt, which refuses to decode
 more than 256 MB.
 """
+import base64
 import hashlib
 import json
 import os
@@ -39,6 +40,8 @@ MAX_MEMORY = 1024 * 1024 * 1024   # for the whole helper
 URL = re.compile(r"url\(\s*(?:[\"']\s*)?#([^\"')]*)", re.I)
 # what a reference costs beside the elements it draws again: each of these gets a picture of its own first
 EXTRA = {"filter": 2500, "mask": 200, "pattern": 200}
+# a picture written inside the file, in the one form Qt and this read the same way
+INLINE = re.compile(r"data:image/(?:png|jpeg);base64,([A-Za-z0-9+/=\s]*)")
 
 
 class Work:
@@ -118,6 +121,16 @@ class Work:
         return cost(0)
 
 
+def inline_picture(value):
+    """Is this reference a PNG or JPEG inside the file? Qt goes by the bytes, not by the type written before them: an SVG
+    there is drawn as one, with references of its own."""
+    found = INLINE.fullmatch(value)
+    if not found:
+        return False
+    data = base64.b64decode("".join(found[1].split()), validate=True)    # a bad one raises a ValueError
+    return data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff"))
+
+
 def svg_is_safe(data):
     """An SVG with no reference to another file (Qt loads what <image> and href name while it draws) and a bounded
     amount of drawing."""
@@ -132,7 +145,7 @@ def svg_is_safe(data):
         for key, value in attrs.items():
             if key.rsplit(" ", 1)[-1] != "href" or tag == "a" or value.startswith("#"):
                 continue
-            if not value.startswith(("data:image/png;", "data:image/jpeg;")):
+            if not inline_picture(value):
                 raise ValueError("outside reference")
         if tag in ("image", "feImage") and not any(k.rsplit(" ", 1)[-1] == "href" for k in attrs):
             raise ValueError("an image with no reference this reads")
@@ -159,6 +172,10 @@ def svg_is_safe(data):
         if is_parameter or value is None:
             raise ValueError("entity")
 
+    # <?xml-stylesheet href="..."?> names a file, and Qt opens it; pictures need none of these lines
+    def instruction(_target, _data):
+        raise ValueError("a processing instruction")
+
     # another reader could take another alphabet for this file's bytes, and see other elements in them
     def declared(_version, encoding, _standalone):
         if encoding and encoding.lower() not in ("utf-8", "utf8", "utf-16", "us-ascii", "ascii", "iso-8859-1", "windows-1252"):
@@ -171,6 +188,7 @@ def svg_is_safe(data):
     parser.CharacterDataHandler = text
     parser.EntityDeclHandler = entity
     parser.XmlDeclHandler = declared
+    parser.ProcessingInstructionHandler = instruction
     try:
         parser.Parse(data, True)
         return seen_root == ["svg"] and work.total() <= MAX_WORK

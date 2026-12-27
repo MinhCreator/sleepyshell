@@ -9,8 +9,11 @@ Singleton {
     id: root
 
     // the lid-switch inhibitor PowerPolicy holds for as long as the shell runs: logind then leaves the
-    // lid to the shell. `property`, not readonly: a test can swap it for a command that fails.
-    property var inhibitCommand: ["systemd-inhibit", "--what=handle-lid-switch", "--mode=block", "--who=sleepyshell", "--why=sleepyshell handles the lid itself", "sleep", "infinity"]
+    // lid to the shell. `cat` ends when the shell does, also when it crashed: its input closes then. `property`, not readonly: a test can swap it for a command that fails.
+    property var inhibitCommand: ["systemd-inhibit", "--what=handle-lid-switch", "--mode=block", "--who=sleepyshell", "--why=sleepyshell handles the lid itself", "cat"]
+
+    // does Hyprland tell the shell that the lid closes? (exit 0: yes)
+    readonly property var lidBoundCommand: ["timeout", "20", "python3", "-I", Quickshell.shellPath("scripts/hyprconf.py"), "has-switch", "sleepyshell:lid:closed"]
 
     // urgency: "low" | "normal" | "critical"
     function notify(urgency, title, body) {

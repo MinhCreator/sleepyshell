@@ -79,7 +79,7 @@ Singleton {
     readonly property int cycles: root.sim ? (root.sim.cycles ?? -1) : -1
 
     // who handles the lid: "shell" (PowerPolicy holds the inhibitor), "logind" (it could not, logind
-    // decides), "" unknown. Set by PowerPolicy in the bar and mirrored to the settings window by SettingsServer.
+    // decides), "unbound" (no Hyprland bind tells the shell of the lid, so logind decides), "" unknown. Set by PowerPolicy in the bar and mirrored to the settings window by SettingsServer.
     property string lidControl: ""
 
     readonly property string statusText: !root.present ? "No battery" : root.status === "charging" ? "Charging" : root.status === "full" ? "Fully charged" : root.status === "discharging" ? "Discharging" : (root.onBattery ? "On battery" : "Plugged in")

@@ -24,7 +24,7 @@ import qs.services
 //                   {type: "close"}   toggle while the window is up: it closes (asking about unapplied changes first)
 //                   {type: "show"}    toggle while it is up but hidden: it shows again
 //                   {type: "tab", name: "power"}   open this tab (the battery widget); sent after "show"
-//                   {type: "power", lidControl: "shell"|"logind"|""}   who handles the lid switch (sent on connect and on change)
+//                   {type: "power", lidControl: "shell"|"logind"|"unbound"|""}   who handles the lid switch (sent on connect and on change)
 QtObject {
     id: root
     readonly property string name: "settings"
