@@ -9,6 +9,7 @@ const maxBody = 2000;
 const maxName = 100;
 const maxAction = 60;
 const maxActions = 6;
+const maxMenu = 200;
 
 // C0 and C1 controls (not tab or line feed) and the bidirectional embeddings and overrides, which can print
 // letters in another order than they were written. Right-to-left writing needs none of them: its direction
@@ -49,6 +50,11 @@ function name(s) {
 
 function action(s) {
     return line(s, maxAction);
+}
+
+// an entry of a tray app's menu
+function menu(s) {
+    return line(s, maxMenu);
 }
 
 // apps send <b>/<i>/<u> even unasked (Hyprshot's saved path); dropped, not rendered

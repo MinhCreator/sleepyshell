@@ -12,6 +12,8 @@ TestCase {
         compare(NotifText.name(long).length, 100);
         compare(NotifText.action(long).length, 60);
         compare(NotifText.body(long).length, 2000);
+        compare(NotifText.menu(long).length, 200);
+        compare(NotifText.menu("Quit\n\u202enow"), "Quit now");
         // not cut inside a character
         compare(NotifText.action("x".repeat(59) + "\ud83d\ude00"), "x".repeat(59));
     }

@@ -389,6 +389,8 @@ def config(s):
     if shutil.which("flock"):
         lock = ('if [ -O "${XDG_RUNTIME_DIR:-}" ] && [ -d "${XDG_RUNTIME_DIR}" ]; then '
                 f'flock -o -n -E 75 "${{XDG_RUNTIME_DIR}}/sleepylock.lock" {lock}; else {lock}; fi')
+    # a lock that does not start says so, as the shell's launcher does: the bar may not run. 75: the other one has it.
+    lock += ' || [ $? -eq 75 ] || notify-send -u critical -a Sleepylock "The lock screen did not start"'
     # hypridle run by systemd (hypridle.service) runs lock_cmd inside the unit's cgroup, and the restart after a change
     # of power source (below, from the bar's PowerPolicy) stops everything in it: the lock screen died and left the
     # session locked with nothing to unlock it. The lock gets a scope of its own first. INVOCATION_ID is set only inside

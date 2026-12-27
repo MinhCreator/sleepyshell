@@ -10,12 +10,14 @@ passes is copied into a folder only this user can reach. The shell loads the cop
 for something else after the check.
 
 Passes: a regular file of at most MAX_BYTES that starts as a PNG, JPEG, GIF, WebP, BMP, ICO, XPM or AVIF, or
-is an SVG that refers to nothing outside itself. The size in pixels is left to Qt, which refuses to decode
+is an SVG that refers to nothing outside itself and does not ask for more drawing work than MAX_WORK (a few
+hundred bytes of <use> inside <use> kept Qt busy for minutes). The size in pixels is left to Qt, which refuses to decode
 more than 256 MB.
 """
 import hashlib
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -25,13 +27,89 @@ from xml.parsers import expat
 
 MAX_BYTES = 64 * 1024 * 1024      # a lossless screenshot of two 4K screens of noise stays under this
 MAX_SVG = 4 * 1024 * 1024         # drawn, not decoded: its cost grows with its text
+MAX_WORK = 50_000                 # about one per element drawn; Qt takes some 25 ms for this many
 CACHE_BYTES = 256 * 1024 * 1024   # the folder is in memory (XDG_RUNTIME_DIR): the oldest copies go
 CACHE_FILES = 200
 
 
-def svg_is_closed(data):
-    """An SVG with no reference to another file: Qt loads what <image> and href name while it draws."""
+URL = re.compile(r"url\(\s*[\"']?\s*#([^\"')]*)", re.I)
+# what a reference costs beside the elements it draws again: each of these gets a picture of its own first
+EXTRA = {"filter": 2500, "mask": 200, "pattern": 200}
+
+
+class Work:
+    """How much an SVG draws once its references are followed: <use>, patterns, masks and markers draw their target again,
+    and a target can hold references itself, so a small file can ask for billions of elements."""
+
+    def __init__(self):
+        self.parts = [[0, []]]     # own cost, and (name, times) for each reference
+        self.named = {}            # id -> the parts that carry it
+        self.kinds = {}            # id -> the tags that carry it
+        self.open = [0]            # the part each open element counts for
+        self.sheet = []            # the text of <style> elements
+
+    def start(self, tag, attrs):
+        plain = {k.rsplit(" ", 1)[-1]: v for k, v in attrs.items()}
+        name = plain.get("id")
+        at = self.open[-1]
+        if name is not None:
+            self.parts.append([0, []])
+            self.parts[at][1].append((len(self.parts) - 1, 1))
+            at = len(self.parts) - 1
+            self.named.setdefault(name.strip(), []).append(at)
+            self.kinds.setdefault(name.strip(), set()).add(tag)
+        self.open.append(at)
+        # a long path or text is work as well
+        self.parts[at][0] += 1 + sum(map(len, plain.values())) // 50
+        # one marker is drawn at each point of the line
+        points = 1 + len(plain.get("d", "") + plain.get("points", "")) // 2
+        for key, value in plain.items():
+            if key == "href" and value.startswith("#"):
+                self.parts[at][1].append((value[1:].strip(), 1))
+            if "\\" in value and key == "style":
+                raise ValueError("an escape in a style can hide a reference")
+            times = points if "marker" in key or "marker" in value else 1
+            self.parts[at][1] += [(target.strip(), times) for target in URL.findall(value)]
+
+    def end(self):
+        self.open.pop()
+
+    def total(self):
+        sheet = "".join(self.sheet)
+        # a style sheet can hang a reference on any element: only colours may come from there
+        if "\\" in sheet or any(not self.kinds.get(t.strip(), set()) <= {"linearGradient", "radialGradient"}
+                                for t in URL.findall(sheet)):
+            raise ValueError("a style sheet that refers to more than a gradient")
+        done, busy = {}, set()
+
+        def cost(part):
+            if part in done:
+                return done[part]
+            if part in busy or len(busy) > 200:
+                raise ValueError("references in a circle, or too deep")
+            busy.add(part)
+            own, refs = self.parts[part]
+            for target, times in refs:
+                if isinstance(target, int):
+                    own += cost(target)
+                    continue
+                extra = max((EXTRA.get(k, 0) for k in self.kinds.get(target, ())), default=0)
+                own += times * (extra + sum(cost(p) for p in self.named.get(target, ())))
+                if own > MAX_WORK:
+                    raise ValueError("too much to draw")
+            busy.discard(part)
+            done[part] = own
+            return own
+
+        return cost(0)
+
+
+def svg_is_safe(data):
+    """An SVG with no reference to another file (Qt loads what <image> and href name while it draws) and a bounded
+    amount of drawing."""
     seen_root = []
+    work = Work()
+    in_style = []
 
     def start(name, attrs):
         tag = name.rsplit(" ", 1)[-1]
@@ -44,6 +122,22 @@ def svg_is_closed(data):
                 raise ValueError("outside reference")
         if tag in ("image", "feImage") and not any(k.rsplit(" ", 1)[-1] == "href" for k in attrs):
             raise ValueError("an image with no reference this reads")
+        # a font inside the file goes through a font reader of its own; pictures and icons have outlines instead
+        if tag in ("font", "font-face"):
+            raise ValueError("a font of its own")
+        work.start(tag, attrs)
+        if tag == "style":
+            in_style.append(tag)
+
+    def end(name):
+        work.end()
+        if name.rsplit(" ", 1)[-1] == "style":
+            in_style.pop()
+
+    def text(chars):
+        if in_style:
+            work.sheet.append(chars)
+        work.parts[work.open[-1]][0] += len(chars.strip()) // 50
 
     # drawing programs declare their own short names (expat expands them, so what they hold is checked too);
     # one that stands for a file, or that builds other declarations, is not read
@@ -52,13 +146,16 @@ def svg_is_closed(data):
             raise ValueError("entity")
 
     parser = expat.ParserCreate(namespace_separator=" ")
+    parser.buffer_text = True
     parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    parser.CharacterDataHandler = text
     parser.EntityDeclHandler = entity
     try:
         parser.Parse(data, True)
+        return seen_root == ["svg"] and work.total() <= MAX_WORK
     except (expat.ExpatError, ValueError, LookupError):
         return False
-    return seen_root == ["svg"]
 
 
 def kind(data):
@@ -88,7 +185,7 @@ def kind(data):
             return None
         if not unzip.eof or unzip.unused_data:
             return None
-    if len(text) <= MAX_SVG and svg_is_closed(text):
+    if len(text) <= MAX_SVG and svg_is_safe(text):
         return ext
     return None
 
