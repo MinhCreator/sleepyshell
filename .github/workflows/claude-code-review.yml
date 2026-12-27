@@ -52,6 +52,29 @@ jobs:
           # See https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md
           # or https://code.claude.com/docs/en/cli-reference for available options
 
+      # The action hides Claude's output, so a refused token and a used-up limit both read "is_error: true". A run
+      # that cost nothing never reached the model: its result is the error itself, with no text from the pull request.
+      - name: Say why Claude did not answer
+        if: ${{ failure() && steps.claude-review.outcome == 'failure' }}
+        run: |
+          python3 -I - "$RUNNER_TEMP/claude-execution-output.json" <<'EOF'
+          import json, re, sys
+          try:
+              with open(sys.argv[1]) as f:
+                  results = [m for m in json.load(f) if m.get("type") == "result"]
+          except (OSError, ValueError):
+              results = []
+          if not results:
+              print("No result was written: see the log of the review step.")
+          elif results[-1].get("total_cost_usd") != 0:
+              print("Claude answered before it failed, so its text is not printed.")
+          else:
+              # one line behind a prefix, so nothing in it is read as a workflow command; GitHub masks the secret
+              # itself, and this also covers another token
+              why = json.dumps([results[-1].get(k) for k in ("subtype", "api_error_status", "result", "errors")])
+              print("Reason: " + re.sub(r"sk-ant-[A-Za-z0-9_-]+|Bearer [A-Za-z0-9._~+/=-]+", "[token]", why)[:600])
+          EOF
+
       # A run can end green without having reviewed anything, so look for what it left on the pull request.
       - name: Check that a review was posted
         env:
