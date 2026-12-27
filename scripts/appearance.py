@@ -281,12 +281,11 @@ def cmd_fonts(_a):
 
 def write_atomic_text(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
-    real = theme.write_target(path)  # through a link, so the link stays; refuses a link that leads nowhere
-    fd, tmp = tempfile.mkstemp(dir=real.parent, prefix="." + real.name + ".")
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".")
     try:
         with os.fdopen(fd, "w") as f:
             f.write(text)
-        os.replace(tmp, real)
+        os.replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -341,16 +340,10 @@ def cmd_apply(a):
         else:
             use = base
             if s.get("folderColours") is True:
-                try:
-                    if write_overlay(base):
-                        did.append(f"{OVERLAY} (index.theme)")
-                    use = OVERLAY
-                except OSError as e:
-                    # the icon theme is left as it is, not switched to one without the folder colours
-                    errors.append(f"cannot write the folder icon theme: {e}")
-                    use = ""
-            if use:
-                gset("icon-theme", use, did, errors)
+                if write_overlay(base):
+                    did.append(f"{OVERLAY} (index.theme)")
+                use = OVERLAY
+            gset("icon-theme", use, did, errors)
     # font
     if keys & {"gtkFont", "gtkFontSize"}:
         cur, cur_size = split_font(gget("font-name"))
