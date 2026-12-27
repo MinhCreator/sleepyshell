@@ -73,6 +73,11 @@ BINDS = [
      "the Caps Lock indicator (the key still reaches the app)"),
     (["SUPER"], "L", 'hl.bind("SUPER + L", hl.dsp.exec_cmd("qs -n -p ~/.config/quickshell/sleepyshell/sleepylock.qml"), { locked = true })',
      "the lock screen"),
+    # the Bar takes the lid over from logind only when the first of these is there (services/PowerPolicy.qml)
+    ([], "switch:on:Lid Switch", 'hl.bind("switch:on:Lid Switch", hl.dsp.event("sleepyshell:lid:closed"), { locked = true })',
+     "closing a laptop's lid (what it does is in Sleepysettings, Power tab)"),
+    ([], "switch:off:Lid Switch", 'hl.bind("switch:off:Lid Switch", hl.dsp.event("sleepyshell:lid:open"), { locked = true })',
+     "opening a laptop's lid"),
 ]
 # with the Screenshots part: Print takes a screenshot of an area (the shell previews Hyprshot's notifications)
 SCREENSHOT_BIND = ([], "Print", 'hl.bind("Print", hl.dsp.exec_cmd("hyprshot -m region"))', "a screenshot of an area (Hyprshot)")

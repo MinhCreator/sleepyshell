@@ -29,6 +29,9 @@ TabPage {
     note: "Apply saves; the shell applies the set of the current power source"
 
     readonly property bool bat: Battery.present
+    // why the lid choice does nothing now ("" when it works)
+    readonly property string lidError: Battery.lidControl === "logind" ? "The shell could not take over the lid switch; logind decides what the lid does."
+        : Battery.lidControl === "unbound" ? "Hyprland doesn't tell the shell when the lid closes, so the system decides what the lid does. Run install.sh again to add the lines for it, or copy them from the README." : ""
     readonly property int lowPct: Settings.get("lowBatteryPct")
     readonly property int critPct: Settings.get("criticalPct")
 
@@ -160,7 +163,7 @@ TabPage {
                         label: "When lid closes"
                         key: "lidAc"
                         info: "What closing the lid does while plugged in. The shell takes over the lid switch from logind, so this replaces its setting."
-                        error: Battery.lidControl === "logind" ? "The shell could not take over the lid switch; logind decides what the lid does." : ""
+                        error: tab.lidError
                         tags: "laptop sleep suspend hibernate lock (plugged in)"
                         options: tab.lidOptions
                         custom: tab.commandSpec("the moment the lid closes", "")
@@ -183,7 +186,7 @@ TabPage {
                         label: "When lid closes"
                         key: "lidBat"
                         info: "What closing the lid does on battery."
-                        error: Battery.lidControl === "logind" ? "The shell could not take over the lid switch; logind decides what the lid does." : ""
+                        error: tab.lidError
                         tags: "laptop sleep suspend hibernate lock (on battery)"
                         options: tab.lidOptions
                         custom: tab.commandSpec("the moment the lid closes", "")

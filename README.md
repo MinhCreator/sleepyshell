@@ -394,6 +394,9 @@ hl.bind("Caps_Lock", hl.dsp.event("sleepyshell:capslock"), { non_consuming = tru
 hl.bind(mainMod .. " + L", hl.dsp.exec_cmd("qs -n -p ~/.config/quickshell/sleepyshell/sleepylock.qml"), { locked = true })
 -- Keybinds window (Sleepysettings, Keybinds tab, Shell shortcuts can set this one for you)
 hl.bind(mainMod .. " + slash", hl.dsp.event("sleepyshell:keybinds"))
+-- a laptop's lid: without the first line the shell leaves the lid to logind
+hl.bind("switch:on:Lid Switch", hl.dsp.event("sleepyshell:lid:closed"), { locked = true })
+hl.bind("switch:off:Lid Switch", hl.dsp.event("sleepyshell:lid:open"), { locked = true })
 ```
 
 `sleepyshell:toggle:<name>` opens any popup: `clock`, `audio`, `network`, `privacy`, `wallpaper`, `sysinfo`,

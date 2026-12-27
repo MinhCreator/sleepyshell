@@ -7,6 +7,9 @@
                                         modules.programs returns (terminal, browser, editor, ...) and the
                                         workspace rules (as in discover); read-only, for the Apps tab
 
+  hyprconf.py has-switch EVENT [--root PATH]
+                                        prints nothing; exit 0 when a switch bind (the lid) sends the custom event EVENT, else 1
+
   hyprconf.py set-programs [--root PATH] [--dry-run] KEY=VALUE...
                                         {"ok", "changed", "file", "changes", "skipped", "shown", "backup", "message"}: set the string
                                         entries terminal, browser, editor or fileManager of modules/programs.lua that already exist (the
@@ -1183,6 +1186,8 @@ def conf_action(disp, arg, mouse):
         return "Focus monitor " + a
     if d == "submap":
         return "Submap " + a
+    if d == "event":
+        return "Event " + a
     if d in CONF_DISPATCH:
         return CONF_DISPATCH[d] + (" " + a if a and d in ("fullscreen", "cyclenext") else "")
     raise Unresolved("unsupported dispatcher " + d)
@@ -2253,11 +2258,20 @@ def parse_binds(file_arg, resolve_root=None):
 
 
 
+def has_switch(event, root_arg=None):
+    """Does a switch bind of the config send this custom event? One that could not be read counts as no."""
+    return any(b["key"].lower().startswith("switch:") and b["action"] == "Event " + event
+               for b in discover(root_arg)["binds"])
+
+
 def main():
     ap = argparse.ArgumentParser(description="Find what a Hyprland config loads and binds.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     dp = sub.add_parser("discover", help="print the config's files, binds, workspace rules and monitors as JSON")
     dp.add_argument("--root", help="config folder or main file (default ~/.config/hypr)")
+    hs = sub.add_parser("has-switch", help="exit 0 when a switch bind sends the custom event EVENT (read-only)")
+    hs.add_argument("event", help="the event, such as sleepyshell:lid:closed")
+    hs.add_argument("--root", help="config folder or main file (default ~/.config/hypr)")
     ap2 = sub.add_parser("add-require", help="add the line that makes the config load FILE (a backup of the main file is kept)")
     ap2.add_argument("file", help="the file the config should load")
     ap2.add_argument("--root", help="config folder or main file (default ~/.config/hypr)")
@@ -2282,6 +2296,8 @@ def main():
     wp.add_argument("path", help="the keybinds file (absolute)")
     wp.add_argument("--confirmed", default="", metavar="SHA256", help="the hash of the change the user saw and accepted")
     args = ap.parse_args()
+    if args.cmd == "has-switch":
+        return 0 if has_switch(args.event, args.root) else 1
     if args.cmd == "write-binds":
         result, code = write_binds(args.path, args.confirmed, sys.stdin.read())
         json.dump(result, sys.stdout, ensure_ascii=False)
