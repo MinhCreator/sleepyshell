@@ -2,6 +2,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "Lua.js" as Lua
 
 // Night light (it took the control-centre slot of the Notifications tile once
 // notifications moved to the right island). A warm screen shader, $XDG_CONFIG_HOME/hypr/shaders/nightlight.frag,
@@ -32,7 +33,7 @@ Singleton {
     readonly property string line: {
         const home = Quickshell.env("HOME");
         const p = root.shaderPath;
-        const at = p.startsWith(home + "/") ? 'os.getenv("HOME") .. ' + JSON.stringify(p.slice(home.length)) : JSON.stringify(p);
+        const at = p.startsWith(home + "/") ? 'os.getenv("HOME") .. ' + Lua.str(p.slice(home.length)) : Lua.str(p);
         return "hl.config({ decoration = { screen_shader = " + at + " } })";
     }
 
