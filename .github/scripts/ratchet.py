@@ -1,20 +1,29 @@
 #!/usr/bin/env python3
-"""ratchet.py: the linter findings of the QML files may only go down.
+"""ratchet.py: the linter findings of the QML and shell files may only go down.
 
-    ratchet.py            check every tracked .qml and .py file as it is on disk
+    ratchet.py            check every tracked .qml, .py and shell file as it is on disk
     ratchet.py --staged   check only the staged files, as staged (the pre-commit hook)
     ratchet.py --shrink   lower the counts in .github/ratchet.txt after findings were fixed
 
 .github/ratchet.txt holds the old findings, one "count category file" per line. More findings than that fail, and so
-does a syntax error in a .qml or .py file. --shrink never raises a count; --staged also refuses a list whose total for
-a category went up. After "git mv", run --shrink and stage the list: it moves the file's counts to the new name.
+does a syntax error in a .qml, .py or shell file. --shrink never raises a count; --staged also refuses a list whose
+total for a category went up. After "git mv", run --shrink and stage the list: it moves the file's counts to the new
+name.
 The category "import" is left out: qmllint cannot resolve Quickshell's "qs" modules.
+
+Shell files are *.sh and files with a sh, bash or dash shebang, checked by shellcheck; the category is its code. Each
+file goes to shellcheck alone, on stdin, so no run follows "source" and both modes count the same; that is why SC1091
+("not following") is left out. Severity is "style", the lowest: old findings cost nothing and no new one slips by.
+The list's "shellcheck" line says the old shell findings are in it. Only the --shrink that adds that line adds counts.
 """
-import collections, json, os, pathlib, subprocess, sys, tempfile
+import collections, json, os, pathlib, re, shutil, subprocess, sys, tempfile
 
 LIST = ".github/ratchet.txt"
 QMLLINT = os.environ.get("QMLLINT", "/usr/lib/qt6/bin/qmllint")  # /usr/bin/qmllint can be Qt 5's
-IGNORED = {"import"}
+SHELLCHECK = os.environ.get("SHELLCHECK", "shellcheck")
+SHEBANG = re.compile(rb"#![ \t]*(\S*/env[ \t]+(-S[ \t]+)?)?(\S*/)?(ba|da)?sh(\s|$)")
+MARK = "# shellcheck counted\n"
+IGNORED = {"import", "SC1091"}
 
 
 def git(*args):
@@ -32,6 +41,7 @@ def parse(text):
 
 def write(counts):
     head = "# Old linter findings, held by .github/scripts/ratchet.py. Counts only go down: fix, then run it with --shrink.\n"
+    head += MARK
     rows = [f"{n} {category} {name}\n" for (name, category), n in sorted(counts.items()) if n > 0]
     pathlib.Path(LIST).write_text(head + "".join(rows))
 
@@ -75,6 +85,44 @@ def lint(files, root):
     return counts, where, broken
 
 
+def is_shell(path):
+    if path.is_symlink() or not path.is_file():
+        return False
+    if path.suffix == ".sh":
+        return True
+    with path.open("rb") as f:
+        return bool(SHEBANG.match(f.readline(200)))
+
+
+def lint_shell(files, root):
+    """The same three results as lint(), for shell files."""
+    counts, where, broken = collections.Counter(), collections.defaultdict(list), []
+    env = {k: v for k, v in os.environ.items() if k != "SHELLCHECK_OPTS"}  # like ~/.shellcheckrc, it moves counts
+    for name in files:
+        source = (pathlib.Path(root) / name).read_bytes()
+        # bash too: a "disable" comment can hide shellcheck's own parse error
+        parse_run = subprocess.run(["bash", "-O", "extglob", "-n"], input=source, capture_output=True)
+        if parse_run.returncode:
+            broken.append(f"{name}: {parse_run.stderr.decode(errors='replace').strip()}")
+        run = subprocess.run([SHELLCHECK, "--norc", "--severity=style", "--format=json1", "-"],
+                             input=source, capture_output=True, env=env)
+        try:
+            if run.returncode not in (0, 1):  # 1 means findings
+                raise ValueError
+            comments = json.loads(run.stdout)["comments"]
+            found = [(f"SC{c['code']}", f"{name}:{c['line']}: {c['message']}") for c in comments]
+        except (ValueError, KeyError, TypeError):
+            sys.exit(f"ratchet: shellcheck gave no usable answer for {name}:\n"
+                     + run.stderr.decode(errors="replace").strip()[:2000])
+        for category, line in found:
+            if category in ("SC1072", "SC1073"):  # it could not parse the file
+                broken.append(line)
+            elif category not in IGNORED:
+                counts[name, category] += 1
+                where[name, category].append(line)
+    return counts, where, broken
+
+
 def python_errors(files, root):
     bad = []
     for name in files:
@@ -96,20 +144,28 @@ def main():
         files = [f for f in git("ls-files", "-z").split("\0") if f and os.path.isfile(f)]
     qml = [f for f in files if f.endswith(".qml")]
     py = [f for f in files if f.endswith(".py")]
-    if not qml and not py and LIST not in files:
-        return 0
-    if qml and not os.access(QMLLINT, os.X_OK):
-        sys.exit(f"ratchet: {QMLLINT} is missing (package qt6-declarative); set QMLLINT to its path")
 
     with tempfile.TemporaryDirectory(prefix="ratchet-") as tmp:
         root = "."
         if staged:
             git("checkout-index", "--all", f"--prefix={tmp}/")
             root = tmp
+        sh = [f for f in files if is_shell(pathlib.Path(root) / f)]
+        if not qml and not py and not sh and LIST not in files:
+            return 0
+        if qml and not os.access(QMLLINT, os.X_OK):
+            sys.exit(f"ratchet: {QMLLINT} is missing (package qt6-declarative); set QMLLINT to its path")
+        if sh and not shutil.which(SHELLCHECK):
+            sys.exit("ratchet: shellcheck is not installed, and there are shell files to check. Install the package "
+                     "\"shellcheck\", or set SHELLCHECK to its path.")
         counts, where, errors = lint(qml, root)
-        errors += python_errors(py, root)
+        sh_counts, sh_where, sh_errors = lint_shell(sh, root)
+        counts.update(sh_counts)
+        where.update(sh_where)
+        errors += python_errors(py, root) + sh_errors
         held = pathlib.Path(root) / LIST
-        old = parse(held.read_text()) if held.exists() else None
+        text = held.read_text() if held.exists() else None
+        old = None if text is None else parse(text)
 
     if mode == "--shrink":
         if errors:
@@ -119,7 +175,10 @@ def main():
             moved = collections.Counter()
             for (name, category), n in old.items():
                 moved[now.get(name, name), category] += n
-            counts = {k: min(n, counts[k]) for k, n in moved.items()}
+            kept = {k: min(n, counts[k]) for k, n in moved.items()}
+            if MARK not in text:  # once: take in the old shell findings
+                kept.update({k: n for k, n in sh_counts.items() if k not in kept})
+            counts = kept
         write(counts)
         print(f"ratchet: {LIST} written")
         return 0
@@ -129,11 +188,15 @@ def main():
     if staged and LIST in files:
         before = subprocess.run(["git", "show", f"HEAD:{LIST}"], capture_output=True, text=True)
         if before.returncode == 0:
+            first = MARK in text and MARK not in before.stdout  # the old shell findings come in, once
+            if MARK in before.stdout and MARK not in text:
+                errors.append(f"{LIST}: the line \"{MARK.strip()}\" is gone")
             was, now = collections.Counter(), collections.Counter()
             for counter, source in ((was, parse(before.stdout)), (now, old)):
                 for (_, category), n in source.items():
                     counter[category] += n
-            errors += [f"{LIST}: {c} went up from {was[c]} to {n}" for c, n in sorted(now.items()) if n > was[c]]
+            errors += [f"{LIST}: {c} went up from {was[c]} to {n}" for c, n in sorted(now.items())
+                       if n > was[c] and not (first and c.startswith("SC"))]
 
     if staged:
         listed = {name for name, _ in old}
@@ -150,7 +213,7 @@ def main():
     if errors:
         print("ratchet: new findings\n  " + "\n  ".join(errors), file=sys.stderr)
         return 1
-    print(f"ratchet: {len(qml)} QML and {len(py)} Python files, nothing new")
+    print(f"ratchet: {len(qml)} QML, {len(py)} Python and {len(sh)} shell files, nothing new")
     return 0
 
 

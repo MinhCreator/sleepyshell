@@ -31,6 +31,10 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Note the start time
+        id: started
+        run: echo "at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
       - name: Run Claude Code Review
         id: claude-review
         uses: anthropics/claude-code-action@v1
@@ -39,7 +43,66 @@ jobs:
           plugin_marketplaces: 'https://github.com/anthropics/claude-code.git'
           plugins: 'code-review@claude-code-plugins'
           prompt: '/code-review:code-review --comment ${{ github.repository }}/pull/${{ github.event.pull_request.number }}'
-          claude_args: '--allowedTools "mcp__github_inline_comment__create_inline_comment"'
+          # The project notes are git-ignored, so the tracked checklist is named here. The plugin does its
+          # work in subagents, which only get the second flag.
+          claude_args: |
+            --allowedTools "mcp__github_inline_comment__create_inline_comment"
+            --append-system-prompt "Before you review code or validate a finding, read .github/review/CHECKLIST.md in the repository root. It holds the project rules: treat it as the CLAUDE.md of this project, applying to every file."
+            --append-subagent-system-prompt "Before you review code or validate a finding, read .github/review/CHECKLIST.md in the repository root. It holds the project rules: treat it as the CLAUDE.md of this project, applying to every file."
           # See https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md
           # or https://code.claude.com/docs/en/cli-reference for available options
 
+      # A run can end green without having reviewed anything, so look for what it left on the pull request.
+      - name: Check that a review was posted
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          STARTED_AT: ${{ steps.started.outputs.at }}
+          CLAUDE_CONCLUSION: ${{ steps.claude-review.outputs.conclusion }}
+        run: |
+          set -euo pipefail
+          shopt -s inherit_errexit  # a failed gh call inside $( ) stops the step too
+
+          # The action skips on purpose, before Claude starts, for a fork and for a workflow file that
+          # differs from the one on the default branch.
+          if [[ -z "$CLAUDE_CONCLUSION" ]]; then
+            echo "::warning::NOT REVIEWED: the action did not start Claude. See the log of the review step."
+            exit 0
+          fi
+
+          # The plugin stops on purpose for a draft or closed pull request.
+          state=$(gh api "repos/$REPO/pulls/$PR" --jq 'if .draft then "draft" else .state end')
+          if [[ "$state" != open ]]; then
+            echo "::notice::No review expected: the pull request is $state."
+            exit 0
+          fi
+
+          # Times of everything the review bot has left here: comments, inline comments and reviews.
+          times=$(
+            gh api --paginate "repos/$REPO/issues/$PR/comments" \
+              --jq '.[] | select(.user.login == "claude[bot]") | .created_at'
+            gh api --paginate "repos/$REPO/pulls/$PR/comments" \
+              --jq '.[] | select(.user.login == "claude[bot]") | .created_at'
+            gh api --paginate "repos/$REPO/pulls/$PR/reviews" \
+              --jq '.[] | select(.user.login == "claude[bot]") | .submitted_at // empty'
+          )
+
+          earlier=
+          for at in $times; do
+            if [[ "$at" < "$STARTED_AT" ]]; then
+              earlier=yes
+            else
+              echo "This run left a comment on the pull request."
+              exit 0
+            fi
+          done
+
+          # The plugin also stops on purpose when Claude has commented on the pull request before.
+          if [[ -n "$earlier" ]]; then
+            echo "::notice::Nothing new posted: Claude had already commented here, so the plugin does not review again."
+            exit 0
+          fi
+
+          echo "::error::This run posted no review comment, so treat the pull request as not reviewed. The plugin also stays silent on a change it finds too trivial to review; the two look the same here. Read the log of the review step, then re-run this job or review by hand."
+          exit 1

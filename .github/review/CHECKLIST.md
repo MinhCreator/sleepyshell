@@ -1,7 +1,7 @@
 # Review checklist
 
-Read by the automated reviewers (every push and the weekly audit). The project's own notes are not in the
-repository, so the rules the reviewers need live here.
+Read by the automated reviewer of each pull request. The project's own notes are not in the repository, so
+the rules the reviewer needs live here.
 
 sleepyshell is a desktop shell for Hyprland built on Quickshell: QML and JavaScript for the bar, the
 settings app, the lock screen and the Keybinds window, plus Python and shell helpers in `scripts/`. It runs
@@ -59,14 +59,13 @@ without a check and a fallback are flagged.
 
 ### 5. Documentation that no longer matches the code
 
-Claims in `README.md`, `SECURITY.md` and the tests' README that the change makes untrue: features,
+Claims in `README.md` and `SECURITY.md` that the change makes untrue: features,
 settings, keybinds, dependencies, what is written where, what is validated, what is asked first.
 
 ## Severity
 
 - **serious**: an exploitable security problem (injection, unvalidated socket or IPC input that reaches a
-  command or a file write, a leaked secret), an ask-first breach, dev-only content on main. A serious
-  finding marks the commit with a red X and blocks the release.
+  command or a file write, a leaked secret), an ask-first breach, dev-only content on main.
 - **minor**: a real defect or risk that is not exploitable as it stands, a personal path, a docs claim
   that no longer holds.
 - **note**: worth knowing, no action strictly needed.
@@ -81,9 +80,9 @@ settings, keybinds, dependencies, what is written where, what is validated, what
 - **docs**: a claim in the docs that no longer holds.
 - **other**: any other real defect.
 
-Findings in security, ask-first and personal-path are filed only in a private draft security advisory;
-the others are published with the check run. When a finding could be security or another category, choose
-security. Keep the summary free of the details of security, ask-first and personal-path findings.
+When a finding could be security or another category, choose security. Comments and summaries on a pull
+request are public: for security, ask-first and personal-path findings, give the file, line and category
+there and keep the details private.
 
 Report only real findings, each with the file and line it sits on and a concrete fix. Do not report style,
 formatting or taste. When nothing is wrong, say so and return no findings.
