@@ -19,7 +19,8 @@
 is loaded, which of its keys are already bound, what the config already starts), the matugen config (whether it has a
 template that writes the shell's colors.json, every output path a theme run would rewrite), and the shell's settings file
 (the colours and keybinds paths). The module's text and the matugen lines are built here, so the installer shows exactly
-what it writes. Paths: the shell is this file's parent's parent; HOME and XDG_CONFIG_HOME as the session has them.
+what it writes. Paths: the shell is this file's parent's parent; HOME and XDG_CONFIG_HOME as the session has them (an empty or
+relative XDG_CONFIG_HOME counts as unset: scripts/xdgdirs.py).
 
 Python standard library only.
 """
@@ -36,14 +37,17 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 SHELL = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(SHELL / "scripts"))
+import xdgdirs  # noqa: E402
+
 HOME = Path.home()
-CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config")
+CONFIG = xdgdirs.config_home()
 HYPR = CONFIG / "hypr"
 LINK = CONFIG / "quickshell" / "sleepyshell"
 MODULE = HYPR / "modules" / "sleepyshell.lua"
 MODULE_NAME = "modules.sleepyshell"
-# theme.py reads matugen's config from this place, whatever XDG_CONFIG_HOME says
-MATUGEN = HOME / ".config" / "matugen" / "config.toml"
+# where matugen and theme.py read it
+MATUGEN = CONFIG / "matugen" / "config.toml"
 MARK = "-- Sleepy Shell: written by its installer"
 # the module's second line: the sha256 of everything after it, so an edit by hand is noticed
 SUM = "-- sha256 of the rest: "
@@ -214,9 +218,6 @@ def plan(theming, screenshots=False):
 
     return {"shell": str(SHELL), "link": str(LINK), "colors": str(colors), "hypr": hypr, "module": module,
             "binds": binds, "matugen": matugen_plan(colors, str(st.get("themePreset") or "")), "settings": settings_plan(),
-            # theme.py and the shell read matugen's config at ~/.config; matugen itself at $XDG_CONFIG_HOME: when the two
-            # differ, a theme run could write files that were never shown
-            "themeSafe": CONFIG.resolve() == (HOME / ".config").resolve(),
             "themeCache": str(Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "theme-last-source")}
 
 
