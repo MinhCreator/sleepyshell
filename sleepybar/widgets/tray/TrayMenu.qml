@@ -22,7 +22,7 @@ IslandDropdown {
     // and repeats `extra`, and its Cancel, which cancels nothing); the separators they leave leading, trailing or doubled go
     // with them. Other menus are drawn as they are.
     property var hideLabels: []
-    readonly property var shown: root.visibleEntries(opener.children.values)
+    readonly property var entries: root.visibleEntries(opener.children.values)
     readonly property var current: path.length > 0 ? path[path.length - 1] : handle
     pad: 6
     fixedWidth: 230
@@ -190,7 +190,7 @@ IslandDropdown {
     }
 
     Item {
-        visible: root.path.length === 0 && root.extra.length > 0 && root.shown.length > 0
+        visible: root.path.length === 0 && root.extra.length > 0 && root.entries.length > 0
         Layout.fillWidth: true
         implicitHeight: visible ? 9 : 0
 
@@ -203,7 +203,7 @@ IslandDropdown {
     }
 
     Repeater {
-        model: root.path.length === 0 ? root.shown : opener.children.values
+        model: root.path.length === 0 ? root.entries : opener.children.values
 
         Item {
             id: entry
@@ -309,7 +309,7 @@ IslandDropdown {
     }
 
     Text {
-        visible: root.shown.length === 0 && root.extra.length === 0
+        visible: root.entries.length === 0 && root.extra.length === 0
         Layout.margins: 8
         text: "No menu"
         font.family: Theme.font
