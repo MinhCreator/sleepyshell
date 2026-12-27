@@ -63,3 +63,11 @@ jobs:
           [[ -f tests/installer_security.py ]] || { echo "tests/installer_security.py is not there: skipped"; exit 0; }
           id ci >/dev/null 2>&1 || useradd --system ci
           setpriv --reuid=ci --regid=ci --clear-groups python3 -I tests/installer_security.py
+      # as a normal user, in a folder outside /tmp: there the socket is refused by name
+      - name: Socket folder test
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: |
+          [[ -f tests/socket_folder.py ]] || { echo "tests/socket_folder.py is not there: skipped"; exit 0; }
+          id ci >/dev/null 2>&1 || useradd --system ci
+          install -d -o ci -g ci -m 700 /var/lib/socket-test
+          SOCKET_TEST_DIR=/var/lib/socket-test setpriv --reuid=ci --regid=ci --clear-groups python3 -I tests/socket_folder.py
