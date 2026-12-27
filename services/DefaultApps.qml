@@ -108,6 +108,10 @@ Singleton {
     function openUrl(url) {
         root.run(["xdg-open", url]);
     }
+    // an image file another program named: opened only when its first bytes say it is one (the script)
+    function openImage(path) {
+        root.run(["sh", Quickshell.shellPath("scripts/copyimage.sh"), path, "--open"]);
+    }
     // A folder goes to the default file manager (xdg-mime's default for inode/directory). xdg-open cannot
     // start a terminal file manager (yazi, ranger, lf: Terminal=true) unless $TERMINAL, x-terminal-emulator
     // or xdg-terminal-exec exists, and then "Show in folder" did nothing; such a manager is run in the

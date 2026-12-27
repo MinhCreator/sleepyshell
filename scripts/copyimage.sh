@@ -1,13 +1,16 @@
 #!/bin/sh
-# copyimage.sh FILE: put an image file on the clipboard, typed by what is in it, not by its name.
+# copyimage.sh FILE [--open]: put an image file on the clipboard, typed by what is in it, not by its name; with
+# --open, open it with the desktop's opener instead.
 #
-# Used by services/Notifs.qml when a click on a screenshot notification copies the file. The path comes from
-# the app that sent the notification, so a file named .png that is no PNG (a script, a document, a secret)
-# must never reach the clipboard: the first bytes (PNG, JPEG, GIF, WebP) decide, and anything else exits 1
-# and copies nothing. SVG is text without magic bytes and is not copied. Exit 2: no file given.
+# Used by services/Notifs.qml when a click on a notification copies or opens the file it names. The path comes
+# from the app that sent the notification, so a file named .png that is no PNG (a script, a document, a web page,
+# a secret) must never reach the clipboard or a handler (xdg-open picks one by content): the first bytes (PNG,
+# JPEG, GIF, WebP) decide, and anything else exits 1 and does nothing. SVG is text without magic bytes and is
+# neither copied nor opened. Exit 2: no file given.
 # The file is opened once, into a private copy that is checked and then copied, so it cannot change in between.
 # Without waiting (a FIFO put there after the test must not hang this) and no more than $limit bytes of it
-# (a device has no end): a bigger file is not copied.
+# (a device has no end): a bigger file is neither copied nor opened. --open checks the copy but opens the file
+# itself, so that an edit is saved where the file is; a program that swaps the file in that moment is not stopped.
 limit=67108864
 f=$1
 [ -n "$f" ] || exit 2
@@ -27,4 +30,5 @@ case $head in
     52494646????????57454250) type=image/webp ;;
     *) exit 1 ;;
 esac
+[ "${2:-}" != --open ] || exec xdg-open "$f" 3<&- 4<&-
 exec wl-copy --type "$type" <&4 3<&- 4<&-

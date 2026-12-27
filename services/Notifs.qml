@@ -325,7 +325,7 @@ Singleton {
     function openImage(n) {
         const path = imagePath(n);
         if (path)
-            DefaultApps.openUrl(path);
+            DefaultApps.openImage(path);
     }
 
     // a file:// URL for an absolute local path, else ""
@@ -425,8 +425,9 @@ Singleton {
             }
         };
         // only an image file: the app names these paths, and xdg-open would hand a .desktop or
-        // script file to its handler just the same (review 4)
-        const isImage = x => x.startsWith("/") && /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(x);
+        // script file to its handler just the same (review 4). No control characters: a decoded %00 would
+        // end the name early for whatever opens it, before the extension this looked at
+        const isImage = x => x.startsWith("/") && !/[\x00-\x1f\x7f]/.test(x) && /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(x);
         return [n.image, n.appIcon, hint].map(local).find(isImage) ?? "";
     }
 
