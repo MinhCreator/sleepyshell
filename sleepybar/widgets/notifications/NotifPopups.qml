@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Wayland
 import qs
 import qs.services
+import "ToastSlots.js" as ToastSlots
 
 // Toasts for new notifications at the top right, under the bar: newest on top or at the bottom and
 // up to Settings.toastMax at once (the Notifications tab of the settings window).
@@ -28,6 +29,7 @@ PanelWindow {
         }
         admit.stop();
         admitted = [];
+        pushedOut = [];
         held = [];
         holdQueue = [];
         compactHover = false;
@@ -39,10 +41,7 @@ PanelWindow {
     // the newest Settings.toastMax (4 by default); "New toasts" puts the newest on top (default) or at the bottom
     readonly property bool newestOnTop: Settings.toastStack !== "bottom"
     readonly property int maxShown: Math.max(1, Settings.toastMax)
-    // Urgent toasts (Notifs.isUrgent) get the slots first, all but one while a normal toast is there: they have no
-    // timeout, so enough of them hid every new one. The urgent one that gives way waits, and comes back when the
-    // normal one goes. The other slots go to the newest others. With a single slot (toastMax 1) the urgent one has it.
-    // `kept` stays in admitted order (newest first).
+    // which toasts have a slot, and why: ToastSlots.js; `kept` stays in admitted order (newest first)
     // Toasts under the pointer are held too: they keep their slot ahead of newer normal ones.
     // Updated a tick later: a hover change can reshuffle `kept`, which destroys or creates cards,
     // whose hover changes again; done at once that was a binding loop on `kept`.
@@ -69,26 +68,24 @@ PanelWindow {
         holdQueue = [];
         held = h.filter(n => Notifs.popups.includes(n));
     }
-    readonly property var kept: {
-        const spare = maxShown > 1 && admitted.some(n => !Notifs.isUrgent(n)) ? 1 : 0;
-        const crit = admitted.filter(n => Notifs.isUrgent(n)).slice(0, maxShown - spare);
-        const hov = admitted.filter(n => held.includes(n) && !crit.includes(n)).slice(0, Math.max(0, maxShown - crit.length));
-        const rest = admitted.filter(n => !crit.includes(n) && !hov.includes(n)).slice(0, Math.max(0, maxShown - crit.length - hov.length));
-        return admitted.filter(n => crit.includes(n) || hov.includes(n) || rest.includes(n));
-    }
+    readonly property var kept: ToastSlots.kept(admitted, maxShown, held, n => Notifs.isUrgent(n))
     readonly property var shownList: newestOnTop ? kept : kept.slice().reverse()
     // urgent toasts waiting past the limit; a pill says how many
     readonly property int urgentWaiting: admitted.filter(n => Notifs.isUrgent(n) && !kept.includes(n)).length
     // One pill at the end of the chain for everything not on screen: "+3 more · 2 urgent"
     // (one merged pill when normal and urgent overflow meet, instead of two)
-    readonly property int moreNormal: compactOver.filter(n => !Notifs.isUrgent(n)).length
+    readonly property int moreNormal: pushedOut.length + compactOver.filter(n => !Notifs.isUrgent(n)).length
     readonly property int moreUrgent: urgentWaiting + compactOver.filter(n => Notifs.isUrgent(n)).length
 
     Connections {
         target: Notifs
+        function onListChanged() {
+            root.countPushedOut([]);
+        }
         function onPopupsChanged() {
             root.admitted = root.admitted.filter(n => Notifs.popups.includes(n));
             root.held = root.held.filter(n => Notifs.popups.includes(n));
+            root.countPushedOut([]);
             if (root.active && Notifs.popups.some(n => !root.admitted.includes(n)) && !admit.running)
                 admit.start();
         }
@@ -128,15 +125,21 @@ PanelWindow {
         }
     }
 
-    // A toast pushed past the limit leaves the toast stack (it stays in the bell's list). Kept
-    // waiting off screen it had no timer and came back much later, long after it was new.
-    // Urgent ones are never trimmed; past the limit they wait for a free slot (they have no
-    // timeout anyway).
+    // a normal toast pushed past the limit leaves the toast stack (it stays in the bell's list)
     function trim() {
-        for (const n of admitted)
-            if (!kept.includes(n) && !Notifs.isUrgent(n) && !held.includes(n))
-                Notifs.unpop(n);
+        const gone = ToastSlots.leaving(admitted, kept, held, x => Notifs.isUrgent(x));
+        for (const n of gone)
+            Notifs.unpop(n);
+        countPushedOut(gone);
     }
+    // the pill counts them until the last toast leaves or the bell's list opens, which shows them
+    property var pushedOut: []
+    function countPushedOut(gone) {
+        if (kept === undefined) // while the window is being built its handlers already run
+            return;
+        pushedOut = active && !dropdownOpen ? ToastSlots.pushedOut(pushedOut, gone, Notifs.list, kept) : [];
+    }
+    onDropdownOpenChanged: countPushedOut([])
     onMaxShownChanged: trim()
 
     screen: bar.screen
