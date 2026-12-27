@@ -7,6 +7,7 @@ import qs.components
 import qs.services
 import qs.sleepybar.components
 import "BtGlyph.js" as BtGlyph
+import "../../../services/NotifText.js" as NotifText
 
 // Bluetooth status on the right island: shown only while the adapter is on, with the number of
 // connected devices before the glyph when there are any.
@@ -54,11 +55,13 @@ BarButton {
     }
 
     function stateText(d) {
+        // the device names itself: one line, and no characters that turn the text around
+        const name = NotifText.name(d.name);
         if (d.state === BluetoothDeviceState.Connecting)
-            return "Connecting to " + d.name + "…";
+            return "Connecting to " + name + "…";
         if (d.state === BluetoothDeviceState.Disconnecting)
-            return "Disconnecting " + d.name + "…";
-        return (d.connected ? "Disconnect " : "Connect ") + d.name;
+            return "Disconnecting " + name + "…";
+        return (d.connected ? "Disconnect " : "Connect ") + name;
     }
 
     Component {

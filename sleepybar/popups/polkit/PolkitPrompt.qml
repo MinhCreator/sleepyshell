@@ -174,7 +174,7 @@ Scope {
                     wrapMode: Text.Wrap
                     maximumLineCount: 8
                     elide: Text.ElideRight
-                    text: NotifText.prompt(root.flow?.message) // qmllint disable unqualified
+                    text: NotifText.message(root.flow?.message) // qmllint disable unqualified
                     // a password prompt must show the message as written, never as markup (review 4)
                     textFormat: Text.PlainText
                     font.family: Theme.font

@@ -41,4 +41,12 @@ TestCase {
         compare(r.left.length, 200);
         verify(r.left.includes(all[999]));
     }
+
+    function test_the_oldest_heavy_ones_go() {
+        const all = Array.from({ length: 50 }, (_, i) => ({ i: i, big: i % 2 === 0 }));
+        const gone = NotifCap.heavy(all, 20, all[49], n => n.big);
+        compare(gone.map(n => n.i).join(" "), "0 2 4 6 8");
+        compare(NotifCap.heavy(all, 30, all[49], n => n.big).length, 0);
+        verify(!NotifCap.heavy(all, 0, all[48], n => n.big).includes(all[48]));
+    }
 }

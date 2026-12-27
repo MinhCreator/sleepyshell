@@ -18,6 +18,8 @@ import hashlib
 import json
 import os
 import re
+import resource
+import signal
 import stat
 import sys
 import tempfile
@@ -29,10 +31,12 @@ MAX_BYTES = 64 * 1024 * 1024      # a lossless screenshot of two 4K screens of n
 MAX_SVG = 4 * 1024 * 1024         # drawn, not decoded: its cost grows with its text
 MAX_WORK = 50_000                 # about one per element drawn; Qt takes some 25 ms for this many
 CACHE_BYTES = 256 * 1024 * 1024   # the folder is in memory (XDG_RUNTIME_DIR): the oldest copies go
-CACHE_FILES = 200
+CACHE_FILES = 600                 # more than the answers ImageGate.qml keeps (500): what it names is still there
+MAX_SECONDS = 5                   # for one image: the next ones wait for it
+MAX_MEMORY = 1024 * 1024 * 1024   # for the whole helper
 
-
-URL = re.compile(r"url\(\s*[\"']?\s*#([^\"')]*)", re.I)
+# one way to match the spaces: two in a row tried every split of them, and a 4 KB file took hours
+URL = re.compile(r"url\(\s*(?:[\"']\s*)?#([^\"')]*)", re.I)
 # what a reference costs beside the elements it draws again: each of these gets a picture of its own first
 EXTRA = {"filter": 2500, "mask": 200, "pattern": 200}
 
@@ -47,23 +51,33 @@ class Work:
         self.kinds = {}            # id -> the tags that carry it
         self.open = [0]            # the part each open element counts for
         self.sheet = []            # the text of <style> elements
+        self.seen = 0              # everything so far, drawn or not
+
+    def add(self, amount):
+        """Counted while the file is read: a few entities can unfold into gigabytes before its end."""
+        self.parts[self.open[-1]][0] += amount
+        self.seen += amount
+        if self.seen > MAX_WORK:
+            raise ValueError("too much to draw")
 
     def start(self, tag, attrs):
-        plain = {k.rsplit(" ", 1)[-1]: v for k, v in attrs.items()}
-        name = plain.get("id")
+        # by local name, and every one of them: Qt can take another "href" or "id" than the last
+        plain = [(k.rsplit(" ", 1)[-1], v) for k, v in attrs.items()]
         at = self.open[-1]
-        if name is not None:
+        names = [v.strip() for k, v in plain if k == "id"]
+        if names:
             self.parts.append([0, []])
             self.parts[at][1].append((len(self.parts) - 1, 1))
             at = len(self.parts) - 1
-            self.named.setdefault(name.strip(), []).append(at)
-            self.kinds.setdefault(name.strip(), set()).add(tag)
+        for name in names:
+            self.named.setdefault(name, []).append(at)
+            self.kinds.setdefault(name, set()).add(tag)
         self.open.append(at)
         # a long path or text is work as well
-        self.parts[at][0] += 1 + sum(map(len, plain.values())) // 50
+        self.add(1 + sum(len(v) for _, v in plain) // 50)
         # one marker is drawn at each point of the line
-        points = 1 + len(plain.get("d", "") + plain.get("points", "")) // 2
-        for key, value in plain.items():
+        points = 1 + sum(len(v) for k, v in plain if k in ("d", "points")) // 2
+        for key, value in plain:
             if key == "href" and value.startswith("#"):
                 self.parts[at][1].append((value[1:].strip(), 1))
             if "\\" in value and key == "style":
@@ -137,7 +151,7 @@ def svg_is_safe(data):
     def text(chars):
         if in_style:
             work.sheet.append(chars)
-        work.parts[work.open[-1]][0] += len(chars.strip()) // 50
+        work.add(len(chars.strip()) // 50 + len(chars) // 1000)
 
     # drawing programs declare their own short names (expat expands them, so what they hold is checked too);
     # one that stands for a file, or that builds other declarations, is not read
@@ -145,12 +159,18 @@ def svg_is_safe(data):
         if is_parameter or value is None:
             raise ValueError("entity")
 
+    # another reader could take another alphabet for this file's bytes, and see other elements in them
+    def declared(_version, encoding, _standalone):
+        if encoding and encoding.lower() not in ("utf-8", "utf8", "utf-16", "us-ascii", "ascii", "iso-8859-1", "windows-1252"):
+            raise ValueError("encoding")
+
     parser = expat.ParserCreate(namespace_separator=" ")
     parser.buffer_text = True
     parser.StartElementHandler = start
     parser.EndElementHandler = end
     parser.CharacterDataHandler = text
     parser.EntityDeclHandler = entity
+    parser.XmlDeclHandler = declared
     try:
         parser.Parse(data, True)
         return seen_root == ["svg"] and work.total() <= MAX_WORK
@@ -174,7 +194,9 @@ def kind(data):
         return "ico"
     if data.startswith(b"/* XPM */"):
         return "xpm"
-    if data[4:12] in (b"ftypavif", b"ftypavis"):
+    # the length of the first box comes before the name; without a look at it "<!--ftypavif-->" passed, which is an
+    # SVG to Qt, and nothing had read what it names
+    if data[:2] == b"\0\0" and data[4:12] in (b"ftypavif", b"ftypavis"):
         return "avif"
     text, ext = data, "svg"
     if data.startswith(b"\x1f\x8b"):
@@ -253,15 +275,25 @@ def copy_of(url, folder):
     return dest
 
 
+def out_of_time(*_):
+    raise TimeoutError
+
+
 def main():
     folder = private_folder()
+    resource.setrlimit(resource.RLIMIT_AS, (MAX_MEMORY, resource.getrlimit(resource.RLIMIT_AS)[1]))
+    signal.signal(signal.SIGALRM, out_of_time)
     for line in sys.stdin:
         url = ""
         try:
             url = json.loads(line)
+            signal.alarm(MAX_SECONDS)
             copy = copy_of(url, folder)
-        except (OSError, ValueError, TypeError, AttributeError):
+            signal.alarm(0)
+        except (OSError, ValueError, TypeError, AttributeError, MemoryError):
             copy = ""
+        finally:
+            signal.alarm(0)
         print(json.dumps([url, copy]), flush=True)
 
 

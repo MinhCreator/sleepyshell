@@ -49,4 +49,9 @@ TestCase {
         compare(shown[0].identifier, "a0");
         compare(NotifText.buttons(undefined).length, 0);
     }
+
+    function test_a_question_shows_its_end() {
+        const said = NotifText.message("Authentication is needed to run `a" + "\n".repeat(200) + "\u2067b\u2069' as the super user");
+        compare(said, "Authentication is needed to run `a \u23ce b' as the super user");
+    }
 }

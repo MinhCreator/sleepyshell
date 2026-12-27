@@ -213,6 +213,8 @@ Singleton {
             root.pop(n);
             root.replaced(n);
         }
+        // an update can bring a picture or a long text as well
+        root.capHistory(null);
     }
 
     // The history is capped at the newest `maxHistory` notifications (SECURITY.md finding #40: an app that sends
@@ -222,12 +224,20 @@ Singleton {
     // (NotifCap.js): any program may call itself urgent.
     readonly property int maxHistory: 100
     readonly property int maxHeld: 200
+    // of these, the ones that hold a picture in memory (sent as image data, not as a file) or a very long text
+    readonly property int maxPictures: 30
+    readonly property int maxTexts: 3
     // `arriving` is the one that triggered the cap: it is never the one dismissed (it is not yet a popup, so the
     // urgent exemption cannot see it; dismissed here it would still be added to the popups as a closed object)
     function capHistory(arriving) {
         const all = server.trackedNotifications.values.slice();
         const held = n => root.isUrgent(n) && root.popups.includes(n);
         for (const n of NotifCap.leaving(all, root.maxHistory, root.maxHeld, arriving, held, n => String(n.appName ?? "")))
+            n.dismiss();
+        const left = server.trackedNotifications.values.slice();
+        const text = n => n.summary.length + n.body.length > 65536;
+        for (const n of new Set([...NotifCap.heavy(left, root.maxPictures, arriving, n => String(n.image ?? "").startsWith("image://qsimage/")),
+            ...NotifCap.heavy(left, root.maxTexts, arriving, text)]))
             n.dismiss();
     }
 
@@ -407,7 +417,7 @@ Singleton {
             return "";
         const hint = n.hints?.["image-path"] ?? "";
         const local = x => {
-            const s = x ?? "";
+            const s = String(x ?? "");   // a hint can be of any type
             if (!s.startsWith("file://"))
                 return s;
             try {

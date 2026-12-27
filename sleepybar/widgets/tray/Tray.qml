@@ -19,11 +19,15 @@ RowLayout {
     required property var bar
     spacing: 4
     // `shown` is what the right island's Loader follows (Sleepybar.qml), so an empty tray takes no slot
-    readonly property bool shown: SystemTray.items.values.length > 0
+    readonly property var items: SystemTray.items.values
+    readonly property bool shown: items.length > 0
     visible: shown
 
     Repeater {
-        model: SystemTray.items
+        // one program can register any number, and a thousand made the Bar 28,000 px wide
+        model: ScriptModel {
+            values: root.items.slice(0, 30)
+        }
 
         MouseArea {
             id: item

@@ -86,7 +86,7 @@ PanelWindow {
 
     Process {
         id: lister
-        command: ["find", root.dir, "-type", "f", "(", "-iname", "*.png", "-o", "-iname", "*.jpg", "-o", "-iname", "*.jpeg", "-o", "-iname", "*.webp", ")"]
+        command: ["python3", "-I", Quickshell.shellPath("scripts/pictures.py"), root.dir]
         stdout: StdioCollector {
             onStreamFinished: root.setFiles(text)
         }

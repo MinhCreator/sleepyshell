@@ -10,6 +10,7 @@ with the real card, toast and tray. Needs qs, dbus-run-session. Exits 0 when eve
 import gzip
 import json
 import os
+import select
 import shutil
 import struct
 import subprocess
@@ -38,6 +39,18 @@ def svg(inner):
 def bomb(ref, tag="g"):
     levels = "".join(f'<{tag} id="a{i}">{ref.format(i - 1) * 10}</{tag}>' for i in range(1, 10))
     return f'<{tag} id="a0"><rect/></{tag}>{levels}{ref.format(9)}'
+
+
+def two_names(more):
+    """The bomb again, with a second attribute of the same local name that points nowhere."""
+    return svg(bomb('<use xlink:href="#a{}"' + more + "/>")).replace(b"<svg ", b'<svg xmlns:z="urn:z" ')
+
+
+def entities(inner, use):
+    """2 KB that a reader of the XML unfolds into gigabytes."""
+    names = "".join(f'<!ENTITY e{i} "{f"&e{i - 1};" * 40}">' for i in range(1, 5))
+    return (f"<!DOCTYPE svg [<!ENTITY e0 '{inner}'>{names}]>"
+            f'<svg xmlns="http://www.w3.org/2000/svg">{use}</svg>').encode()
 
 
 failures = []
@@ -71,6 +84,15 @@ def script(files, env):
         "circle.svg": svg('<g id="a"><use href="#a"/></g>'),
         "sheet.svg": svg('<style>rect{mask:url(#m)}</style><mask id="m"/><rect/>'),
         "escape.svg": svg('<g id="m"/><rect style="mask:u\\72l(#m)"/>'),
+        # Qt looks at the bytes, not at the name: each of these is an SVG to it
+        "comment.avif": b"<!--ftypavif-->" + svg(outside), "comment.avifs": b"<!--ftypavis-->" + svg(outside),
+        "second-href.svg": two_names(' z:href="#none"'), "second-id.svg": svg(bomb('<use xlink:href="#a{}"/>')).replace(b'">', b'" z:id="none">').replace(b"<svg ", b'<svg xmlns:z="urn:z" '),
+        "spaces.svgz": gzip.compress(svg(f'<rect fill="url({" " * 4_000_000}"/>')),
+        "entity-elements.svgz": gzip.compress(entities("<g/>" * 100, "&e4;")),
+        "entity-text.svgz": gzip.compress(entities("x" * 4000, "<text>&e4;</text>")),
+        "entity-space.svgz": gzip.compress(entities(" " * 4000, "<g>&e4;</g>")),
+        "entity-attribute.svgz": gzip.compress(entities("x" * 4000, '<rect class="&e4;"/>')),
+        "encoding.svg": b'<?xml version="1.0" encoding="utf-7"?>' + svg("<rect/>"),
         "font.svg": svg('<font id="f"><font-face font-family="X"/></font>'),
     }
     passing = {
@@ -80,6 +102,8 @@ def script(files, env):
         "drawn.svg": b'<!DOCTYPE svg [<!ENTITY st "fill:#000">]><svg><rect style="&st;"/></svg>',
         "sheet-gradient.svg": svg('<style>.a{fill:url(#g)}</style><linearGradient id="g"/><rect class="a"/>'),
         "used-often.svg": svg('<g id="r"><rect/></g>' + '<use href="#r"/>' * 500 + '<rect filter="url(#f)"/><filter id="f"/>'),
+        "two-spaces.svg": svg('<g xml:space="preserve" space="x"><rect fill="url( \'#g\' )"/></g><linearGradient id="g"/>'),
+        "still.avif": b"\0\0\0\x20ftypavif rest",
         "photo.jpg": b"\xff\xd8\xff\xe0rest", "moving.gif": b"GIF89a rest",
     }
     for name, data in (refused | passing).items():
@@ -98,6 +122,10 @@ def script(files, env):
     def ask(url):
         gate.stdin.write(json.dumps(url) + "\n")
         gate.stdin.flush()
+        # a helper that is still busy keeps every later image waiting
+        if not select.select([gate.stdout], [], [], 8)[0]:
+            gate.kill()
+            raise SystemExit(f"FAIL  no answer within 8 s: {url}")
         return json.loads(gate.stdout.readline())[1]
 
     url = lambda path: "file://" + str(path).replace("%", "%25").replace("#", "%23")

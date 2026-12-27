@@ -2,6 +2,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "NotifText.js" as NotifText
 
 // Events from khal for the calendar popup (sleepybar/popups/calendar/CalendarPopup.qml).
 // Read-only: it only runs `khal list ... --json ...` and `khal printformats`, never `new` or `edit`.
@@ -185,8 +186,9 @@ Singleton {
                 return false;
             merged[key(addDays(from, i))] = arr.map(o => ({
                         uid: o["uid"] ?? "",
-                        title: o["title"] ?? "",
-                        location: o["location"] ?? "",
+                        // from an invitation or a subscribed calendar, so by anyone: one line of a fair length
+                        title: NotifText.title(o["title"]),
+                        location: NotifText.title(o["location"]),
                         calendar: o["calendar"] ?? "",
                         color: colourOf(o["calendar-color"]),
                         allDay: String(o["all-day"]).toLowerCase() === "true",
@@ -282,6 +284,8 @@ Singleton {
             root.loading = false;
             root.error = "khal did not answer";
             lister.running = false;
+            root.fmtHung = formats.running;
+            formats.running = false;
         }
     }
 
@@ -313,9 +317,14 @@ Singleton {
     // format is a reason too
     property int fmtParts: 0
     property int fmtCode: 0
+    property bool fmtHung: false
     function fmtDone() {
         root.fmtParts--;
         if (root.fmtParts > 0)
+            return;
+        watchdog.stop();
+        // stopped by the watchdog: no answer, so no reason against khal; the next look at the calendar asks again
+        if (root.fmtHung)
             return;
         const first = fmtErr.text.trim().split("\n")[0];
         if (root.fmtCode !== 0) {
@@ -336,8 +345,13 @@ Singleton {
     Process {
         id: formats
         command: root.khalCmd.concat(["printformats"])
-        onRunningChanged: if (running)
-            root.fmtParts = 3
+        onRunningChanged: {
+            if (!running)
+                return;
+            root.fmtParts = 3;
+            root.fmtHung = false;
+            watchdog.restart();
+        }
         stdout: StdioCollector {
             id: fmtOut
             onStreamFinished: root.fmtDone()
