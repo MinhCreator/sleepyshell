@@ -305,11 +305,20 @@ Rectangle {
                     }
                     onAccepted: root.context.tryUnlock()
                     // the first key after waking lifts the black sleep cover and still reaches the field
+                    // Only typing fills the field: undo would bring an erased password back, and a paste would put
+                    // in what was copied before locking (a password manager's password), for whoever is at the screen.
                     Keys.onPressed: event => {
                         root.context.wake("key");
-                        event.accepted = false;
+                        event.accepted = event.matches(StandardKey.Undo) || event.matches(StandardKey.Redo)
+                            || event.matches(StandardKey.Paste) || event.key === Qt.Key_Insert;
                     }
                     Keys.onEscapePressed: root.context.currentText = ""
+                }
+
+                // a middle click would paste the primary selection
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.MiddleButton
                 }
             }
 

@@ -142,7 +142,8 @@ with a bounded length. The polkit prompt answers through Quickshell's polkit
 agent flow; Escape cancels it at any time, also while PAM is checking, and a check that takes longer than 30
 seconds is cancelled with a notification. A Wi-Fi key goes to NetworkManager over D-Bus. No password is put on
 a command line or in a log line. The lock keeps the typed password only in memory, never in the state it keeps
-across a reload (that is only whether it is locked), and empties it when a check ends or is stopped.
+across a reload (that is only whether it is locked), and empties it when a check ends or is stopped. The lock's field takes
+typing only: no undo (it would bring an erased password back) and no paste, by key or middle click.
 
 **The lock.** Sleepylock is its own process, so a crash or reload of the bar can never unlock a session. It
 listens to logind's `Lock` and `Unlock` only for its own session (it asks logind for the session's object path
