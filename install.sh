@@ -38,9 +38,11 @@ for a in "$@"; do
     esac
 done
 
-# an empty or relative XDG_CONFIG_HOME counts as unset (XDG Base Directory spec; scripts/xdgdirs.py does the same)
+# an empty or relative XDG folder counts as unset (XDG Base Directory spec; scripts/xdgdirs.py does the same)
 case ${XDG_CONFIG_HOME:-} in /*) CFG=$XDG_CONFIG_HOME ;; *) CFG=$HOME/.config ;; esac
-STATE_BASE=${XDG_STATE_HOME:-$HOME/.local/state}/sleepyshell/install
+case ${XDG_STATE_HOME:-} in /*) STATE_BASE=$XDG_STATE_HOME ;; *) STATE_BASE=$HOME/.local/state ;; esac
+STATE_BASE=$STATE_BASE/sleepyshell/install
+case ${XDG_DATA_HOME:-} in /*) DATA=$XDG_DATA_HOME ;; *) DATA=$HOME/.local/share ;; esac
 STAMP=$(date +%Y%m%d-%H%M%S)
 BK=$STATE_BASE/backups/$STAMP
 MANIFEST=$STATE_BASE/manifest.tsv
@@ -840,7 +842,7 @@ summary() {
     blank
     say b "New files (the installer's own)"
     local any=0
-    [ "$DO_FONT" = 1 ] && { say n "  The clocks' font IBM 3270 (3270font 3.0.1, downloaded from github.com and checked against a fixed SHA-256) in ${XDG_DATA_HOME:-$HOME/.local/share}/fonts"; any=1; }
+    [ "$DO_FONT" = 1 ] && { say n "  The clocks' font IBM 3270 (3270font 3.0.1, downloaded from github.com and checked against a fixed SHA-256) in $DATA/fonts"; any=1; }
     case $DO_LINK in new | move) say n "  $LINK -> $SRC"; any=1 ;; esac
     [ "$DO_SETTINGS" = 1 ] && { say n "  $SRC/sleepysettings.toml (the default settings)"; any=1; }
     [ "$DO_MODULE" = new ] && { say n "  $(jget module.path) (starts the shell, its window rules and keys)"; any=1; }
@@ -1067,7 +1069,7 @@ do_link() {
 }
 # font_present: is IBM 3270 installed (fontconfig knows the family, or its three files are in the user's font folder)
 font_present() {
-    local f dir=${XDG_DATA_HOME:-$HOME/.local/share}/fonts all=1
+    local f dir=$DATA/fonts all=1
     command -v fc-list >/dev/null && grep -qxF 'IBM 3270' <(fc-list : family) && return 0
     for f in "${FONT_FILES[@]}"; do [ -f "$dir/$f" ] || all=0; done
     [ "$all" = 1 ]
@@ -1076,7 +1078,7 @@ do_font() {
     if font_present; then
         DONE+=("The clocks' font IBM 3270 is already installed"); return 0
     fi
-    local dir=${XDG_DATA_HOME:-$HOME/.local/share}/fonts zip=$WORK/3270.zip x=$WORK/3270 want=$FONT_SHA sum f src ok=0
+    local dir=$DATA/fonts zip=$WORK/3270.zip x=$WORK/3270 want=$FONT_SHA sum f src ok=0
     if [ -n "${SLEEPYSHELL_FONT_ZIP:-}" ]; then
         cp -- "$SLEEPYSHELL_FONT_ZIP" "$zip" || { FAIL_WHY="$SLEEPYSHELL_FONT_ZIP could not be read"; return 1; }
         want=${SLEEPYSHELL_FONT_SHA256:-$FONT_SHA}

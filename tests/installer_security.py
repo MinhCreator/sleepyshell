@@ -220,5 +220,12 @@ class Font(Box):
         self.assertIn(b"PRESENT", self.sh("font_present && echo PRESENT || echo ABSENT"))
 
 
+class Folders(Box):
+    def test_relative_xdg_folders_count_as_unset(self):
+        out = self.sh('echo "$MANIFEST"; echo "$DATA"', XDG_STATE_HOME="rel", XDG_DATA_HOME="rel").decode().split()
+        home = self.t / "home"
+        self.assertEqual(out, [f"{home}/.local/state/sleepyshell/install/manifest.tsv", f"{home}/.local/share"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
