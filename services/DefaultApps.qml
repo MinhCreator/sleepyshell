@@ -182,7 +182,7 @@ Singleton {
             return;
         root.applying = true;
         root.error = "";
-        applyProc.command = ["python3", Quickshell.shellPath("scripts/defaultapps.py"), "apply"].concat(pairs);
+        applyProc.command = ["python3", "-I", Quickshell.shellPath("scripts/defaultapps.py"), "apply"].concat(pairs);
         applyProc.running = true;
     }
 
@@ -207,7 +207,7 @@ Singleton {
 
     Process {
         id: scanProc
-        command: ["python3", Quickshell.shellPath("scripts/defaultapps.py"), "scan"]
+        command: ["python3", "-I", Quickshell.shellPath("scripts/defaultapps.py"), "scan"]
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
@@ -342,7 +342,7 @@ Singleton {
 
     Process {
         id: programsProc
-        command: ["python3", Quickshell.shellPath("scripts/hyprconf.py"), "programs"]
+        command: ["python3", "-I", Quickshell.shellPath("scripts/hyprconf.py"), "programs"]
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
@@ -389,7 +389,7 @@ Singleton {
         root.programsWanted = want;
         if (Object.keys(want).length === 0 || root.programsFile === "")
             return;
-        planProc.command = ["python3", root.hyprconf, "set-programs", "--dry-run"].concat(root.hyprRootArgs, Object.keys(want).map(k => k + "=" + want[k]));
+        planProc.command = ["python3", "-I", root.hyprconf, "set-programs", "--dry-run"].concat(root.hyprRootArgs, Object.keys(want).map(k => k + "=" + want[k]));
         planProc.running = true;
     }
 
@@ -398,7 +398,7 @@ Singleton {
         if (root.programsWriting || Object.keys(root.programsWanted).length === 0)
             return;
         root.programsWriting = true;
-        writeProc.command = ["python3", root.hyprconf, "set-programs"].concat(root.hyprRootArgs, Object.keys(root.programsWanted).map(k => k + "=" + root.programsWanted[k]));
+        writeProc.command = ["python3", "-I", root.hyprconf, "set-programs"].concat(root.hyprRootArgs, Object.keys(root.programsWanted).map(k => k + "=" + root.programsWanted[k]));
         writeProc.running = true;
     }
 

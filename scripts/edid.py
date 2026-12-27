@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 """Reads what a monitor's EDID says about HDR, for the Display tab. Read only, standard library only.
 
   edid.py hdr [--root DIR] [OUTPUT...]    one JSON object: { "<output>": { "hdr": bool, "pq": bool, "hlg": bool, "maxNits": number|null } }

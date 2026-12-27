@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 """The parts of install.sh that need more than bash: reading the user's config files and writing files safely.
 
   install.py plan [--theming] [--screenshots]

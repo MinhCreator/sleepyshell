@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 """Default applications for Sleepysettings' Apps tab (services/DefaultApps.qml).
 
   defaultapps.py scan
@@ -256,7 +256,7 @@ def write_webmail(service):
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, WEBMAIL_PREFIX + service + ".desktop")
     # the shell folder through the config folder's link, so the handler still runs after the clone moves
-    argv = ["python3", str(xdgdirs.shell_dir(__file__) / "scripts" / os.path.basename(__file__)), "webmail", service]
+    argv = ["python3", "-I", str(xdgdirs.shell_dir(__file__) / "scripts" / os.path.basename(__file__)), "webmail", service]
     text = ("[Desktop Entry]\n"
             "# Written by Sleepysettings (Apps, Mail); choosing the service there again rewrites it.\n"
             "Type=Application\n"

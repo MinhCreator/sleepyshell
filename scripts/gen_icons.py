@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 """Builds data/icons.json: the Material Design icons ("md-*" glyphs) of a Nerd Font, as [[codepoint, "name"], ...].
 
   gen_icons.py [FONT.ttf] [OUT.json]

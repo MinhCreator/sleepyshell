@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 """The temperatures the CPU / memory panel (SysInfoPanel) shows, read from hwmon in sysfs only.
 
   temps.py [HWMON_DIR]    HWMON_DIR defaults to /sys/class/hwmon; the tests point it at a fake tree

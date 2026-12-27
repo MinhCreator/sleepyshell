@@ -1,6 +1,6 @@
 # Security policy
 
-sleepyshell is a desktop shell for Hyprland, written in Quickshell (QML) with Python helpers. It runs as the
+sleepyshell is a desktop shell for Hyprland, written in Quickshell (QML) with Python helpers (started with `python3 -I`). It runs as the
 logged-in user, holds no extra privileges and never asks for root (the installer, `install.sh`, uses sudo for
 the steps named under "What the installer does"). Four processes share one folder: the bar
 (`qs -c sleepyshell`, also the notification daemon and the polkit agent), the settings app (Sleepysettings),

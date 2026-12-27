@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 """Palette from a wallpaper (matugen), settings from sleepyshell's Theme tab.
 
   theme.py              a random wallpaper from the folder, and its palette

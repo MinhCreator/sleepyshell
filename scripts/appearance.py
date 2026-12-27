@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 """The Theme tab's Appearance section: icon theme, interface font, GNOME's light/dark preference and the folder-colour overlay.
 Python standard library only; every answer is one JSON object on stdout.
 

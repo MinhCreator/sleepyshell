@@ -154,7 +154,7 @@ TabPage {
 
     Process {
         id: reader
-        command: ["python3", Quickshell.shellPath("scripts/sysinfo.py")]
+        command: ["python3", "-I", Quickshell.shellPath("scripts/sysinfo.py")]
         stdout: StdioCollector {
             onStreamFinished: {
                 try {

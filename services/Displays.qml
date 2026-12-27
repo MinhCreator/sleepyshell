@@ -238,7 +238,7 @@ Singleton {
         if (names.length === 0 || JSON.stringify(names) === root.hdrAsked)
             return;
         root.hdrAsked = JSON.stringify(names);
-        edid.command = ["python3", root.edidScript, "hdr"].concat(root.edidArgs, names);
+        edid.command = ["python3", "-I", root.edidScript, "hdr"].concat(root.edidArgs, names);
         edid.running = true;
     }
     property string hdrAsked: ""

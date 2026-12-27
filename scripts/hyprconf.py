@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 """Finds out what a Hyprland config loads and what it binds, without running Hyprland.
 
   hyprconf.py discover [--root PATH]

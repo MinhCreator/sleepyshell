@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 """Writes hypridle's config from sleepyshell's Idle settings, then restarts hypridle if it runs.
 
   idle.py             rewrite the file (see "Which file") and restart hypridle.service; only the shell's own file
