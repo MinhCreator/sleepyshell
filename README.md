@@ -126,7 +126,8 @@ Reorder and hide them in the Right island tab. Default order:
 
 - The shell is the notification daemon. Toasts appear under the bar, top right, newest on top or at the
   bottom, up to a set number at once; a notification's own timeout else 5 s; hovering holds them.
-- Arrivals during a hover queue as compact rows, then a "+N more" pill that opens the list.
+- Toasts without room for a card get smaller: three one-line rows, three pills, then a "+N more" pill that opens the
+  list. Arrivals during a hover join the small end, so the toast under the pointer does not move.
 - Urgent notifications (critical ones, and those from apps you list, such as your browser) never time out,
   show even under Do not disturb, stand out (a red card and an "Urgent" label by default; other presets, or
   your own mix in `sleepysettings.toml`) and play a sound (pw-play, a file you choose) on the main output, at

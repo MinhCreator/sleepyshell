@@ -28,6 +28,25 @@ TestCase {
         compare(ToastSlots.leaving(toasts, shown, held, testCase.isUrgent).join(" "), row.gone);
     }
 
+    function test_small_data() {
+        return [
+            { tag: "all fit as cards", toasts: "n4 n3 n2 n1", arrivals: "", rows: "", pills: "", over: "" },
+            { tag: "past the cards: lines", toasts: "n6 n5 n4 n3 n2 n1", arrivals: "", rows: "n2 n1", pills: "", over: "" },
+            { tag: "past the lines: pills, the oldest last", toasts: "n9 n8 n7 n6 n5 n4 n3 n2 n1", arrivals: "", rows: "n5 n4 n3", pills: "n2 n1", over: "" },
+            { tag: "past the pills: only counted", toasts: "n11 n10 n9 n8 n7 n6 n5 n4 n3 n2 n1", arrivals: "", rows: "n7 n6 n5", pills: "n4 n3 n2", over: "n1" },
+            { tag: "a waiting urgent one comes first", toasts: "n3 n2 n1 u4 u3 u2 u1", arrivals: "", rows: "u1 n2 n1", pills: "", over: "" },
+            { tag: "arrivals join at the end", toasts: "n5 n4 n3 n2 n1", arrivals: "n6 n7 n8", rows: "n1 n6 n7", pills: "n8", over: "" }
+        ];
+    }
+    function test_small(row) {
+        const list = words => words === "" ? [] : words.split(" ");
+        const toasts = list(row.toasts);
+        const small = ToastSlots.small(toasts, ToastSlots.kept(toasts, 4, [], testCase.isUrgent), list(row.arrivals), 3, 3, testCase.isUrgent);
+        compare(small.rows.join(" "), row.rows);
+        compare(small.pills.join(" "), row.pills);
+        compare(small.over.join(" "), row.over);
+    }
+
     // the stack after these toasts arrived one by one, with four slots
     function arrive(words) {
         let shown = [], pushedOut = [];
