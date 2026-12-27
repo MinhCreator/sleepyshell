@@ -100,8 +100,16 @@ Item {
             FileChecks.act(row.problem);
     }
 
+    // a tip is markup: a name from outside goes in through esc()
+    function esc(s) {
+        return FileChecks.esc(s);
+    }
+
+    readonly property string needsEditor: row.esc(Deps.needs([Keybinds.editorProgram]))
+    readonly property string needsOpener: row.esc(Deps.needs([Keybinds.openerProgram]))
+
     // the tooltip: what it is for, then the whole path on a muted line
-    readonly property string tipText: row.purpose + "<br><font color='" + Theme.fgMuted + "'>" + (row.listCard ? row.listFiles.map(p => Settings.tilde(p) + " · " + row.countText(p)).join("<br>") : Settings.tilde(row.full)).replace(/</g, "&lt;") + "</font>"
+    readonly property string tipText: row.purpose + "<br><font color='" + Theme.fgMuted + "'>" + (row.listCard ? row.listFiles.map(p => row.esc(Settings.tilde(p) + " · " + row.countText(p))).join("<br>") : row.esc(Settings.tilde(row.full))) + "</font>"
 
     readonly property string searchText: Settings.norm(row.label + " " + row.purpose + " " + row.value + " " + row.badge + " " + row.fileName)
     readonly property bool searchHit: row.query === "" || Settings.searchMatch(row.searchText, row.query)
@@ -348,7 +356,7 @@ Item {
                     if (!row.tooltip)
                         return;
                     if (hovered)
-                        row.tooltip.show(openBtn, row.gone ? "Not found" : enabled ? "Open in the editor" : Deps.needs([Keybinds.editorProgram]), false);
+                        row.tooltip.show(openBtn, row.gone ? "Not found" : enabled ? "Open in the editor" : row.needsEditor, false);
                     else
                         row.tooltip.hide(openBtn);
                 }
@@ -369,7 +377,7 @@ Item {
                     if (!row.tooltip)
                         return;
                     if (hovered)
-                        row.tooltip.show(showBtn, enabled ? "Show in the file manager" : Deps.needs([Keybinds.openerProgram]), false);
+                        row.tooltip.show(showBtn, enabled ? "Show in the file manager" : row.needsOpener, false);
                     else
                         row.tooltip.hide(showBtn);
                 }
@@ -466,7 +474,7 @@ Item {
                                     return;
                                 if (hovered)
                                     // the same path a click copies, written out
-                                    row.tooltip.show(subName, sub.modelData.replace(/</g, "&lt;") + "<br><font color='" + Theme.fgMuted + "'>Click to copy the path</font>", false);
+                                    row.tooltip.show(subName, row.esc(sub.modelData) + "<br><font color='" + Theme.fgMuted + "'>Click to copy the path</font>", false);
                                 else
                                     row.tooltip.hide(subName);
                             }
@@ -507,7 +515,7 @@ Item {
                             if (!row.tooltip)
                                 return;
                             if (hovered)
-                                row.tooltip.show(subOpen, subName.missing ? "Not found" : enabled ? "Open in the editor" : Deps.needs([Keybinds.editorProgram]), false);
+                                row.tooltip.show(subOpen, subName.missing ? "Not found" : enabled ? "Open in the editor" : row.needsEditor, false);
                             else
                                 row.tooltip.hide(subOpen);
                         }
@@ -527,7 +535,7 @@ Item {
                             if (!row.tooltip)
                                 return;
                             if (hovered)
-                                row.tooltip.show(subShow, enabled ? "Show in the file manager" : Deps.needs([Keybinds.openerProgram]), false);
+                                row.tooltip.show(subShow, enabled ? "Show in the file manager" : row.needsOpener, false);
                             else
                                 row.tooltip.hide(subShow);
                         }

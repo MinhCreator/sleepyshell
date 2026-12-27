@@ -59,6 +59,8 @@ RowLayout {
     }
     readonly property var tip: row.tooltip ?? (row.page ? row.page.tooltip : null)
     readonly property bool keyed: row.key !== "" && Settings.schema[row.key] !== undefined
+    // a keyed row's default (what the reset button stages and its tip names)
+    readonly property var keyDefault: row.keyed ? Settings.schema[row.key].def : undefined
     // a row that edits something other than a Settings key (the Display tab's monitor draft, the monitor's live DDC values) says
     // by itself when it has an unapplied change (`changedMark`) and when its revert arrow shows (`canRevert`); the arrow then emits
     // `revertRequested()` and its tip says `revertText` (what the arrow goes back to)
@@ -94,6 +96,11 @@ RowLayout {
 
     Layout.fillWidth: true
     spacing: 10
+
+    // a tip is markup: a value goes in through esc()
+    function esc(s) {
+        return FileChecks.esc(s);
+    }
 
     // a row outside a PairRow tells the page how wide its label wants to be
     onLabelNeedChanged: {
@@ -211,7 +218,7 @@ RowLayout {
         enabled: row.resettable && row.available
         onClicked: {
             if (row.keyed)
-                Settings.stage(row.key, Settings.schema[row.key].def);
+                Settings.stage(row.key, row.keyDefault);
             else
                 row.revertRequested();
         }
@@ -219,7 +226,7 @@ RowLayout {
             if (!row.tip || !(row.keyed || row.revertText !== ""))
                 return;
             if (hovered)
-                row.tip.show(reset, row.keyed ? "Back to the default, <b>" + String(row.format(Settings.schema[row.key].def)).replace(/</g, "&lt;") + "</b>. Nothing changes until Apply." : row.revertText, false);
+                row.tip.show(reset, row.keyed ? "Back to the default, <b>" + row.esc(row.format(row.keyDefault)) + "</b>. Nothing changes until Apply." : row.revertText, false);
             else
                 row.tip.hide(reset);
         }
