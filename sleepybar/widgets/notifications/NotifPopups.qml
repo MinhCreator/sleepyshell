@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
@@ -7,7 +8,8 @@ import qs.services
 import "ToastSlots.js" as ToastSlots
 
 // Toasts for new notifications at the top right, under the bar: newest on top or at the bottom and
-// up to Settings.toastMax at once (the Notifications tab of the settings window).
+// up to Settings.toastMax full cards at once (the Notifications tab of the settings window). Past that they get
+// smaller: one-line rows, then pills, then only a number in the pill at the end (ToastSlots.small).
 // A layer surface on the overlay layer (namespace sleepyshell-popup, which has the blur rule); only
 // the column takes input. Hidden while the notifications dropdown is open. Toasts time out into
 // the list (Notifs.unpop); hovering one holds its timer.
@@ -32,7 +34,14 @@ PanelWindow {
         pushedOut = [];
         held = [];
         holdQueue = [];
-        compactHover = false;
+        smallHover = null;
+    }
+    function isUrgent(n) {
+        return Notifs.isUrgent(n);
+    }
+    // still a toast: not timed out, dismissed or opened
+    function isToast(n) {
+        return Notifs.popups.includes(n);
     }
     // Toasts are let in one at a time, oldest first, so several that arrive together stack one
     // after another instead of appearing at once. `admitted` is newest first like Notifs.popups; one that
@@ -46,16 +55,21 @@ PanelWindow {
     // Updated a tick later: a hover change can reshuffle `kept`, which destroys or creates cards,
     // whose hover changes again; done at once that was a binding loop on `kept`.
     property var held: []
-    // the pointer on a compact row (below) holds the chain as well
-    property bool compactHover: false
-    readonly property bool frozen: active && (held.length > 0 || compactHover)
-    // Arrivals while the chain is frozen join its far end as compact rows, oldest first, three at
-    // most plus "+N more" ;
-    // when the pointer leaves they come in as full toasts one by one.
-    readonly property var waiting: Notifs.popups.filter(n => !admitted.includes(n))
-    readonly property var compactList: frozen ? waiting.slice(0, 3).reverse() : []
-    // arrivals past the three compact rows, split by urgency for the merged pill
-    readonly property var compactOver: frozen ? waiting.slice(3) : []
+    // the small toast under the pointer holds the chain as well; one that left no longer does
+    property var smallHover: null
+    readonly property bool frozen: active && (held.length > 0 || (smallHover !== null && isToast(smallHover)))
+    // Arrivals while the chain is frozen join its far end small, oldest first; when the pointer leaves they come in as
+    // full toasts one by one.
+    readonly property var arrivals: frozen ? Notifs.popups.filter(n => !admitted.includes(n)).reverse() : []
+    readonly property int maxRows: 3
+    readonly property int maxPills: 3
+    readonly property var small: ToastSlots.small(admitted, kept, arrivals, maxRows, maxPills, isUrgent)
+    // every toast on screen, in any size
+    readonly property var visibleToasts: [...kept, ...small.rows, ...small.pills]
+    function leftSmall(n) {
+        if (smallHover === n)
+            smallHover = null;
+    }
     property var holdQueue: []
     function hold(n, on) {
         holdQueue = holdQueue.concat([[n, on]]);
@@ -66,16 +80,14 @@ PanelWindow {
         for (const [n, on] of holdQueue)
             h = on ? h.concat(h.includes(n) ? [] : [n]) : h.filter(x => x !== n);
         holdQueue = [];
-        held = h.filter(n => Notifs.popups.includes(n));
+        held = h.filter(n => root.isToast(n));
     }
-    readonly property var kept: ToastSlots.kept(admitted, maxShown, held, n => Notifs.isUrgent(n))
+    readonly property var kept: ToastSlots.kept(admitted, maxShown, held, isUrgent)
     readonly property var shownList: newestOnTop ? kept : kept.slice().reverse()
-    // urgent toasts waiting past the limit; a pill says how many
-    readonly property int urgentWaiting: admitted.filter(n => Notifs.isUrgent(n) && !kept.includes(n)).length
     // One pill at the end of the chain for everything not on screen: "+3 more · 2 urgent"
     // (one merged pill when normal and urgent overflow meet, instead of two)
-    readonly property int moreNormal: pushedOut.length + compactOver.filter(n => !Notifs.isUrgent(n)).length
-    readonly property int moreUrgent: urgentWaiting + compactOver.filter(n => Notifs.isUrgent(n)).length
+    readonly property int moreNormal: pushedOut.length + small.over.filter(n => !isUrgent(n)).length
+    readonly property int moreUrgent: small.over.filter(isUrgent).length
 
     Connections {
         target: Notifs
@@ -83,8 +95,8 @@ PanelWindow {
             root.countPushedOut([]);
         }
         function onPopupsChanged() {
-            root.admitted = root.admitted.filter(n => Notifs.popups.includes(n));
-            root.held = root.held.filter(n => Notifs.popups.includes(n));
+            root.admitted = root.admitted.filter(n => root.isToast(n));
+            root.held = root.held.filter(n => root.isToast(n));
             root.countPushedOut([]);
             if (root.active && Notifs.popups.some(n => !root.admitted.includes(n)) && !admit.running)
                 admit.start();
@@ -113,7 +125,7 @@ PanelWindow {
             while (waiting.length > 0) {
                 const next = waiting[waiting.length - 1];
                 const age = Date.now() - (Notifs.times[next.id] ?? Date.now());
-                if (Notifs.isUrgent(next) || age <= 10000) {
+                if (root.isUrgent(next) || age <= 10000) {
                     root.admitted = [next, ...root.admitted];
                     root.trim();
                     return;
@@ -127,7 +139,7 @@ PanelWindow {
 
     // a normal toast pushed past the limit leaves the toast stack (it stays in the bell's list)
     function trim() {
-        const gone = ToastSlots.leaving(admitted, kept, held, x => Notifs.isUrgent(x));
+        const gone = ToastSlots.leaving(admitted, visibleToasts, held, isUrgent);
         for (const n of gone)
             Notifs.unpop(n);
         countPushedOut(gone);
@@ -135,12 +147,41 @@ PanelWindow {
     // the pill counts them until the last toast leaves or the bell's list opens, which shows them
     property var pushedOut: []
     function countPushedOut(gone) {
-        if (kept === undefined) // while the window is being built its handlers already run
+        if (visibleToasts === undefined) // while the window is being built its handlers already run
             return;
-        pushedOut = active && !dropdownOpen ? ToastSlots.pushedOut(pushedOut, gone, Notifs.list, kept) : [];
+        pushedOut = active && !dropdownOpen ? ToastSlots.pushedOut(pushedOut, gone, Notifs.list, visibleToasts) : [];
     }
     onDropdownOpenChanged: countPushedOut([])
     onMaxShownChanged: trim()
+
+    // One timer per toast, not per card: a toast that gets smaller is a new item, and its time would start again.
+    Instantiator {
+        model: ScriptModel {
+            values: root.admitted
+        }
+
+        Timer {
+            id: expiry
+            required property var modelData
+            // expireTimeout is in milliseconds as the app sent it (`notify-send --expire-time=3000`
+            // arrives as 3000; read as seconds, Hyprshot's 5000 kept its
+            // toast up for 83 minutes); <= 0 means no time given, so 5 s. Urgent ones stay
+            // until dismissed. The notification turns null a moment before a dismissed one goes.
+            interval: (modelData?.expireTimeout ?? 0) > 0 ? modelData.expireTimeout : 5000
+            // every toast's timer waits while any toast is hovered: one timing out above
+            // the hovered card moved it up the chain
+            running: !!modelData && !root.isUrgent(modelData) && !root.frozen
+            onTriggered: Notifs.unpop(modelData)
+            // its app updated it (replaces_id): a full time again for what it says now
+            readonly property Connections updates: Connections {
+                target: Notifs
+                function onReplaced(n) {
+                    if (n === expiry.modelData && expiry.running)
+                        expiry.restart();
+                }
+            }
+        }
+    }
 
     screen: bar.screen
     // only on the focused monitor (the main one when the focused one has no bar)
@@ -241,38 +282,19 @@ PanelWindow {
                 // the panels' fill, so the island opacity setting (barOpacity, Bar tab) covers the toasts too
                 color: Theme.popupBg
 
-                // expireTimeout is in milliseconds as the app sent it (`notify-send --expire-time=3000`
-                // arrives as 3000; read as seconds, Hyprshot's 5000 kept its
-                // toast up for 83 minutes); <= 0 means no time given, so 5 s. Urgent ones stay
-                // until dismissed. notif turns null a moment before a dismissed card goes.
-                Timer {
-                    id: expiry
-                    interval: (card.notif?.expireTimeout ?? 0) > 0 ? card.notif.expireTimeout : 5000
-                    // every toast's timer waits while any toast is hovered: one timing out above
-                    // the hovered card moved it up the chain
-                    running: !!card.notif && !card.urgent && !card.hovered && !root.frozen
-                    onTriggered: Notifs.unpop(card.notif)
-                }
-                // its app updated it (replaces_id): a full time again for what it says now
-                Connections {
-                    target: Notifs
-                    function onReplaced(n) {
-                        if (n === card.notif && expiry.running)
-                            expiry.restart();
-                    }
-                }
                 onHoveredChanged: root.hold(card.notif, hovered)
 
                 onActivated: Notifs.unpop(card.notif)
             }
         }
 
-        // compact arrivals; their own Column, so the stack's add transition (which flies a new
+        // the small toasts; their own Column, so the stack's add transition (which flies a new
         // toast in from the top) does not apply to them
         Column {
-            id: compactCol
+            id: smallCol
             width: stack.width
             spacing: 4
+            visible: root.small.rows.length > 0
 
             add: Transition {
                 NumberAnimation {
@@ -285,29 +307,40 @@ PanelWindow {
 
             Repeater {
                 model: ScriptModel {
-                    values: root.compactList
+                    values: root.small.rows
                 }
 
                 CompactToast {
                     required property var modelData
-                    width: compactCol.width
+                    width: smallCol.width
                     notif: modelData
-                    onHoveredChanged: root.compactHover = hovered
-                    // a row clicked away under the pointer never reports the hover ending
-                    // (only for a hovered row, and guarded: on a reload the window is gone first)
-                    Component.onDestruction: {
-                        if (!hovered)
-                            return;
-                        const w = root;
-                        Qt.callLater(() => {
-                            try {
-                                w.compactHover = false;
-                            } catch (e) {}
-                        });
-                    }
+                    onHoveredChanged: hovered ? root.smallHover = modelData : root.leftSmall(modelData)
+                    // one that goes away under the pointer never reports the hover ending (on a reload the window is gone first)
+                    Component.onDestruction: if (hovered && root) Qt.callLater(root.leftSmall, modelData)
                 }
             }
 
+            Row {
+                id: pillRow
+                spacing: 4
+                visible: root.small.pills.length > 0
+
+                Repeater {
+                    model: ScriptModel {
+                        values: root.small.pills
+                    }
+
+                    CompactToast {
+                        required property var modelData
+                        pill: true
+                        width: Math.floor((smallCol.width - (root.maxPills - 1) * pillRow.spacing) / root.maxPills)
+                        notif: modelData
+                        onHoveredChanged: hovered ? root.smallHover = modelData : root.leftSmall(modelData)
+                        // one that goes away under the pointer never reports the hover ending (on a reload the window is gone first)
+                        Component.onDestruction: if (hovered && root) Qt.callLater(root.leftSmall, modelData)
+                    }
+                }
+            }
         }
 
         MorePill {

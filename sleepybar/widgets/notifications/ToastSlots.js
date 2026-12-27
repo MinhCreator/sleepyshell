@@ -14,10 +14,19 @@ function kept(admitted, max, held, isUrgent) {
     return admitted.filter(n => crit.includes(n) || hov.includes(n) || rest.includes(n));
 }
 
-// The normal toasts without a slot: they leave the screen and stay in the bell's list. Kept waiting off screen they
+// The small end of the chain: the toasts without a slot (urgent ones first, so they are not the ones that go), then
+// `arrivals`, the ones that came during a hover, oldest first. The first `rows` are one line each, the next `pills` are
+// pills, and `over` is what does not fit. Arrivals only join at the end, so nothing under the pointer moves.
+function small(admitted, kept, arrivals, rows, pills, isUrgent) {
+    const rest = admitted.filter(n => !kept.includes(n));
+    const chain = [...rest.filter(n => isUrgent(n)), ...rest.filter(n => !isUrgent(n)), ...arrivals];
+    return { rows: chain.slice(0, rows), pills: chain.slice(rows, rows + pills), over: chain.slice(rows + pills) };
+}
+
+// The normal toasts that are not on screen in any size: they leave the toasts and stay in the bell's list. Kept waiting off screen they
 // had no timer and came back much later, long after they were new. Urgent ones wait for a free slot instead.
-function leaving(admitted, kept, held, isUrgent) {
-    return admitted.filter(n => !kept.includes(n) && !isUrgent(n) && !held.includes(n));
+function leaving(admitted, shown, held, isUrgent) {
+    return admitted.filter(n => !shown.includes(n) && !isUrgent(n) && !held.includes(n));
 }
 
 // The normal toasts that lost their slot, for the count in the pill: `before` plus the ones leaving now. One that was

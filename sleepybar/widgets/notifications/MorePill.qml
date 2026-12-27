@@ -3,8 +3,8 @@ import qs
 import qs.components
 import qs.services
 
-// The end of the toast chain: how many notifications are not on screen, normal (pushed out by newer ones, or
-// arrivals past the compact rows during a hover) and urgent (past the slots), merged into one pill: "+3 more",
+// The end of the toast chain: how many notifications are not on screen, normal and urgent, because
+// the rows and pills of the small toasts are full too, merged into one pill: "+3 more",
 // "+2 more urgent" or "+3 more · 2 urgent"; red border while urgent ones are in it. A click
 // opens the bell's list, where all of them are (NotifPopups).
 Item {
