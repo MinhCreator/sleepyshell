@@ -121,8 +121,10 @@ def main():
             bad = 1
             print("--- full output ---\n" + out)
 
-    _, out = run("taken")
+    code, out = run("taken")
     check("a file saved while locked does not reload the lock", "LOCKTEST watching false" in out, out)
+    code, out = run("refused")
+    check("a lock the compositor refused ends in failure, not as an unlock", code == 1, out + f"\nexit {code}")
     return bad
 
 

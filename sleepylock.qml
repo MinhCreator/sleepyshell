@@ -63,7 +63,8 @@ ShellRoot {
                 quit.start();
                 return;
             }
-            Qt.exit(0);
+            // a lock that never held ends in failure: the launchers then say that it did not start
+            Qt.exit(lock.refused && !root.taken ? 1 : 0);
         }
     }
 
