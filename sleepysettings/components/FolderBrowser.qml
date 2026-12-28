@@ -411,7 +411,9 @@ Item {
                     boundsBehavior: Flickable.StopAtBounds
                     model: FolderListModel {
                         id: listModel
-                        folder: "file://" + fb.path
+                        // #, ? and % mean something else in a URL; encoded twice, because the model reads the path as a
+                        // URL a second time
+                        folder: "file://" + fb.path.replace(/[#?%]/g, c => encodeURIComponent(encodeURIComponent(c)))
                         showFiles: fb.mode === "file"
                         showDirs: true
                         showDirsFirst: true
