@@ -151,10 +151,7 @@ TabPage {
         // greyed out (hypridle or python3 missing, or the config file cannot be written): Apply only saves the keys, it runs nothing
         if (tab.needsText !== "" || tab.fileText !== "")
             return;
-        // a settings file that does not parse: idle.py would write hypridle.conf from the defaults
-        tab.error = Settings.brokenNote("hypridle.conf wasn't changed");
-        if (tab.error !== "")
-            return;
+        tab.error = "";
         tab.source = Battery.onBattery ? "--battery" : "--ac";
         tab.running = true;
         tab.awaitingCommit = true;
@@ -169,20 +166,20 @@ TabPage {
     }
 
     // idle.py reads the saved file, so it runs only once the bar said the keys are saved; if the bar went away
-    // first or refused them they are still unapplied and nothing runs on the old file
+    // first or refused them they are still unapplied, the tab says why (TabPage.unsaved) and nothing runs on the old file
     Connections {
         target: Settings
         function onCommitted(keys) {
             if (tab.awaitingCommit && keys.some(k => tab.keys.includes(k)))
                 tab.afterCommit();
         }
-        function onUnsaved(keys, why) {
+        function onUnsaved(keys) {
             if (!tab.awaitingCommit || !keys.some(k => tab.keys.includes(k)))
                 return;
             tab.awaitingCommit = false;
             ackWait.stop();
             tab.running = false;
-            tab.error = why !== "" ? "Your idle settings weren't saved: " + why + ". They're still unapplied." : "Your idle settings weren't saved: Sleepy Shell's bar stopped first. They're still unapplied; Apply again.";
+            tab.error = "";
         }
     }
 

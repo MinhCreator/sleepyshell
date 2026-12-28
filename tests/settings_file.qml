@@ -3,14 +3,15 @@ import Quickshell
 import Quickshell.Io
 import qs.services
 
-// The harness of tests/settings_file.py, which copies it as shell.qml into a throwaway shell folder. Each step edits
-// sleepysettings.toml as an editor would and saves a setting in the same turn of the event loop, so the file watcher
-// cannot have told Settings about the edit yet.
+// The harness of tests/settings_file.py, which copies it as shell.qml into a throwaway shell folder. The steps with a
+// hand edit change sleepysettings.toml as an editor would and save a setting in the same turn of the event loop, so the
+// file watcher cannot have told Settings about the edit yet.
 ShellRoot {
     id: t
 
     property int fails: 0
     property var after: null
+    property string answered: ""   // the last answer: "saved", or why not
     // naming the singleton here starts it, so it has read the file before the first step
     readonly property string path: Settings.path
 
@@ -44,13 +45,16 @@ ShellRoot {
     }
     Connections {
         target: Settings
-        function onCommitted() {
-            const then = t.after;
-            t.after = null;
-            // at once: a read the watcher started earlier may still be on its way
-            if (then)
-                then();
-        }
+        function onCommitted(keys) { t.answer("saved", keys); }
+        function onWriteFailed(keys, why) { t.answer(String(why), keys); }
+    }
+    function answer(what, keys) {
+        const then = t.after;
+        t.after = null;
+        t.answered = what;
+        // at once: a read the watcher started earlier may still be on its way
+        if (then)
+            then(keys);
     }
 
     Component.onCompleted: Qt.callLater(step1)
@@ -65,12 +69,31 @@ ShellRoot {
             Qt.callLater(t.step2);
         });
     }
-    // a half-typed hand edit: the file is damaged, so nothing may be written over it
+    // two saves in the same turn: each is answered once the file holds its own values, not before
     function step2() {
+        const first = keys => {
+            t.check(/^barHeight = 37$/m.test(t.disk()), "the first save is in the file when it is answered");
+            t.after = second;
+            if (keys.includes("toastMax"))
+                second(keys);
+        };
+        const second = keys => {
+            t.after = null;
+            t.check(keys.join() === "toastMax", "the second save has its own answer: " + JSON.stringify(keys));
+            t.check(/^toastMax = 6$/m.test(t.disk()), "the second save is in the file when it is answered");
+            Qt.callLater(t.step3);
+        };
+        after = first;
+        Settings.commitValues({ barHeight: 37 });
+        Settings.commitValues({ toastMax: 6 });
+    }
+    // a half-typed hand edit: the file is damaged, so nothing may be written over it
+    function step3() {
         const half = "[bar]\nbarHeight = \n";
         t.editThenSave(half, { dnd: false }, () => {
             t.check(t.disk() === half, "a damaged file is left as it is");
             t.check(Settings.broken, "and is reported as damaged");
+            t.check(t.answered === "damaged", "the save is answered as not saved: " + t.answered);
             t.done();
         });
     }

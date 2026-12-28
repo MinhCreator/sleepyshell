@@ -173,6 +173,7 @@ FloatingWindow {
     // (Display, review 3, F5) it asks Keep or Revert, since the change would otherwise revert
     // unseen; Apply from the dialog on such a tab stays there, where the countdown shows.
     function leave(next) {
+        root.leaving = null;
         picker.hide();
         const p = current;
         if (p.pending) {
@@ -185,14 +186,37 @@ FloatingWindow {
             }, null, "Keep", "Revert");
         } else if (p.dirty) {
             confirm.ask(p.label + " changes not applied", "You changed settings on this tab but have not applied them.", p.applyStays ? () => p.apply() : () => {
+                root.leaving = { page: p, next: next };
                 p.apply();
-                next();
+                // a tab with only its own draft has no settings to wait for
+                if (p.changes === 0)
+                    root.goOn();
             }, () => {
                 p.discard();
                 next();
             }, null, null, null, null, { count: p.changes, files: p.files });
         } else {
             next();
+        }
+    }
+
+    // Apply from the question goes on only once the settings are saved: a save that fails leaves the change unapplied,
+    // and closing the window would lose it unseen
+    property var leaving: null
+    function goOn() {
+        const l = root.leaving;
+        root.leaving = null;
+        if (l && l.page.changes === 0)
+            l.next();
+    }
+    Connections {
+        target: Settings // qmllint disable unqualified
+        function onCommitted(keys) {
+            if (root.leaving && keys.some(k => root.leaving.page.keys.includes(k)))
+                root.goOn();
+        }
+        function onUnsaved() {
+            root.leaving = null;
         }
     }
 
@@ -905,7 +929,7 @@ FloatingWindow {
             busy: root.current.busy
             pending: root.current.pending
             idleText: root.current.note !== "" ? "No changes  ·  " + root.current.note : "No changes"
-            dirtyText: root.current.dirtyText
+            dirtyText: (root.current.unsaved !== "" ? "Not saved  ·  " : "") + root.current.dirtyText
             pendingText: root.current.pendingText
             files: root.current.files
             afterNote: root.current.afterNote

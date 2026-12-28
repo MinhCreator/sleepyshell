@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A save of the shell's own must not overwrite a hand edit it has not read yet.
+"""A save of the shell's own must not overwrite a hand edit it has not read yet, and is answered once it is in the file.
 
 Runs tests/settings_file.qml headless in a throwaway copy of the shell, so the real
 sleepysettings.toml is never touched. Needs qs. Exits 0 when every step passes.

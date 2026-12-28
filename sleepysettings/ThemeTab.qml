@@ -126,10 +126,6 @@ TabPage {
         tab.error = "";
         if (!tab.runsTheme && app.length === 0)
             return;
-        // a settings file that does not parse: theme.py and appearance.py would apply the defaults
-        tab.error = Settings.brokenNote("The theme wasn't changed");
-        if (tab.error !== "")
-            return;
         tab.appKeys = app;
         tab.themeAfterApp = tab.runsTheme;
         tab.running = true;
@@ -180,14 +176,15 @@ TabPage {
     property string error: ""
 
     // the scripts read the saved file, so they run only once the bar said the keys are saved; if the bar went
-    // away first or refused them they are still unapplied and nothing runs on the old file
+    // away first or refused them they are still unapplied, the tab says why (TabPage.unsaved) and nothing runs on the
+    // old file
     Connections {
         target: Settings
         function onCommitted(keys) {
             if (tab.awaitingCommit && keys.some(k => tab.paletteKeys.includes(k) || tab.appKeys.includes(k)))
                 tab.afterCommit();
         }
-        function onUnsaved(keys, why) {
+        function onUnsaved(keys) {
             if (!tab.awaitingCommit || !keys.some(k => tab.paletteKeys.includes(k) || tab.appKeys.includes(k)))
                 return;
             tab.awaitingCommit = false;
@@ -195,7 +192,7 @@ TabPage {
             tab.themeAfterApp = false;
             tab.appKeys = [];
             tab.running = false;
-            tab.error = why !== "" ? "Your theme settings weren't saved: " + why + ". They're still unapplied." : "Your theme settings weren't saved: Sleepy Shell's bar stopped first. They're still unapplied; Apply again.";
+            tab.error = "";
         }
     }
 
