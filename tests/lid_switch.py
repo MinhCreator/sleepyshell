@@ -3,11 +3,12 @@
 
 Without a bind that sends sleepyshell:lid:closed nobody handled the lid: logind was told to leave it, and the Bar never
 heard of it, so a closed laptop stayed unlocked. Runs tests/lid_switch.qml headless in a throwaway copy of the shell,
-with a stand-in for systemd-inhibit first on PATH, and reads the module that tools/install.py writes. Needs qs.
+with stand-ins for systemd-inhibit and hyprctl first on PATH, and reads the module that tools/install.py writes. Needs qs.
 Exits 0 when every step passes.
 
     python3 tests/lid_switch.py
 """
+import json
 import os
 import select
 import shutil
@@ -19,9 +20,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 EVENT = "sleepyshell:lid:closed"
-BIND = f'hl.bind("switch:on:Lid Switch", hl.dsp.event("{EVENT}"), {{ locked = true }})\n'
+KEY = "switch:on:Lid Switch"
+BIND = f'hl.bind("{KEY}", hl.dsp.event("{EVENT}"), {{ locked = true }})\n'
 # notes its process, drops its own options and becomes the command that holds the lid
 INHIBIT = '#!/bin/sh\necho $$ >"$HELD"\nwhile case $1 in --*) true ;; *) false ;; esac; do shift; done\nexec "$@"\n'
+# the running Hyprland: answers with the list of the case, or fails when there is none
+HYPRCTL = '#!/bin/sh\n[ "$*" = "binds -j" ] && exec cat "$BINDS"\n'
+
+
+def live(key=KEY, locked=True, modmask=0, submap=""):
+    """a keybind as `hyprctl binds -j` lists it: what a Lua bind does is not in it"""
+    return {"locked": locked, "modmask": modmask, "submap": submap, "key": key, "dispatcher": "function: 0x1", "arg": "1"}
+
+
 
 failures = []
 
@@ -57,27 +68,44 @@ def bar(tmp):
     (tmp / "bin").mkdir()
     (tmp / "bin" / "systemd-inhibit").write_text(INHIBIT)
     (tmp / "bin" / "systemd-inhibit").chmod(0o755)
+    (tmp / "bin" / "hyprctl").write_text(HYPRCTL)
+    (tmp / "bin" / "hyprctl").chmod(0o755)
+    tablet = "switch:on:Tablet Mode Switch"
+    # the config, the keybinds Hyprland has (None: it does not answer), who must handle the lid
     cases = {
-        "bound": (BIND, "shell"),
-        "bound-conf": ("bindl = , switch:on:Lid Switch, event, " + EVENT + "\n", "shell"),
-        "not-bound": ('hl.bind("SUPER + T", hl.dsp.exec_cmd("kitty"))\n', "unbound"),
-        "commented-out": ("-- " + BIND, "unbound"),
-        "other-lid-bind": ('hl.bind("switch:on:Lid Switch", hl.dsp.exec_cmd("true"))\n', "unbound"),
-        "not-a-lid": (BIND.replace("switch:on:Lid Switch", "SUPER + L"), "unbound"),
-        "no-config": (None, "unbound"),
+        "bound": (BIND, [live("T", modmask=64), live()], "shell"),
+        "bound-conf": ("bindl = , switch:on:Lid Switch, event, " + EVENT + "\n", [live()], "shell"),
+        "not-bound": ('hl.bind("SUPER + T", hl.dsp.exec_cmd("kitty"))\n', [live("T", modmask=64)], "unbound"),
+        "commented-out": ("-- " + BIND, [], "unbound"),
+        "other-lid-bind": ('hl.bind("switch:on:Lid Switch", hl.dsp.exec_cmd("true"))\n', [live(locked=False)], "unbound"),
+        "not-a-lid": (BIND.replace("switch:on:Lid Switch", "SUPER + L"), [live("L", modmask=64)], "unbound"),
+        "no-config": (None, [], "unbound"),
+        # in the file, but Hyprland never made the keybind or took it away again
+        "never-reached": ("if false then\n" + BIND + "end\n", [], "unbound"),
+        "never-reached-beside-another": ("if false then\n" + BIND + "end\n" + BIND.replace(f'event("{EVENT}")', 'exec_cmd("true")'),
+                                         [live()], "unbound"),
+        "hyprland-does-not-answer": (BIND, None, "unbound"),
+        # keybinds that do not fire each time the lid closes, or not with the screen locked
+        "lid-opens": (BIND.replace("switch:on", "switch:off"), [live("switch:off:Lid Switch")], "unbound"),
+        "other-switch": (BIND.replace(KEY, tablet), [live(tablet)], "unbound"),
+        "with-a-modifier": (BIND.replace(KEY, "SUPER + " + KEY), [live(modmask=64)], "unbound"),
+        "not-when-locked": (BIND.replace("true", "false"), [live(locked=False)], "unbound"),
+        "in-a-submap": ("submap = x\nbindl = , " + KEY + ", event, " + EVENT + "\nsubmap = reset\n", [live(submap="x")], "unbound"),
     }
-    for case, (config, wanted) in cases.items():
+    for case, (config, binds, wanted) in cases.items():
         home = tmp / case
         # nothing of the running session: no display, no bus, its own home and runtime folder
         env = {"PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "LANG": "C.UTF-8", "QT_QPA_PLATFORM": "offscreen",
-               "HELD": str(home / "held"), "HOME": str(home)}
+               "HELD": str(home / "held"), "BINDS": str(home / "binds"), "HOME": str(home)}
         for var, name in (("XDG_RUNTIME_DIR", "run"), ("XDG_CONFIG_HOME", "config"), ("XDG_CACHE_HOME", "cache"),
                           ("XDG_STATE_HOME", "state"), ("XDG_DATA_HOME", "data")):
             (home / name).mkdir(mode=0o700, parents=True)
             env[var] = str(home / name)
         if config is not None:
             (home / "config" / "hypr").mkdir()
-            (home / "config" / "hypr" / ("hyprland.conf" if config.startswith("bindl") else "hyprland.lua")).write_text(config)
+            (home / "config" / "hypr" / ("hyprland.conf" if "bindl = " in config else "hyprland.lua")).write_text(config)
+        if binds is not None:
+            (home / "binds").write_text(json.dumps(binds))
         qs, answer = first_answer(shell, env)
         holder = None
         try:
@@ -101,12 +129,17 @@ def installer(tmp):
     home = tmp / "installer"
     (home / ".config" / "hypr" / "modules").mkdir(parents=True)
     (home / ".config" / "hypr" / "hyprland.lua").write_text('require("modules.sleepyshell")\n')
-    env = {"PATH": os.environ["PATH"], "LANG": "C.UTF-8", "HOME": str(home)}
+    (home / "bin").mkdir()
+    (home / "bin" / "hyprctl").write_text(HYPRCTL)
+    (home / "bin" / "hyprctl").chmod(0o755)
+    opens = "switch:off:Lid Switch"
+    (home / "binds").write_text(json.dumps([live(), live(opens)]))
+    env = {"PATH": f"{home / 'bin'}:{os.environ['PATH']}", "LANG": "C.UTF-8", "HOME": str(home), "BINDS": str(home / "binds")}
     code = f"import sys; sys.path.insert(0, {str(ROOT / 'tools')!r}); import install; print(install.plan(False)['module']['text'])"
     text = subprocess.run([sys.executable, "-I", "-B", "-c", code], env=env, capture_output=True, text=True, timeout=60).stdout
     (home / ".config" / "hypr" / "modules" / "sleepyshell.lua").write_text(text)
-    for event in (EVENT, "sleepyshell:lid:open"):
-        found = subprocess.run([sys.executable, "-I", "-B", str(ROOT / "scripts" / "hyprconf.py"), "has-switch", event],
+    for key, event in ((KEY, EVENT), (opens, "sleepyshell:lid:open")):
+        found = subprocess.run([sys.executable, "-I", "-B", str(ROOT / "scripts" / "hyprconf.py"), "has-switch", key, event],
                                env=env, capture_output=True, timeout=60).returncode
         check(found == 0, f"the Installer's module sends {event}")
 

@@ -7,8 +7,10 @@
                                         modules.programs returns (terminal, browser, editor, ...) and the
                                         workspace rules (as in discover); read-only, for the Apps tab
 
-  hyprconf.py has-switch EVENT [--root PATH]
-                                        prints nothing; exit 0 when a switch bind (the lid) sends the custom event EVENT, else 1
+  hyprconf.py has-switch KEY EVENT [--root PATH]
+                                        prints nothing; exit 0 when the switch bind KEY ("switch:on:Lid Switch") sends the custom
+                                        event EVENT, also while the screen is locked, else 1. The only command that asks the
+                                        running Hyprland (`hyprctl binds -j`)
 
   hyprconf.py set-programs [--root PATH] [--dry-run] KEY=VALUE...
                                         {"ok", "changed", "file", "changes", "skipped", "shown", "backup", "message"}: set the string
@@ -125,6 +127,7 @@ import math
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 import unicodedata
@@ -2258,10 +2261,24 @@ def parse_binds(file_arg, resolve_root=None):
 
 
 
-def has_switch(event, root_arg=None):
-    """Does a switch bind of the config send this custom event? One that could not be read counts as no."""
-    return any(b["key"].lower().startswith("switch:") and b["action"] == "Event " + event
-               for b in discover(root_arg)["binds"])
+def has_switch(key, event, root_arg=None):
+    """Does Hyprland send this custom event each time the switch does KEY? Every doubt counts as no.
+
+    Hyprland does not tell what a Lua keybind does, and the file does not tell whether Hyprland ever reached the line
+    (a false `if`, an unbind, an error above it). So both must have it, and Hyprland must have as many keybinds for KEY
+    as the file: with fewer, the missing one can be the one that sends the event.
+    """
+    found = [b for b in discover(root_arg)["binds"]
+             if b["key"] == key and not b["mods"] and "locked" in b["flags"] and not b.get("submap")]
+    if not any(b["action"] == "Event " + event for b in found):
+        return False
+    try:
+        answer = subprocess.run(["hyprctl", "binds", "-j"], capture_output=True, timeout=5, check=True).stdout
+        live = [b for b in json.loads(answer)
+                if b["key"] == key and b["modmask"] == 0 and b["locked"] is True and b["submap"] == ""]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return False
+    return len(live) >= len(found)
 
 
 def main():
@@ -2269,7 +2286,8 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     dp = sub.add_parser("discover", help="print the config's files, binds, workspace rules and monitors as JSON")
     dp.add_argument("--root", help="config folder or main file (default ~/.config/hypr)")
-    hs = sub.add_parser("has-switch", help="exit 0 when a switch bind sends the custom event EVENT (read-only)")
+    hs = sub.add_parser("has-switch", help="exit 0 when the switch bind KEY sends the custom event EVENT (read-only)")
+    hs.add_argument("key", help="the key of the bind, such as 'switch:on:Lid Switch'")
     hs.add_argument("event", help="the event, such as sleepyshell:lid:closed")
     hs.add_argument("--root", help="config folder or main file (default ~/.config/hypr)")
     ap2 = sub.add_parser("add-require", help="add the line that makes the config load FILE (a backup of the main file is kept)")
@@ -2297,7 +2315,7 @@ def main():
     wp.add_argument("--confirmed", default="", metavar="SHA256", help="the hash of the change the user saw and accepted")
     args = ap.parse_args()
     if args.cmd == "has-switch":
-        return 0 if has_switch(args.event, args.root) else 1
+        return 0 if has_switch(args.key, args.event, args.root) else 1
     if args.cmd == "write-binds":
         result, code = write_binds(args.path, args.confirmed, sys.stdin.read())
         json.dump(result, sys.stdout, ensure_ascii=False)

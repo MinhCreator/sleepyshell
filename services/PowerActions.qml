@@ -13,7 +13,7 @@ Singleton {
     property var inhibitCommand: ["systemd-inhibit", "--what=handle-lid-switch", "--mode=block", "--who=sleepyshell", "--why=sleepyshell handles the lid itself", "cat"]
 
     // does Hyprland tell the shell that the lid closes? (exit 0: yes)
-    readonly property var lidBoundCommand: ["timeout", "20", "python3", "-I", Quickshell.shellPath("scripts/hyprconf.py"), "has-switch", "sleepyshell:lid:closed"]
+    readonly property var lidBoundCommand: ["timeout", "20", "python3", "-I", Quickshell.shellPath("scripts/hyprconf.py"), "has-switch", "switch:on:Lid Switch", "sleepyshell:lid:closed"]
 
     // urgency: "low" | "normal" | "critical"
     function notify(urgency, title, body) {
