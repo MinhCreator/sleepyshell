@@ -48,8 +48,8 @@ def main():
         tmp = Path(tmp)
         (tmp / "bin").mkdir()
         (tmp / "run").mkdir(mode=0o700)
-        # a lock screen that starts a helper, then dies; the helper's output is not the test's pipe
-        for name, body in {"qs": 'sleep 600 >/dev/null 2>&1 &\necho $! >"$PIDFILE"\nexit 1', "notify-send": 'echo "$*" >"$NOTED"',
+        # a lock screen that starts a helper that runs until it is killed, then dies; the helper's output is not the test's pipe
+        for name, body in {"qs": 'tail -f /dev/null >/dev/null 2>&1 &\necho $! >"$PIDFILE"\nexit 1', "notify-send": 'echo "$*" >"$NOTED"',
                            "systemd-run": "exit 1"}.items():
             (tmp / "bin" / name).write_text("#!/bin/sh\n" + body + "\n")
             (tmp / "bin" / name).chmod(0o755)

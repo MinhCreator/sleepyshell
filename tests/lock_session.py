@@ -7,6 +7,7 @@ and for PAM: nothing is locked and no password is checked. gdbus and awww are fa
     python3 tests/lock_session.py
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -23,15 +24,6 @@ QtObject {
     property bool locked: false
     property bool secure: false
     default property Component surface
-    // Hyprland confirms after 5 s at the latest, when a monitor draws no lock frame
-    property Timer confirm: Timer {
-        interval: 5500
-        onTriggered: {
-            lock.secure = true;
-            console.log("LOCKTEST held");
-            Qt.callLater(Qt.quit);
-        }
-    }
     onLockedChanged: {
         if (!locked)
             return;
@@ -39,7 +31,10 @@ QtObject {
             // the compositor's `finished`: locked reads false, never secure
             Qt.callLater(() => lock.locked = false);
         } else if (Quickshell.env("LOCKTEST") === "late") {
-            confirm.start();
+            // after the start; GUARD in the test then lets the time limit run out
+            Qt.callLater(() => lock.secure = true);
+        } else if (Quickshell.env("LOCKTEST") === "never") {
+            return;
         } else {
             lock.secure = true;
             Qt.callLater(() => {
@@ -71,6 +66,23 @@ QtObject {
 """,
 }
 
+# Hyprland confirms a lock after 5 s at the latest, when a monitor draws no lock frame
+HYPRLAND_MS = 5000
+# The time limit of sleepylock.qml does not run here: its own signal is sent, once the lock is confirmed or, in the
+# case "never", without that. So no test waits for it.
+LIMIT = re.compile(r"        interval: (\d+)\n        running: true\n")
+GUARD = """        running: false
+        readonly property bool held: lock.secure
+        onHeldChanged: {
+            if (!held)
+                return;
+            triggered();
+            console.log("LOCKTEST held");
+            Qt.callLater(Qt.quit);
+        }
+        Component.onCompleted: if (Quickshell.env("LOCKTEST") === "never") Qt.callLater(triggered)
+"""
+
 FAKE_BIN = {
     "gdbus": """case "$*" in
     *GetSession*) echo "(objectpath '/org/freedesktop/login1/session/_1',)" ;;
@@ -88,7 +100,9 @@ def run(case):
         for name in ("sleepylock", "services", "components", "themes", "scripts"):
             shutil.copytree(ROOT / name, shell / name)
         shutil.copy(ROOT / "Theme.qml", shell / "Theme.qml")
-        shutil.copy(ROOT / "sleepylock.qml", shell / "shell.qml")
+        text = (ROOT / "sleepylock.qml").read_text()
+        assert len(LIMIT.findall(text)) == 1, "sleepylock.qml: the time limit is not found"
+        (shell / "shell.qml").write_text(LIMIT.sub(lambda _: GUARD, text) if case in ("late", "never") else text)
         # a layer-shell window, which offscreen has none of
         (shell / "components" / "ReloadToast.qml").write_text("import QtQuick\nItem {}\n")
         (shell / "fakes").mkdir()
@@ -137,7 +151,12 @@ def main():
     code, out = run("refused")
     check("a lock the compositor refused ends in failure, not as an unlock", code == 1, out + f"\nexit {code}")
     code, out = run("late")
-    check("a lock the compositor confirms late is kept", "LOCKTEST held" in out, out + f"\nexit {code}")
+    check("a lock the compositor confirms late is kept", code == 0 and "LOCKTEST held" in out, out + f"\nexit {code}")
+    limit = int(LIMIT.search((ROOT / "sleepylock.qml").read_text()).group(1))
+    check("the time limit is longer than Hyprland needs", limit > HYPRLAND_MS, f"{limit} ms")
+    code, out = run("never")
+    check("a lock the compositor never confirms ends in failure", code == 1 and "did not take the lock" in out,
+          out + f"\nexit {code}")
     return bad
 
 
