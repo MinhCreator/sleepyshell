@@ -27,7 +27,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 1
 
@@ -37,7 +37,7 @@ jobs:
 
       - name: Run Claude Code Review
         id: claude-review
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           plugin_marketplaces: 'https://github.com/anthropics/claude-code.git'
@@ -51,6 +51,29 @@ jobs:
             --append-subagent-system-prompt "Before you review code or validate a finding, read .github/review/CHECKLIST.md in the repository root. It holds the project rules: treat it as the CLAUDE.md of this project, applying to every file."
           # See https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md
           # or https://code.claude.com/docs/en/cli-reference for available options
+
+      # The action hides Claude's output, so a refused token and a used-up limit both read "is_error: true". A run
+      # that cost nothing never reached the model: its result is the error itself, with no text from the pull request.
+      - name: Say why Claude did not answer
+        if: ${{ failure() && steps.claude-review.outcome == 'failure' }}
+        run: |
+          python3 -I - "$RUNNER_TEMP/claude-execution-output.json" <<'EOF'
+          import json, re, sys
+          try:
+              with open(sys.argv[1]) as f:
+                  results = [m for m in json.load(f) if m.get("type") == "result"]
+          except (OSError, ValueError):
+              results = []
+          if not results:
+              print("No result was written: see the log of the review step.")
+          elif results[-1].get("total_cost_usd") != 0:
+              print("Claude answered before it failed, so its text is not printed.")
+          else:
+              # one line behind a prefix, so nothing in it is read as a workflow command; GitHub masks the secret
+              # itself, and this also covers another token
+              why = json.dumps([results[-1].get(k) for k in ("subtype", "api_error_status", "result", "errors")])
+              print("Reason: " + re.sub(r"sk-ant-[A-Za-z0-9_-]+|Bearer [A-Za-z0-9._~+/=-]+", "[token]", why)[:600])
+          EOF
 
       # A run can end green without having reviewed anything, so look for what it left on the pull request.
       - name: Check that a review was posted
