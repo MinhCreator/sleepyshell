@@ -90,6 +90,15 @@ def main():
             guard.rmdir()
             print(f"lock_flock: {name}: starts without a usable guard: {'PASS' if started else 'FAIL'}")
             bad |= not started
+        # hypridle as a systemd unit: the trial scope works, the real one does not
+        (tmp / "bin" / "systemd-run").write_text('#!/bin/sh\ncase "$*" in *"-- true") exit 0 ;; esac\nexit 1\n')
+        (tmp / "pid").unlink(missing_ok=True)
+        subprocess.run(idle_command(env), env=env | {"INVOCATION_ID": "1"}, timeout=30)
+        started = (tmp / "pid").exists()
+        if started:
+            os.kill(int((tmp / "pid").read_text()), signal.SIGKILL)
+        print(f"lock_flock: hypridle lock_cmd: starts when its scope cannot be made: {'PASS' if started else 'FAIL'}")
+        bad |= not started
     return bad
 
 

@@ -381,10 +381,11 @@ class UnusablePath(Exception):
 
 def shell_word(path):
     """path as one word of sh that hyprlang leaves alone on its way there: it reads $NAME as a variable and {{ as a sum,
-    so the word is cut after every $ and between braces; '' joins the pieces again. (# is config()'s part.)"""
+    drops a backslash before a brace, so the word is cut after every $, between braces and between those two; '' joins
+    the pieces again. (# is config()'s part.)"""
     if "\n" in path or "\r" in path:
         raise UnusablePath("the shell's folder name has a line break")
-    return "''".join(shlex.quote(part) for part in re.split(r"(?<=[$#])|(?<=\{)(?=\{)", path) if part)
+    return "''".join(shlex.quote(part) for part in re.split(r"(?<=[$#])|(?<=\{)(?=\{)|(?<=\\)(?=[{}])", path) if part)
 
 
 def config(s):
@@ -407,11 +408,12 @@ def config(s):
     # hypridle run by systemd (hypridle.service) runs lock_cmd inside the unit's cgroup, and the restart after a change
     # of power source (below, from the bar's PowerPolicy) stops everything in it: the lock screen died and left the
     # session locked with nothing to unlock it. The lock gets a scope of its own first. INVOCATION_ID is set only inside
-    # a systemd unit; a scope that cannot be made (the trial run fails) leaves the lock to start as before, never not at all.
+    # a systemd unit; a scope that cannot be made (the trial run fails) leaves the lock to start as before, never not at all:
+    # also when only the second call fails, so it is no exec.
     if shutil.which("systemd-run"):
         scope = "systemd-run --user --scope --quiet --collect --"
         lock = (f'if [ -n "${{INVOCATION_ID:-}}" ] && {scope} true >/dev/null 2>&1; then '
-                f'exec {scope} sh -c {shlex.quote(lock)}; fi; {lock}')
+                f'{scope} sh -c {shlex.quote(lock)} && exit; fi; {lock}')
     out = [
         HEADER,
         "# overwritten. Edit them in the settings window (Idle tab) or sleepysettings.toml.",

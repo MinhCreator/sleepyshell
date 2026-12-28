@@ -2,12 +2,13 @@
 """The lock command of hypridle.conf still starts the lock screen when the shell's folder has #, $ or braces in its name.
 
 Runs `scripts/idle.py --print` from a throwaway copy in such a folder, reads lock_cmd the way hyprlang does (its
-parseLine: # starts a comment, ## is one #, $NAME is an environment variable, {{ starts a sum) and runs it with sh and a
+parseLine: # starts a comment, ## is one #, $NAME is an environment variable, {{ starts a sum, a backslash before a brace is dropped) and runs it with sh and a
 fake qs that records the path it got. Needs python, sh and flock. Exits 0 when every case passes.
 
     python3 tests/idle_lock_path.py
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -15,7 +16,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-NAMES = ["plain", "c# projects", "a##b###c", "$HOME and $XDG_RUNTIME_DIR", "{{1+1}} {{{x", "it's #1 $'q'"]
+NAMES = ["plain", "c# projects", "a##b###c", "$HOME and $XDG_RUNTIME_DIR", "{{1+1}} {{{x", "it's #1 $'q'", r"a\{{1+1}} b\}} c\{d\}"]
 
 
 def hyprlang(line, env):
@@ -31,8 +32,8 @@ def hyprlang(line, env):
     value = line.partition("=")[2].strip()
     for name in sorted(env, key=len, reverse=True):
         value = value.replace("$" + name, env[name])
-    assert "{{" not in value, "hyprlang would read a sum: " + value
-    return value
+    assert not re.search(r"(?<!\\)\{\{", value), "hyprlang would read a sum: " + value
+    return re.sub(r"\\([{}])", r"\1", value)
 
 
 def main():
