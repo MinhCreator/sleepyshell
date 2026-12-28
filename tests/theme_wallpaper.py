@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""A wallpaper reaches ImageMagick only as the raster picture its first bytes show, whatever its name says.
+"""A wallpaper reaches ImageMagick only as the raster picture its first bytes show, whatever its name says,
+and an animated WebP reaches neither ImageMagick nor awww.
 
 Runs `scripts/theme.py FILE` in a throwaway copy with its own HOME; awww, magick and matugen are fakes first on PATH,
 and the magick fake records its arguments and what it got on stdin. Needs python and sh. Exits 0 when every case
@@ -21,6 +22,8 @@ CASES = [
     ("a.png", PNG, "png"),
     ("b [0] *%d@.jpg", b"\xff\xd8\xffdata", "jpeg"),
     ("c.webp", b"RIFF\0\0\0\0WEBPdata", "webp"),
+    ("still.webp", b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\x10data", "webp"),
+    ("moving.webp", b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\x12data", None),
     ("d.png", b"GIF89adata", "gif"),
     ("e.png", b'<svg xmlns="http://www.w3.org/2000/svg"/>', None),
     ("f.jpg", b"push graphic-context\n", None),
@@ -34,7 +37,7 @@ def main():
     try:
         shutil.copytree(ROOT / "scripts", tmp / "shell" / "scripts")
         (tmp / "bin").mkdir()
-        fakes = {"awww": "exit 0", "swww": "exit 0", "matugen": "exit 0",
+        fakes = {"awww": 'echo "$*" >>"$OUT/awww"', "swww": "exit 0", "notify-send": "exit 0", "matugen": "exit 0",
                  "magick": 'printf "%s\\n" "$@" >"$OUT/args"; cat >"$OUT/stdin"; echo "  1: (1,2,3) #010203 x"'}
         for name, body in fakes.items():
             (tmp / "bin" / name).write_text("#!/bin/sh\n" + body + "\n")
@@ -61,6 +64,18 @@ def main():
                 failures.append(f"{name}: wanted {source} with the file on stdin, got {args!r}")
             elif "-limit" not in args[:args.index(source)]:
                 failures.append(f"{name}: no resource limit before the picture: {args!r}")
+        if "moving.webp" in (tmp / "awww").read_text():
+            failures.append("an animated WebP was given to awww")
+        # the changer goes by name: it must pass the animated one, not stop at it for ever
+        walls = tmp / "walls"
+        walls.mkdir()
+        (walls / "a.webp").write_bytes(dict((n, c) for n, c, _ in CASES)["moving.webp"])
+        (walls / "b.png").write_bytes(PNG)
+        (tmp / "settings.toml").write_text(f'[theme]\nwallpaperDir = "{walls}"\nwallpaperOrder = "name"\n')
+        done = subprocess.run([sys.executable, "-I", "-B", str(tmp / "shell" / "scripts" / "theme.py"), "--auto"],
+                              env={**env, "THEME_PROC": str(walls)}, cwd=tmp, capture_output=True, text=True, timeout=60)
+        if done.returncode != 0 or "b.png" not in (tmp / "awww").read_text().splitlines()[-1]:
+            failures.append(f"the changer did not pass the animated WebP: exit {done.returncode}: {done.stderr[-500:]}")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     for f in failures:
