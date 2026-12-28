@@ -343,9 +343,10 @@ Singleton {
                 id: nth + ":" + src,
                 start: lineStart,
                 end: lineEnd < 0 ? end : end + 1,
-                // nothing but the bind is on its line(s): no other code, and no comment or string that goes on past them
+                // nothing but the bind is on its line(s): no other code, and no comment or string that goes on past them; and
+                // the code on the lines before and after does not belong to it
                 alone: depth === 0 && (lineStart === 0 || code[lineStart - 1] === "\n") && (lineEnd < 0 || code[lineEnd] === "\n")
-                    && /^[\s;]*$/.test(code.slice(lineStart, m.index) + code.slice(i, end)),
+                    && /^[\s;]*$/.test(code.slice(lineStart, m.index) + code.slice(i, end)) && Lua.standsAlone(code, m.index, end),
                 // the keys are written out; a loop's variable (or one not known here) can stand for many keys
                 oneKey: splitTop(args[0], "..").every(t => Lua.literal(t) !== null || (t in vars && !String(vars[t]).includes("…")))
             });
@@ -407,10 +408,16 @@ Singleton {
     // `apply`: the write is the tab's Apply (its draft is dropped once the file is written); `sha`: the change the user
     // saw and accepted for a file Sleepysettings did not create (hyprconf.py write-binds refuses that file without it)
     function writeCustom(list, apply, sha) {
+        // the file can have changed since the draft was made
+        const refused = refusal(fileCustom.filter(b => removed.includes(b.id)));
+        if (refused !== "") {
+            writeError = refused + " Your changes are still there to apply.";
+            return;
+        }
         let text = customText;
         // from the end, so the places before it stay right
         for (const b of fileCustom.slice().reverse())
-            if (removed.includes(b.id) && b.alone)
+            if (removed.includes(b.id))
                 text = text.slice(0, b.start) + text.slice(b.end);
         const fresh = text.trim() === "";
         if (fresh)
@@ -643,14 +650,22 @@ Singleton {
         return settle(current().filter(b => !root.isShellBind(b, event)));
     }
 
+    // why the binds `gone` cannot be taken out of the file, or ""
+    function refusal(gone) {
+        if (gone.some(b => !b.alone))
+            return "A keybind to remove is part of other code in " + fileName(customPath) + ", so it can't be removed here. Open the file and edit it by hand.";
+        return "";
+    }
+
     // stage `list`, or nothing when it is the file's binds unchanged: removing a pending add left
     // an empty staged list behind, so the tab stayed dirty with nothing to apply (review 3, F45).
     // A bind added in the tab has no source line, so re-adding a removed file bind still differs.
     // Returns "" or, when `list` lacks a bind that cannot be taken out of the file on its own, why nothing was staged.
     function settle(list) {
         const gone = current().filter(b => b.id !== "" && !list.some(x => x.id === b.id));
-        if (gone.some(b => !b.alone))
-            return "The line of this keybind in " + fileName(customPath) + " holds something else too, so it can't be removed here. Open the file and edit it by hand.";
+        const refused = refusal(gone);
+        if (refused !== "")
+            return refused;
         const same = list.length === fileCustom.length && list.every((b, i) => b.id === fileCustom[i].id);
         removed = same ? [] : removed.concat(gone.map(b => b.id));
         staged = same ? null : list;

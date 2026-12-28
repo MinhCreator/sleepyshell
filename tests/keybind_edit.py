@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Removing a keybind on the Keybinds tab removes exactly that one, and a key that is taken is found, whichever way it is written.
+A keybind that is part of other code is refused, and the written file is still Lua (checked when luac is there).
 An import removes only the keybinds that its preview named, and never a loop.
 
 Runs tests/keybind_edit.qml headless in a throwaway copy of the services, with a small Hyprland config. Needs qs.
@@ -82,6 +83,11 @@ def main():
         if passed and binds.read_text() != expected():
             passed = False
             lines.append("EDITTEST FAIL the file holds something else:\n" + binds.read_text())
+        if passed and shutil.which("luac"):
+            parsed = subprocess.run(["luac", "-p", str(binds)], timeout=30, capture_output=True, text=True)
+            if parsed.returncode != 0:
+                passed = False
+                lines.append("EDITTEST FAIL the file is no Lua any more: " + parsed.stderr)
         print("\n".join(lines))
         if not passed:
             print("--- full output ---\n" + out)

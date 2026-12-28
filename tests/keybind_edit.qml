@@ -67,8 +67,39 @@ ShellRoot {
         t.binds.customText = file;
     }
 
+    // a keybind that is part of the code before or after it is refused, whichever line that code is on
+    function joined() {
+        const file = t.binds.customText;
+        const bind = 'hl.bind("SUPER + 4", hl.dsp.exec_cmd("echo mine"))';
+        const tried = text => {
+            t.binds.customText = text;
+            const refusal = t.binds.remove(0);
+            const staged = t.binds.dirty;
+            t.binds.discard();
+            return refusal.includes("edit it by hand") && !staged ? "refused" : refusal === "" && staged ? "removed" : "unclear: " + refusal;
+        };
+        for (const part of [bind + "\n:set_enabled(false)\n", bind + " -- note\n\n  :set_enabled(false)\n", bind + "\n.x = 1\n", bind + "\n(f or g)()\n",
+                "f()\n" + bind + ";\n(f or g)()\n", bind + '\n"text"\n', "local h =\n" + bind + "\n", "local h = -- note\n" + bind + "\nf()\n", "f(1,\n" + bind + "\n)\n",
+                "local h = a or\n" + bind + "\n", "local h = a\nand b == c or not\n" + bind + "\n", "local h = f() ..\n" + bind + "\n", "return\n" + bind + "\n", "local h = {\n" + bind + "\n}\n"])
+            check(tried(part) === "refused", "part of other code is refused: " + tried(part) + ": " + part.replace(/\n/g, "|"));
+        for (const whole of [bind, "f()\n" + bind + "\ng()\n", "local a = 1\n" + bind + ";\nlocal b = 2\n", 'local a = "return"\n' + bind + "\n-- and :this\norder = 1\n",
+                "if a then\n" + bind + "\nend\n", "local a = {}\n" + bind + "\nreturn a\n"])
+            check(tried(whole) === "removed", "a statement of its own is removed: " + tried(whole) + ": " + whole.replace(/\n/g, "|"));
+
+        // the code after it came by hand while the draft waited: Apply writes nothing and says so
+        t.binds.customText = bind + "\n";
+        t.binds.remove(0);
+        t.binds.customText = bind + "\n:set_enabled(false)\n";
+        t.binds.apply();
+        check(t.binds.writeError.includes("edit it by hand") && t.binds.dirty && !t.binds.busy, "Apply refuses too: " + t.binds.writeError);
+        t.binds.discard();
+        t.binds.writeError = "";
+        t.binds.customText = file;
+    }
+
     function run() {
         imports();
+        joined();
         const combos = t.binds.custom.map(b => b.combo.slice(-1)).join("");
         check(combos === "ABCDEGGH", "the keybinds of the file, without the one in a comment: " + combos);
         check(t.binds.custom.find(b => b.combo === "SUPER + B")?.run === 'echo ")" gone', "a command in long brackets is read");

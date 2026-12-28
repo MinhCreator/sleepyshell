@@ -79,3 +79,19 @@ function literal(expr) {
     // Lua leaves out a line end right after the opening brackets
     return long ? s.slice(long[0].length, -long[0].length).replace(/^\r?\n/, "") : unstr(s.slice(1, -1));
 }
+
+// is the call at start..end of `code` (from scan()) a statement of its own, so the text without it means the same? Lua reads
+// on over line ends: `local h =` before the call, or `:name()` or `(` after it, makes it part of something else. When
+// that is not clear the answer is no.
+function standsAlone(code, start, end) {
+    let p = start - 1;
+    while (p >= 0 && /\s/.test(code[p]))
+        p--;
+    const before = code.slice(Math.max(0, p - 9), p + 1);
+    const next = /\S/g;
+    next.lastIndex = end;
+    const m = next.exec(code);
+    const after = m ? code.slice(m.index, m.index + 4) : "";
+    return /(^|[\w;)\]}"])$/.test(before) && !/\b(and|or|not|return|in|if|while|until|elseif|local|function|goto)$/.test(before)
+        && /^($|[;\w])/.test(after) && !/^(and|or)\b/.test(after);
+}
