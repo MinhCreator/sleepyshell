@@ -114,7 +114,8 @@ run a command of the caller's choosing.
   `sleepyshell:lid:closed|open` and `sleepyshell:dim|undim`. They open a popup, start the lock screen, re-read
   the Caps Lock LED, open or close the Keybinds window, switch the keybind overlay or the click circles, or dim the
   bar. The shell takes the lid over from logind only while a
-  switch bind for that event is in the Hyprland config, and logind gets it back when the shell ends or crashes. `sleepyshell:lid:closed` runs the lid action the user chose (suspend, hibernate, lock, or their own
+  switch bind for that event is in the Hyprland config and the running Hyprland has it too, one that also works with
+  the screen locked, and logind gets it back when the shell ends or crashes. `sleepyshell:lid:closed` runs the lid action the user chose (suspend, hibernate, lock, or their own
   custom command) on a laptop, so any caller can trigger that action.
 - The optional demo tool in `tools/showoff` is its own Quickshell instance with its own target (`showoff`):
   while it runs, `record()` starts or stops a screen recording.

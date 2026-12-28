@@ -16,7 +16,7 @@ import qs.services
 //  - Lid: logind would suspend on its own, so the shell holds a handle-lid-switch inhibitor
 //    (PowerActions.inhibitCommand) and does what lidAc / lidBat says when Hyprland reports the lid
 //    (`switch:on:Lid Switch` bound to the custom event "sleepyshell:lid:closed", shell.qml hands it to
-//    lid()). Without such a bind the shell never hears of the lid, so it takes no inhibitor and logind stays in
+//    lid()). Without such a bind in the config and in the running Hyprland the shell never hears of the lid, so it takes no inhibitor and logind stays in
 //    charge (Battery.lidControl says "unbound"). If the inhibitor cannot be taken, logind stays in charge: lid() then does nothing
 //    (or both would act) and Battery.lidControl says "logind", which the Power tab shows.
 QtObject {
