@@ -33,6 +33,8 @@ A settings file that exists but does not parse stops every run but --list-preset
 saying why): the wallpaper and the colours would otherwise come from the defaults.
 """
 import colorsys
+import contextlib
+import fcntl
 import json
 import os
 import random
@@ -535,6 +537,22 @@ def main(argv):
         return EXIT_BROKEN
 
 
+@contextlib.contextmanager
+def one_at_a_time():
+    """Wait for the theme run before this one, so that the newest one writes last. The runtime folder is the user's own;
+    without it the run goes on unguarded, as wrong colours are the worst that can come of it."""
+    folder = os.environ.get("XDG_RUNTIME_DIR") or ""
+    try:
+        lock = open(os.path.join(folder, "sleepyshell-theme.lock"), "w") if os.path.isabs(folder) else None
+    except OSError as exc:
+        print(f"theme: no lock ({exc}); running without it", file=sys.stderr)
+        lock = None
+    with lock or contextlib.nullcontext():
+        if lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def run(argv):
     dry = "--dry-run" in argv
     argv = [a for a in argv if a != "--dry-run"]
@@ -547,10 +565,28 @@ def run(argv):
         else:
             print("theme: --preset FAMILY[:VARIANT] takes no other argument but --dry-run", file=sys.stderr)
             return 2
-        return apply_preset(preset, settings(), dry)
+        if dry:
+            return apply_preset(preset, settings(), True)
+        before = settings()["preset"]
+        with one_at_a_time():
+            cfg = settings()
+            # another theme was saved while this run waited: that one counts. Sleepytheme ("") needs a wallpaper, so
+            # its own run makes it
+            if cfg["preset"] != before:
+                preset = cfg["preset"]
+                if not preset:
+                    print("theme: Sleepytheme was chosen meanwhile, nothing written")
+                    return 0
+            return apply_preset(preset, cfg, False)
     if dry:
         print("theme: --dry-run only goes with --preset", file=sys.stderr)
         return 2
+    with one_at_a_time():
+        return run_wallpaper(argv)
+
+
+def run_wallpaper(argv):
+    """Everything but a preset. The settings are read here, with the lock held: they may have changed during the wait."""
     cfg = settings()
     auto = bool(argv) and argv[0] == "--auto"
     keep = bool(argv) and argv[0] == "--palette"
