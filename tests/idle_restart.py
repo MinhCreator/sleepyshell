@@ -4,15 +4,18 @@
 systemd refuses a sixth start of a unit within 10 s and leaves it failed: a loose plug, which makes the Bar run
 idle.py --background at each change, ended hypridle, and with it the idle lock and the lock before sleep.
 A run that systemd does not answer, or that is killed between the write and the restart, must not leave the old timers
-for good, and screens dimmed by a hypridle that is replaced must not stay dark.
+for good, and screens dimmed by a hypridle that is replaced must not stay dark. A run that waited for another one must
+not write the settings it read before that.
 Runs scripts/idle.py with a stand-in systemctl that counts starts like systemd; no real unit is touched.
 
     python3 tests/idle_restart.py
 """
+import fcntl
 import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -56,6 +59,7 @@ def main():
                "UNITDIR": str(tmp / "unit"), "SLEEPYSHELL_SETTINGS": str(tmp / "none.toml")}
         unit = tmp / "unit"
         conf = tmp / "home" / "config" / "hypr" / "hypridle.conf"
+        settings = tmp / "none.toml"
 
         def reset(state="active"):
             (unit / "state").write_text(state + "\n")
@@ -66,6 +70,23 @@ def main():
         def idle(*args):
             return subprocess.run([sys.executable, "-I", "-B", str(ROOT / "scripts" / "idle.py"), *args], env=env,
                                   timeout=60, capture_output=True, text=True)
+
+        def while_waiting(new, *args):
+            """Run idle.py while another run has the lock, and save the `new` settings before it gets it."""
+            with open(tmp / "run" / "sleepyshell-hypridle.lock", "w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                inode = f":{os.fstat(lock.fileno()).st_ino} "
+                run = subprocess.Popen([sys.executable, "-I", "-B", str(ROOT / "scripts" / "idle.py"), *args], env=env,
+                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                end = time.monotonic() + 60
+                # the kernel lists a run that waits for the lock with an arrow
+                while not any("->" in x and inode in x for x in Path("/proc/locks").read_text().splitlines()):
+                    if run.poll() is not None or time.monotonic() > end:
+                        run.kill()
+                        return None, "it never waited for the lock: " + run.communicate()[0]
+                settings.write_text(new)
+            out = run.communicate(timeout=60)[0]
+            return run.returncode, out
 
         def state():
             return (unit / "state").read_text().strip()
@@ -131,6 +152,17 @@ def main():
         check("(the run was killed before the restart)", done.returncode == -9 and calls("restart") == 0, done.returncode)
         idle("--background", "--battery")
         check("the next run restarts hypridle for the file of a killed one", calls("restart") == 1, lines())
+
+        reset()
+        settings.write_text("[idle]\nidleLockMin = 60\n")
+        done = while_waiting("[idle]\nidleLockMin = 3\n", "--background", "--ac")
+        check("a run that waited writes the newest settings",
+              done[0] == 0 and "timeout = 180\n" in conf.read_text() and "timeout = 3600\n" not in conf.read_text(), done)
+        before = conf.read_text()
+        done = while_waiting("[idle\n", "--background", "--ac")
+        check("a run that waited writes nothing when the settings file is broken by then",
+              done[0] == 9 and conf.read_text() == before and "mistake" in said(), done)
+        settings.unlink()
 
         reset()
         idle("--ac")

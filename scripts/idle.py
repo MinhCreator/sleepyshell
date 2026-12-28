@@ -647,9 +647,12 @@ def main(argv):
         print(json.dumps(dict(found, auto=explicit is None, path=str(conf), target=os.path.realpath(conf),
                               exists=conf.exists(), owned=state(conf) == "own")))
         return 0
-    battery = True if "--battery" in argv else False if "--ac" in argv else on_battery()
+    def build():
+        battery = True if "--battery" in argv else False if "--ac" in argv else on_battery()
+        return battery, config(settings(battery))
+
     try:
-        text = config(settings(battery))
+        battery, text = build()
     except SettingsBroken as exc:
         # the bar has reported the file by itself when it asks for the reminder
         return refuse_broken(str(exc), tell="--print" not in argv and "--remind" not in argv)
@@ -690,6 +693,12 @@ def main(argv):
             print(f"not written: the lock {lock_path()} belongs to someone else")
             return EXIT_LOCK
         fcntl.flock(lock, fcntl.LOCK_EX)
+        # built again: the settings may have changed while another run had the lock, and what was read before would undo
+        # the newer Apply
+        try:
+            battery, text = build()
+        except SettingsBroken as exc:
+            return refuse_broken(str(exc), tell=True)
         # everything from here on works on one resolved file, checked while the lock is held
         target, why = resolve_target(conf)
         if why:
