@@ -163,8 +163,10 @@ def on_screen(main=""):
 
 
 def wallpaper_files(folder):
-    """The images of the wallpaper folder sorted by name, else Hyprland's own wallpapers."""
-    found = [p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in IMAGES] if folder.is_dir() else []
+    """The images of the wallpaper folder sorted by name, else Hyprland's own wallpapers. An animated WebP is left out:
+    the changer would stop at it."""
+    found = [p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in IMAGES
+             and not animated_webp(p)] if folder.is_dir() else []
     if not found:
         found = list(FALLBACK.glob("wall*.png"))
     return sorted(found, key=lambda p: (p.name.lower(), str(p)))
@@ -223,6 +225,17 @@ def image_format(head):
     if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
         return "webp"
     return None
+
+
+def animated_webp(path):
+    """True for a WebP with more than one picture in it: awww and ImageMagick unpack them all, gigabytes from a small file.
+    Decoders go by the same flag of the first chunk."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(21)
+    except OSError:
+        return False
+    return image_format(head) == "webp" and head[12:16] == b"VP8X" and len(head) == 21 and bool(head[20] & 2)
 
 
 def seed_source(wall):
@@ -499,6 +512,12 @@ def apply_preset(spec, cfg, dry):
     return 0
 
 
+def notify(title, text):
+    if shutil.which("notify-send"):
+        subprocess.run(["notify-send", "-a", "Sleepy Shell", title, text],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
+
+
 def main(argv):
     if argv and argv[0] in ("-h", "--help"):
         print(__doc__.strip())
@@ -512,9 +531,7 @@ def main(argv):
         # the bar and the settings window check the file first, so this run was started some other way (a keybind):
         # a notification says why nothing changed
         print(f"theme: {SETTINGS} does not parse ({exc}); nothing changed", file=sys.stderr)
-        if shutil.which("notify-send"):
-            subprocess.run(["notify-send", "-a", "Sleepy Shell", "Your settings file has a mistake", broken_text(str(exc))],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
+        notify("Your settings file has a mistake", broken_text(str(exc)))
         return EXIT_BROKEN
 
 
@@ -564,6 +581,11 @@ def run(argv):
     # checked before anything runs: a wrong path must not blank the wallpaper first
     if not os.path.isfile(wall):
         print(f"theme: no such file: {wall}", file=sys.stderr)
+        return 1
+
+    if animated_webp(wall):
+        print(f"theme: an animated WebP cannot be the wallpaper: {wall}", file=sys.stderr)
+        notify("The wallpaper wasn't changed", "An animated WebP can't be the wallpaper. Pick a still picture.")
         return 1
 
     # wallpaper first, so the screen changes at once; the palette follows a moment later
