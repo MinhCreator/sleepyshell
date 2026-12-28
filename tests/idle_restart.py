@@ -3,6 +3,8 @@
 
 systemd refuses a sixth start of a unit within 10 s and leaves it failed: a loose plug, which makes the Bar run
 idle.py --background at each change, ended hypridle, and with it the idle lock and the lock before sleep.
+A run that systemd does not answer, or that is killed between the write and the restart, must not leave the old timers
+for good, and screens dimmed by a hypridle that is replaced must not stay dark.
 Runs scripts/idle.py with a stand-in systemctl that counts starts like systemd; no real unit is touched.
 
     python3 tests/idle_restart.py
@@ -20,7 +22,10 @@ cd "$UNITDIR" || exit 1
 echo "$*" >>calls
 case "$*" in
     *is-active*) [ "$(cat state)" = active ] ;;
-    *show*) cat state ;;
+    *show*--value*)
+        [ ! -e mute ] || { echo 'Failed to connect to bus' >&2; exit 1; }
+        [ ! -e deadly ] || { rm deadly; kill -9 $PPID; exit 1; }
+        cat state ;;
     *reset-failed*) echo 0 >starts; [ "$(cat state)" != failed ] || echo inactive >state ;;
     *restart*)
         n=$(($(cat starts) + 1)); echo "$n" >starts
@@ -42,7 +47,8 @@ def main():
         tmp = Path(tmp)
         for name in ("bin", "home", "unit", "run"):
             (tmp / name).mkdir(mode=0o700)
-        for name, body in {"systemctl": SYSTEMCTL, "notify-send": '#!/bin/sh\necho "$*" >>"$UNITDIR/said"\n'}.items():
+        for name, body in {"systemctl": SYSTEMCTL, "notify-send": '#!/bin/sh\necho "$*" >>"$UNITDIR/said"\n',
+                           "hyprctl": '#!/bin/sh\necho "hyprctl $*" >>"$UNITDIR/calls"\n'}.items():
             (tmp / "bin" / name).write_text(body)
             (tmp / "bin" / name).chmod(0o755)
         env = {"PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "HOME": str(tmp / "home"), "LANG": "C.UTF-8",
@@ -54,7 +60,7 @@ def main():
         def reset(state="active"):
             (unit / "state").write_text(state + "\n")
             (unit / "starts").write_text("0\n")
-            for name in ("calls", "said", "broken"):
+            for name in ("calls", "said", "broken", "mute", "deadly"):
                 (unit / name).unlink(missing_ok=True)
 
         def idle(*args):
@@ -100,6 +106,31 @@ def main():
         (unit / "broken").touch()
         done = idle("--background", "--ac")
         check("a restart that fails is told", done.returncode != 0 and "hypridle" in said(), (done.returncode, said()))
+
+        def lines():
+            return (unit / "calls").read_text().splitlines()
+
+        reset()
+        idle("--background", "--battery")
+        check("screens dimmed by the old hypridle are lit again after the restart",
+              "restart" in lines()[-2].split() and "sleepyshell:undim" in lines()[-1], lines())
+
+        reset()
+        (unit / "mute").touch()
+        done = idle("--background", "--ac")
+        check("no answer from systemd is told", done.returncode != 0 and "hypridle" in said(), (done.returncode, said()))
+        (unit / "mute").unlink()
+        idle("--background", "--ac")
+        check("the restart is made up for when systemd answers again", calls("restart") == 1, lines())
+        idle("--background", "--ac")
+        check("and only once", calls("restart") == 1, lines())
+
+        reset()
+        (unit / "deadly").touch()
+        done = idle("--background", "--battery")
+        check("(the run was killed before the restart)", done.returncode == -9 and calls("restart") == 0, done.returncode)
+        idle("--background", "--battery")
+        check("the next run restarts hypridle for the file of a killed one", calls("restart") == 1, lines())
 
         reset()
         idle("--ac")

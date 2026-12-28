@@ -61,6 +61,7 @@ SLEEPYSHELL_HYPRIDLE_UNIT (the unit restarted after a write, hypridle.service by
 No dpms step: under Hyprland's Lua config `hl.dsp.dpms("on")` toggled the display instead of
 turning it on, and the table form did nothing, so nothing here touches dpms.
 """
+import contextlib
 import fcntl
 import json
 import os
@@ -446,17 +447,41 @@ def config(s):
     return "\n".join(out)
 
 
+class NoAnswer(Exception):
+    """systemd did not say whether hypridle runs, so it may still use the old file."""
+
+
 def restart(same):
     """Restart hypridle for a new file; with the `same` file only one that failed. False when it does not start.
     Only one that runs or failed: enabling it is the user's choice."""
-    now = subprocess.run(["systemctl", "--user", "show", "--property=ActiveState", "--value", UNIT], timeout=30,
-                         stdout=subprocess.PIPE, text=True).stdout.strip()
+    shown = subprocess.run(["systemctl", "--user", "show", "--property=ActiveState", "--value", UNIT], timeout=30,
+                           stdout=subprocess.PIPE, text=True)
+    if shown.returncode != 0:
+        raise NoAnswer
+    now = shown.stdout.strip()
     if now in ("", "inactive", "deactivating") or (same and now != "failed"):
         return True
     # systemd refuses a sixth start within 10 s and leaves the unit failed: a loose plug ended the idle lock like that.
     # This sets the count to zero as well.
     subprocess.run(["systemctl", "--user", "reset-failed", UNIT], timeout=30, check=False)
-    return subprocess.run(["systemctl", "--user", "restart", UNIT], timeout=120).returncode == 0
+    started = subprocess.run(["systemctl", "--user", "restart", UNIT], timeout=120).returncode == 0
+    # the hypridle that dimmed the screens is gone, and the new one does not know that it has to undo it
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(["sh", "-c", event("undim")], timeout=10, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return started
+
+
+def restart_due(lock, due=None):
+    """Whether a file was written without the restart that belongs to it (the run was stopped in between); with `due`,
+    note that. The note is the content of the lock file, so it goes when the session does. A note that cannot be written
+    does not stop the run."""
+    if due is None:
+        return os.pread(lock.fileno(), 1, 0) != b""
+    with contextlib.suppress(OSError):
+        os.ftruncate(lock.fileno(), 0)
+        if due:
+            os.pwrite(lock.fileno(), b"restart", 0)
+    return due
 
 
 def lock_line(text):
@@ -656,7 +681,7 @@ def main(argv):
     # one run at a time, and the file replaced whole: runs started together (the charger flapping)
     # must not leave a half-written config for hypridle to read
     try:
-        fd = os.open(lock_path(), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        fd = os.open(lock_path(), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     except OSError as exc:
         print(f"not written: the lock {lock_path()} cannot be opened ({exc.strerror})")
         return EXIT_LOCK
@@ -696,18 +721,25 @@ def main(argv):
             saved = backup(target)
         # the bar runs this at every start and power change: the same text again changes nothing
         same = "--background" in argv and target.read_bytes() == text.encode()
+        restarts = shutil.which("systemctl") is not None
+        due = restarts and (not same or restart_due(lock))
         if not same:
+            restart_due(lock, due)
             write_through(target, text)
-        if shutil.which("systemctl"):
+        if restarts:
             # limits, so a hung systemd does not keep the lock: longer than the unit's own stop timeout of 90 s
             try:
-                if not restart(same):
+                if not restart(not due):
                     print(f"{UNIT} did not start again", file=sys.stderr)
                     notify("Idle lock is off", f"{UNIT} did not start again, so the screen does not lock by itself or "
                            f"before sleep. See: systemctl --user status {UNIT}", "critical")
                     return 1
-            except subprocess.TimeoutExpired:
+                restart_due(lock, False)
+            except (subprocess.TimeoutExpired, NoAnswer):
                 print(f"wrote {target}, but systemd gave no answer: restart {UNIT} yourself" + (f"; the old file is {saved}" if saved else ""))
+                if due:
+                    notify("Idle timers not switched", f"systemd gave no answer, so hypridle may still use the old timers. "
+                           f"Run: systemctl --user restart {UNIT}")
                 return 1
     if same:
         print(f"{target} is up to date")
