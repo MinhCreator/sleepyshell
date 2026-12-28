@@ -11,7 +11,8 @@ for something else after the check.
 
 Passes: a regular file of at most MAX_BYTES that starts as a PNG, JPEG, GIF, WebP, BMP, ICO, XPM or AVIF, or
 is an SVG that refers to nothing outside itself and does not ask for more drawing work than MAX_WORK (a few
-hundred bytes of <use> inside <use>, or of a line in very short dashes, kept Qt busy for minutes). The size in pixels is left to Qt, which refuses to decode
+hundred bytes of <use> inside <use>, or of a line in very short dashes, kept Qt busy for minutes). A JPEG has at most
+MAX_SCANS scans. The size in pixels is left to Qt, which refuses to decode
 more than 256 MB.
 """
 import base64
@@ -31,6 +32,9 @@ from xml.parsers import expat
 
 MAX_BYTES = 64 * 1024 * 1024      # a lossless screenshot of two 4K screens of noise stays under this
 MAX_SVG = 4 * 1024 * 1024         # drawn, not decoded: its cost grows with its text
+# a progressive JPEG is drawn once more for each of its scans: cameras and programs write 1 to about 20, and 1500 of
+# them, a few hundred bytes each, kept Qt busy for 22 s
+MAX_SCANS = 100
 MAX_WORK = 50_000                 # about one per element drawn; Qt takes some 25 ms for this many
 CACHE_BYTES = 256 * 1024 * 1024   # the folder is in memory (XDG_RUNTIME_DIR): the oldest copies go
 CACHE_FILES = 600                 # more than the answers ImageGate.qml keeps (500): what it names is still there
@@ -51,6 +55,8 @@ COMMAND = re.compile(r"([MmLlHhVvCcSsQqTtAaZz])([^MmLlHhVvCcSsQqTtAaZz]*)")
 # how often each measure of a box, a circle or an ellipse goes into the line around it, at most
 AROUND = {"width": 2, "height": 2, "r": 8, "rx": 4, "ry": 4}
 TAKES = {"m": 2, "l": 2, "h": 1, "v": 1, "c": 6, "s": 4, "q": 4, "t": 2, "a": 7}
+# what follows a byte FF in a JPEG, unless it is a 0 (then the FF is part of the picture)
+MARKER = re.compile(rb"\xff+([^\x00\xff])", re.S)
 # a picture written inside the file, in the one form Qt and this read the same way
 INLINE = re.compile(r"data:image/(?:png|jpeg);base64,([A-Za-z0-9+/=\s]*)")
 
@@ -262,6 +268,22 @@ class Work:
         return cost(0)
 
 
+def jpeg_is_safe(data):
+    """No more than MAX_SCANS scans, found the way the JPEG library walks through the file."""
+    at, scans = 2, 0
+    while found := MARKER.search(data, at):
+        marker, at = found[1][0], found.end()
+        if marker == 0xD9:      # the end of the picture: a phone can put a film behind it
+            break
+        if marker < 0xC0 or 0xD0 <= marker <= 0xD8:     # nothing belongs to these
+            continue
+        scans += marker == 0xDA
+        if scans > MAX_SCANS:
+            return False
+        at += int.from_bytes(data[at:at + 2])
+    return True
+
+
 def inline_picture(value):
     """Is this reference a PNG or JPEG inside the file? Qt goes by the bytes, not by the type written before them: an SVG
     there is drawn as one, with references of its own."""
@@ -269,7 +291,7 @@ def inline_picture(value):
     if not found:
         return False
     data = base64.b64decode("".join(found[1].split()), validate=True)    # a bad one raises a ValueError
-    return data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff"))
+    return data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")) and kind(data) is not None
 
 
 def svg_is_safe(data):
@@ -342,7 +364,7 @@ def kind(data):
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
         return "png"
     if data.startswith(b"\xff\xd8\xff"):
-        return "jpg"
+        return "jpg" if jpeg_is_safe(data) else None
     if data.startswith((b"GIF87a", b"GIF89a")):
         return "gif"
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":

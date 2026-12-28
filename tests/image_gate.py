@@ -60,6 +60,13 @@ DASHED = 'stroke="#000" stroke-dasharray="{}"'
 BLURS = '<filter id="f">' + '<feGaussianBlur stdDeviation="3"/>' * 100 + "</filter>"
 
 
+def jpeg(scans, before=b"", after=b""):
+    """The markers of a progressive JPEG; the picture data of a scan holds a stuffed FF and a restart marker."""
+    scan = b"\xff\xda\x00\x08\x01\x01\x00\x00\x00\x00ab\xff\x00\xda\xff\xd0cd"
+    size = b"\xff\xc2\x00\x0b\x08\x00\x08\x00\x08\x01\x01\x11\x00"
+    return b"\xff\xd8\xff\xe0\x00\x04ab" + before + size + scan * scans + b"\xff\xd9" + after
+
+
 def entities(inner, use):
     """2 KB that a reader of the XML unfolds into gigabytes."""
     names = "".join(f'<!ENTITY e{i} "{f"&e{i - 1};" * 40}">' for i in range(1, 5))
@@ -127,6 +134,9 @@ def script(files, env):
         "inline-comment.svg": inline("png", b"<!--\x89PNG-->" + svg(outside)),
         "inline-twice.svg": inline("png", png(8)).replace(b'"/></svg>', b"base64," + base64.b64encode(svg(outside)) + b'"/></svg>'),
         "inline-plain.svg": svg('<image href="data:image/png;,AAAA"/>'),
+        # Qt draws the whole picture again for each scan; before one there may be more than one FF, or bytes of nothing
+        "scans.jpg": jpeg(1500), "scans-filled.jpg": jpeg(1500).replace(b"\xff\xda", b"xy\xff\xff\xff\xda"),
+        "scans.svg": inline("jpeg", jpeg(1500)),
         "font.svg": svg('<font id="f"><font-face font-family="X"/></font>'),
     }
     passing = {
@@ -148,7 +158,9 @@ def script(files, env):
         "sheet-dashes.svg": svg('<style>.a{stroke-dasharray:4 2;stroke:red}</style><rect class="a" width="40" height="40"/>'),
         "unbroken.svg": lines('style="stroke-dasharray:none;stroke:red"'),
         "still.avif": b"\0\0\0\x20ftypavif rest",
-        "photo.jpg": b"\xff\xd8\xff\xe0rest", "moving.gif": b"GIF89a rest",
+        "photo.jpg": b"\xff\xd8\xff\xe0rest", "progressive.jpg": jpeg(20),
+        # the same bytes in what a camera writes before the picture, and in the film a phone puts behind it
+        "camera.jpg": jpeg(1, b"\xff\xe1\x03\x22" + b"\xff\xda\0\x02" * 200, b"\xff\xda\0\x02" * 200), "moving.gif": b"GIF89a rest",
     }
     for name, data in (refused | passing).items():
         if data is not None:
@@ -207,7 +219,7 @@ def harness(tmp, files, env):
     shutil.copy(ROOT / "tests" / "image_gate.qml", shell / "shell.qml")
     (files / "ref.svg").write_bytes(svg(f'<image width="8" height="8" xlink:href="{files}/fifo.png"/>'))
     (files / "good #.png").write_bytes(png(8))
-    cases = ("card-fifo", "toast-fifo", "card-svg", "card-traversal", "card-preview", "card-good", "tray-fifo",
+    cases = ("card-fifo", "toast-fifo", "card-svg", "card-traversal", "card-preview", "card-good", "toast-good", "tray-fifo",
              "tray-file", "tray-good", "many")
     for case in cases:
         try:
@@ -221,7 +233,8 @@ def harness(tmp, files, env):
         if not shown:
             check(False, f"{case}: the shell froze or said nothing\n{out}")
             continue
-        shown = json.loads(shown[0])
+        check(not shown[0].endswith("BLOCKED"), f"{case}: no file is decoded on the thread that draws")
+        shown = json.loads(shown[0].removesuffix("BLOCKED"))
         if case.endswith("good"):
             # the card shows the icon and the preview
             wanted = 2 if case == "card-good" else 1

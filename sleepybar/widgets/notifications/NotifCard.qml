@@ -183,8 +183,10 @@ Item {
                 IconImage {
                     anchors.fill: parent
                     visible: root.iconSource !== ""
-                    source: root.iconSource
                     asynchronous: root.iconSource.startsWith("file:")
+                    // a file waits for asynchronous: when the gate's answer changed the source first, the file was
+                    // decoded on the thread that draws, and a slow one froze the Bar
+                    source: asynchronous === root.iconSource.startsWith("file:") ? root.iconSource : ""
                     onStatusChanged: if (status === Image.Error) root.iconTry++
                 }
 
