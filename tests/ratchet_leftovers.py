@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The ratchet refuses notes of agents in the project folder, also when Git ignores them.
+"""The ratchet refuses notes of agents in the project folder, also when Git ignores them, and names merged branches.
 
 Runs .github/scripts/ratchet.py in a small throwaway repository. Exits 0 when every step passes.
 
@@ -63,6 +63,23 @@ def main():
         (repo / ".agents").rmdir()
         code, out = ratchet()
         check("without them it passes again", code == 0, out)
+        check("without origin/dev no branch is named", "reminder" not in out, out)
+
+        git("config", "user.name", "t")
+        git("config", "user.email", "t@t")
+        git("commit", "-qm", "one")
+        git("branch", "-M", "dev")
+        git("branch", "merged")
+        git("commit", "-q", "--allow-empty", "-m", "two")
+        git("update-ref", "refs/remotes/origin/dev", "HEAD")
+        git("branch", "main", "merged")
+        git("branch", "started")
+        git("checkout", "-q", "-b", "open")
+        git("commit", "-q", "--allow-empty", "-m", "three")
+        for mode in ((), ("--staged",)):
+            code, out = ratchet(*mode)
+            check(f"only the merged branch is named, and it is no failure {' '.join(mode)}".rstrip(),
+                  code == 0 and "git branch -d merged\n" in out, out)
     return bad
 
 

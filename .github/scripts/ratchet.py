@@ -11,6 +11,7 @@ total for a category went up. After "git mv", run --shrink and stage the list: i
 name.
 Notes of agents (handoffs, findings, briefs, a folder .agents) also fail, tracked or not, ignored or not: they are
 temporary and belong in /tmp.
+It also names the local branches that are merged into origin/dev and can go. That is a reminder, not a failure.
 The category "import" is left out: qmllint cannot resolve Quickshell's "qs" modules.
 
 Shell files are *.sh and files with a sh, bash or dash shebang, checked by shellcheck; the category is its code. Each
@@ -18,7 +19,7 @@ file goes to shellcheck alone, on stdin, so no run follows "source" and both mod
 ("not following") is left out. Severity is "style", the lowest: old findings cost nothing and no new one slips by.
 The list's "shellcheck" line says the old shell findings are in it. Only the --shrink that adds that line adds counts.
 """
-import collections, json, os, pathlib, re, shutil, subprocess, sys, tempfile
+import collections, json, os, pathlib, re, shlex, shutil, subprocess, sys, tempfile
 
 LIST = ".github/ratchet.txt"
 QMLLINT = os.environ.get("QMLLINT", "/usr/lib/qt6/bin/qmllint")  # /usr/bin/qmllint can be Qt 5's
@@ -54,6 +55,17 @@ def leftovers():
     names = (git("ls-files", "-z") + git("ls-files", "--others", "-z", "--", ":!.claude")).split("\0")
     found = {".agents/"} if os.path.isdir(".agents") else set()
     return sorted(found | {n for n in names if LEFTOVER.search(n) and os.path.lexists(n)})
+
+
+def merged_branches():
+    """Local branches with nothing that origin/dev lacks, but not dev, main, one checked out or one just started."""
+    run = subprocess.run(["git", "for-each-ref", "--merged=refs/remotes/origin/dev", "refs/heads",
+                          "--format=%(refname:short)%09%(worktreepath)%09%(objectname)"], capture_output=True, text=True)
+    if run.returncode:  # no origin/dev here, as in CI
+        return []
+    tip = git("rev-parse", "refs/remotes/origin/dev").strip()
+    rows = [line.split("\t") for line in run.stdout.splitlines()]
+    return [name for name, folder, commit in rows if name not in ("dev", "main") and not folder and commit != tip]
 
 
 def staged_changes():
@@ -153,6 +165,10 @@ def main():
         print("ratchet: notes of agents belong in /tmp, not in the project. Move or delete them:\n  "
               + "\n  ".join(map(ascii, left)), file=sys.stderr)
         return 1
+    done = merged_branches()
+    if done:
+        print("ratchet: reminder, these branches are merged and can go:\n  git branch -d " + " ".join(map(shlex.quote, done)),
+              file=sys.stderr)
     staged = mode == "--staged"
     files, renamed = staged_changes()
     if not staged:
