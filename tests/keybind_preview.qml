@@ -3,7 +3,8 @@ import Quickshell
 import qs.services
 import qs.sleepysettings
 
-// The harness of tests/keybind_preview.py: the import preview with a command whose end is far past the width of a row.
+// The harness of tests/keybind_preview.py: the import preview with a command whose end is far past the width of a row,
+// and with a keybind that also works on the lock screen.
 ShellRoot {
     id: t
 
@@ -32,14 +33,18 @@ ShellRoot {
         Keybinds.importPlan = Keybinds.plan({
             format: "lua",
             errors: [],
-            binds: [{ line: 1, combo: "SUPER + F12", run: t.command, action: "Run " + t.command, flags: [], lua: "" }]
+            binds: [{ line: 1, combo: "SUPER + F12", run: t.command, action: "Run " + t.command, flags: [], lua: "" },
+                { line: 2, combo: "SUPER + F11", run: "echo b", action: "Run echo b", flags: ["locked", "repeating", "release"], lua: "" }]
         });
         Qt.callLater(() => {
             const shown = t.find(share, "importRun", []).filter(x => x.visible);
             // the row wraps anywhere and cuts nothing: no elide, no limit of lines
-            const ok = shown.length === 1 && shown[0].text === t.command && shown[0].wrapMode === Text.WrapAnywhere
+            const ok = shown.length === 2 && shown[0].text === t.command && shown[0].wrapMode === Text.WrapAnywhere
                 && shown[0].elide === Text.ElideNone && shown[0].maximumLineCount > 1000 && shown[0].textFormat === Text.PlainText;
-            console.log("PREVIEWTEST " + (ok ? "PASS" : "FAIL the whole command is shown, wrapped (rows found: " + shown.length + ")"));
+            const flags = t.find(share, "importFlags", []).filter(x => x.visible);
+            const said = flags.length === 1 && flags[0].text === "Also works while the screen is locked. Options: repeating, release."
+                && flags[0].wrapMode === Text.WordWrap && flags[0].elide === Text.ElideNone && flags[0].maximumLineCount > 1000;
+            console.log("PREVIEWTEST " + (!ok ? "FAIL the whole command is shown, wrapped (rows found: " + shown.length + ")" : !said ? "FAIL the options are named on a line of their own (rows found: " + flags.length + ")" : "PASS"));
             Qt.quit();
         });
     }

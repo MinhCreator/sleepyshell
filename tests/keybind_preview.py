@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The preview of a keybind import shows each command in full, also a long one.
+"""The preview of a keybind import shows each command in full, also a long one, and names the options, first of all that it
+works while the screen is locked.
 
 Runs tests/keybind_preview.qml headless in a throwaway copy of the shell. Needs qs.
 

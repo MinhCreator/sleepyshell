@@ -269,6 +269,17 @@ ColumnLayout {
                     text: item.modelData.run
                 }
 
+                // what the bind's options change: on a line of its own, never cut off, as a bind can work on the lock screen
+                SmallText {
+                    id: options
+                    objectName: "importFlags"
+                    readonly property var others: item.modelData.flags.filter(f => f !== "locked")
+                    Layout.leftMargin: 104
+                    visible: options.text !== ""
+                    color: Theme.fg // qmllint disable unqualified
+                    text: (item.modelData.flags.includes("locked") ? ["Also works while the screen is locked."] : []).concat(options.others.length > 0 ? ["Options: " + options.others.join(", ") + "."] : []).join(" ")
+                }
+
                 SmallText {
                     Layout.leftMargin: 104
                     visible: item.modelData.note !== "" || item.modelData.builtin
