@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import qs.services
 
 // The harness of tests/monitor_block.py: what Sleepysettings reads from monitors.lua and what Apply would write.
@@ -101,6 +102,83 @@ ShellRoot {
         check(t.displays.refusal() === "" && t.displays.compose() === file.replace("= 1", "= 2"), "an old block is still edited: " + t.displays.compose());
     }
 
+    // Revert after a hand edit during the countdown: `edit` makes it from the text that Apply wrote. Returns the file on disk.
+    function reverted(file, name, edit) {
+        open(file, ["A", "B"]);
+        t.displays.setDraft(name, "vrr", 2);
+        t.displays.apply();
+        reader.reload();
+        const applied = reader.text();
+        check(applied !== file && applied === t.displays.fileText, "Apply wrote the file: " + applied);
+        const now = edit(applied);
+        if (now !== applied)
+            editor.setText(now);
+        // at once: the watcher has not told the service about the edit yet
+        t.displays.revert();
+        reader.reload();
+        const text = reader.text();
+        // the runner gives it to luac
+        console.log("MONITORLUA " + JSON.stringify(text));
+        check(!t.displays.pending && !t.displays.dirty && t.displays.fileText === text, "the tab shows the file: " + t.displays.fileText);
+        return text;
+    }
+
+    // Revert takes back what Apply wrote and nothing else
+    function revert() {
+        const a = 'hl.monitor({\n    output = "A", -- mine\n    scale  = "auto",\n    vrr    = 1,\n})\n';
+        const hand = "-- by hand\n";
+        let got = reverted(a, "A", x => x);
+        check(got === a && t.displays.writeError === "", "without a hand edit the old file is back: " + got);
+        got = reverted(a, "A", x => hand + x + hand);
+        check(got === hand + a + hand && t.displays.writeError === "", "a hand edit beside the block stays: " + got);
+        got = reverted(a, "B", x => x + hand);
+        check(got === a + hand && t.displays.writeError === "", "an added block goes, the hand edit stays: " + got);
+        got = reverted(a, "A", () => a + hand);
+        check(got === a + hand && t.displays.writeError === "", "a block put back by hand is fine: " + got);
+
+        // the block itself was edited, or is part of other code now: the file stays as the user left it, and the tab says so
+        const left = { "an edited block": ["A", x => x.replace("= 2", "= 3")], "an edited added block": ["B", x => x.replace("= 2", "= 3")],
+            "a block in other code": ["B", x => x + ":f()\n"], "a block that is there twice": ["A", x => x + x], "a removed block": ["A", () => hand] };
+        for (const what in left) {
+            let mine = "";
+            got = reverted(a, left[what][0], x => mine = left[what][1](x));
+            check(got === mine && t.displays.writeError.includes("by hand") && t.displays.writeError.includes(left[what][0]), what + " stays: " + t.displays.writeError + ": " + got);
+        }
+    }
+
+    // the file was deleted during the countdown: there is no hand edit to lose, so the old one comes back
+    function deleted() {
+        const a = 'hl.monitor({\n    output = "A",\n    vrr    = 1,\n})\n';
+        open(a, ["A"]);
+        t.displays.setDraft("A", "vrr", 2);
+        t.displays.apply();
+        remover.running = true;
+    }
+    Process {
+        id: remover
+        command: ["rm", "--", t.displays.path]
+        onExited: {
+            t.displays.revert();
+            reader.reload();
+            t.check(reader.text().includes("vrr    = 1") && t.displays.writeError === "", "a deleted file is written again: " + reader.text());
+            t.done();
+        }
+    }
+
+    FileView {
+        id: editor
+        path: t.displays.path
+        preload: false
+        atomicWrites: false
+        blockWrites: true
+    }
+    FileView {
+        id: reader
+        path: t.displays.path
+        preload: false
+        blockAllReads: true
+    }
+
     Component.onCompleted: {
         name();
         edited();
@@ -108,6 +186,10 @@ ShellRoot {
         comments();
         unreadable();
         ended();
+        revert();
+        deleted();
+    }
+    function done() {
         if (failed === 0)
             console.log("MONITORTEST PASS");
         Qt.callLater(Qt.quit);

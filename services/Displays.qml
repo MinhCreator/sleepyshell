@@ -11,7 +11,8 @@ import "Lua.js" as Lua
 // edited and keys the tab does not know (position, mirror, ...) stay as they were. Comments stay
 // too, except the ones inside a rewritten block. After Apply the previous
 // file is kept in memory and written back after 15 s unless Keep is pressed, so a mode the panel
-// cannot show reverts by itself.
+// cannot show reverts by itself. When the file was edited by hand meanwhile, only the blocks that
+// Apply wrote go back, and one that the hand edit changed stays, with a message.
 Singleton {
     id: root
 
@@ -40,7 +41,9 @@ Singleton {
     property bool pending: false
     property int countdown: 0
     property string backup: ""
-    // why the last Apply wrote nothing, in plain words ("" when fine)
+    // what Apply made of it
+    property string applied: ""
+    // why the last Apply wrote nothing or a revert left something, in plain words ("" when fine)
     property string writeError: ""
     // output name -> { hdr, pq, hlg, maxNits } from the EDID (scripts/edid.py hdr), read when the monitors are
     property var hdr: ({})
@@ -373,6 +376,7 @@ Singleton {
             return;
         backup = fileText;
         write(compose());
+        applied = fileText;
         countdown = revertSeconds;
         pending = true;
         tick.restart();
@@ -388,8 +392,38 @@ Singleton {
     function revert() {
         tick.stop();
         pending = false;
-        write(backup);
+        // the file can have been edited by hand since Apply; a file that is gone is written again
+        file.reload();
+        const now = file.text();
+        const back = file.loaded && now !== applied ? undo(now) : { text: backup, left: [] };
+        if (file.loaded && back.text === now)
+            fileText = now;
+        else
+            write(back.text);
         resetDraft();
+        if (back.left.length > 0)
+            writeError = path.replace(/^.*\//, "") + " was changed by hand during the countdown, so the new values of " + back.left.join(", ") + " were not taken back. Open the file and check them.";
+    }
+
+    // `text` with every block that is still as Apply wrote it put back to what it was before; `left`: the outputs whose block is not
+    function undo(text) {
+        const firsts = t => new Map(blocks(t).reverse().map(b => [b.output, t.slice(b.start, b.end)]));
+        const before = firsts(backup);
+        const left = [];
+        for (const [name, block] of firsts(applied)) {
+            const old = before.get(name) ?? "";
+            if (block === old || (firsts(text).get(name) ?? "") === old)
+                continue;
+            const same = blocks(text).filter(b => b.output === name && text.slice(b.start, b.end) === block);
+            // a block that Apply added goes, but not out of the middle of other code
+            if (same.length !== 1 || (old === "" && !Lua.standsAlone(Lua.scan(text).code, same[0].start, same[0].end)))
+                left.push(name);
+            else if (old === "")
+                text = text.slice(0, same[0].start).replace(/\n\n$/, "\n") + text.slice(same[0].end).replace(/^\n/, "");
+            else
+                text = text.slice(0, same[0].start) + old + text.slice(same[0].end);
+        }
+        return { text: text, left: left };
     }
 
     function refresh() {
@@ -403,6 +437,9 @@ Singleton {
         watchChanges: true
         // in place, so Hyprland's watch on the file sees a plain modification
         atomicWrites: false
+        // at once, both ways: revert() must see what is on disk now, after the write of Apply
+        blockWrites: true
+        blockAllReads: true
         onFileChanged: reload()
         onLoaded: {
             root.fileText = text();
