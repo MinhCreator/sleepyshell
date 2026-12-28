@@ -23,10 +23,14 @@ QtObject {
     id: lock
     property bool locked: false
     property bool secure: false
+    property int times: 0
     default property Component surface
     onLockedChanged: {
-        if (!locked)
+        if (!locked) {
+            secure = false;
             return;
+        }
+        times += 1;
         if (Quickshell.env("LOCKTEST") === "refused") {
             // the compositor's `finished`: locked reads false, never secure
             Qt.callLater(() => lock.locked = false);
@@ -35,6 +39,40 @@ QtObject {
             Qt.callLater(() => lock.secure = true);
         } else if (Quickshell.env("LOCKTEST") === "never") {
             return;
+        } else if (Quickshell.env("LOCKTEST") === "again-refused") {
+            // held, unlocked by logind and locked again at once: the second one is refused
+            lock.secure = times === 1;
+            if (times === 1)
+                Qt.callLater(() => { root.unlock(); root.lock(); });
+            else
+                Qt.callLater(() => lock.locked = false);
+        } else if (Quickshell.env("LOCKTEST") === "old-check") {
+            // the same while a password check runs, which ends well after the second lock
+            lock.secure = true;
+            if (times > 1)
+                return;
+            Qt.callLater(() => {
+                root.currentText = "right";
+                root.tryUnlock();
+                console.log("LOCKTEST checking " + root.unlockInProgress);
+                root.unlock();
+                root.lock();
+                pam.finish(PamResult.Success);
+                console.log("LOCKTEST locked " + root.locked);
+                Qt.quit();
+            });
+        } else if (Quickshell.env("LOCKTEST") === "broken-pam") {
+            lock.secure = true;
+            Qt.callLater(() => {
+                for (const broken of [true, false]) {
+                    pam.broken = broken;
+                    root.currentText = "right";
+                    root.tryUnlock();
+                    pam.finish(PamResult.Error);
+                    console.log("LOCKTEST says " + root.failureText);
+                }
+                Qt.quit();
+            });
         } else {
             lock.secure = true;
             Qt.callLater(() => {
@@ -59,9 +97,22 @@ QtObject {
     property bool responseRequired
     signal pamMessage
     signal completed(int result)
-    function start() { return false; }
-    function abort() {}
+    property bool active: false
+    property bool broken: false
+    function start() { active = !broken; return active; }
+    function abort() { active = false; }
     function respond(text) {}
+    function finish(result) {
+        if (!active)
+            return;
+        active = false;
+        completed(result);
+    }
+}
+""",
+    "PamResult": """import QtQuick
+QtObject {
+    enum Result { Success, Failed, Error, MaxTries }
 }
 """,
 }
@@ -157,6 +208,14 @@ def main():
     code, out = run("never")
     check("a lock the compositor never confirms ends in failure", code == 1 and "did not take the lock" in out,
           out + f"\nexit {code}")
+    code, out = run("again-refused")
+    check("a second lock in the same process that is refused ends in failure", code == 1, out + f"\nexit {code}")
+    code, out = run("old-check")
+    check("a check from before an unlock does not open the next lock",
+          "LOCKTEST checking true" in out and "LOCKTEST locked true" in out, out)
+    code, out = run("broken-pam")
+    check("a PAM that does not work is not called a wrong password",
+          out.count("LOCKTEST says The password could not be checked") == 2, out)
     return bad
 
 

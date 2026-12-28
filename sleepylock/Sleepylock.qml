@@ -37,8 +37,8 @@ Scope {
     property string checkingText: ""
     property bool unlockInProgress: false
     property bool showFailure: false
-    // what the face says on a failed check: a wrong password, PAM's own reason (LockMessage.js), or a check that hung
-    // (checkTimeout)
+    // what the face says on a failed check: a wrong password, PAM's own reason or a PAM that does not work
+    // (LockMessage.js), or a check that hung (checkTimeout)
     property string failureText: "Wrong password"
     // what PAM said during the running check, emptied when the next one starts
     property var pamSaid: []
@@ -78,6 +78,9 @@ Scope {
     function lock() {
         if (persist.locked)
             return;
+        // a check that still runs from before an unlock by logind must not open this lock
+        pam.abort();
+        checkingText = "";
         currentText = "";
         unlockInProgress = false;
         showFailure = false;
@@ -99,7 +102,7 @@ Scope {
             checkingText = "";
             currentText = "";
             unlockInProgress = false;
-            failureText = "Wrong password";
+            failureText = LockMessage.failureText([], true);
             showFailure = true;
         }
     }
@@ -204,7 +207,7 @@ Scope {
             if (result == PamResult.Success) {
                 root.unlock();
             } else {
-                root.failureText = LockMessage.failureText(root.pamSaid);
+                root.failureText = LockMessage.failureText(root.pamSaid, result == PamResult.Error);
                 root.showFailure = true;
             }
         }

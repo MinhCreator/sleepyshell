@@ -397,6 +397,8 @@ hl.bind(mainMod .. " + slash", hl.dsp.event("sleepyshell:keybinds"))
 -- a laptop's lid: without the first line the shell leaves the lid to logind
 hl.bind("switch:on:Lid Switch", hl.dsp.event("sleepyshell:lid:closed"), { locked = true })
 hl.bind("switch:off:Lid Switch", hl.dsp.event("sleepyshell:lid:open"), { locked = true })
+-- a lock screen that crashed can be started again (SUPER+L); without this line Hyprland refuses the new one
+hl.config({ misc = { allow_session_lock_restore = true } })
 ```
 
 `sleepyshell:toggle:<name>` opens any popup: `clock`, `audio`, `network`, `privacy`, `wallpaper`, `sysinfo`,

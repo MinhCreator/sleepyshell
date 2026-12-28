@@ -44,11 +44,11 @@ Singleton {
         }
         return "unknown";
     }
-    // charge in %: energy / energy-full, which does not depend on the scale `percentage` uses
+    // charge in % (-1: no battery): energy / energy-full, which does not depend on the scale `percentage` uses
     readonly property real realPercent: {
         const m = root.meter;
         if (!m)
-            return 0;
+            return -1;
         if (m.energyCapacity > 0)
             return Math.max(0, Math.min(100, m.energy / m.energyCapacity * 100));
         return m.percentage <= 1 ? m.percentage * 100 : m.percentage;
@@ -65,7 +65,9 @@ Singleton {
     readonly property bool present: root.sim ? !!root.sim.present : root.cell !== null
     // "charging" | "discharging" | "full" | "unknown"
     readonly property string status: !root.present ? "unknown" : root.sim ? (root.sim.status ?? "discharging") : root.realStatus
-    readonly property real percent: !root.present ? 0 : root.sim ? (root.sim.percent ?? 0) : root.realPercent
+    // -1: not known. Not 0, which is an empty battery: when a battery appears, `present` and `status` can change
+    // before this does, and LowBattery must not take that moment for an empty one
+    readonly property real percent: !root.present ? -1 : root.sim ? (root.sim.percent ?? 0) : root.realPercent
     readonly property bool discharging: root.present && root.status === "discharging"
     readonly property bool charging: root.present && root.status === "charging"
     // running on the battery, as opposed to mains power (a battery that is full on the charger is not)

@@ -61,6 +61,7 @@ SLEEPYSHELL_HYPRIDLE_UNIT (the unit restarted after a write, hypridle.service by
 No dpms step: under Hyprland's Lua config `hl.dsp.dpms("on")` toggled the display instead of
 turning it on, and the table form did nothing, so nothing here touches dpms.
 """
+import contextlib
 import fcntl
 import json
 import os
@@ -381,10 +382,11 @@ class UnusablePath(Exception):
 
 def shell_word(path):
     """path as one word of sh that hyprlang leaves alone on its way there: it reads $NAME as a variable and {{ as a sum,
-    so the word is cut after every $ and between braces; '' joins the pieces again. (# is config()'s part.)"""
+    drops a backslash before a brace, so the word is cut after every $, between braces and between those two; '' joins
+    the pieces again. (# is config()'s part.)"""
     if "\n" in path or "\r" in path:
         raise UnusablePath("the shell's folder name has a line break")
-    return "''".join(shlex.quote(part) for part in re.split(r"(?<=[$#])|(?<=\{)(?=\{)", path) if part)
+    return "''".join(shlex.quote(part) for part in re.split(r"(?<=[$#])|(?<=\{)(?=\{)|(?<=\\)(?=[{}])", path) if part)
 
 
 def config(s):
@@ -407,11 +409,12 @@ def config(s):
     # hypridle run by systemd (hypridle.service) runs lock_cmd inside the unit's cgroup, and the restart after a change
     # of power source (below, from the bar's PowerPolicy) stops everything in it: the lock screen died and left the
     # session locked with nothing to unlock it. The lock gets a scope of its own first. INVOCATION_ID is set only inside
-    # a systemd unit; a scope that cannot be made (the trial run fails) leaves the lock to start as before, never not at all.
+    # a systemd unit; a scope that cannot be made (the trial run fails) leaves the lock to start as before, never not at all:
+    # also when only the second call fails, so it is no exec.
     if shutil.which("systemd-run"):
         scope = "systemd-run --user --scope --quiet --collect --"
         lock = (f'if [ -n "${{INVOCATION_ID:-}}" ] && {scope} true >/dev/null 2>&1; then '
-                f'exec {scope} sh -c {shlex.quote(lock)}; fi; {lock}')
+                f'{scope} sh -c {shlex.quote(lock)} && exit; fi; {lock}')
     out = [
         HEADER,
         "# overwritten. Edit them in the settings window (Idle tab) or sleepysettings.toml.",
@@ -444,17 +447,58 @@ def config(s):
     return "\n".join(out)
 
 
-def restart(same):
+class NoAnswer(Exception):
+    """systemd did not say whether hypridle runs, so it may still use the old file."""
+
+
+# what a run notes in the lock file, so it goes when the session does: a file was written without the restart that belongs
+# to it, or hypridle had failed and is not started again yet. A later run makes up for one that was stopped in between.
+DUE = b"restart"
+FAILED = b"failed"
+
+
+def read_note(lock):
+    return os.pread(lock.fileno(), 16, 0)
+
+
+def write_note(lock, note):
+    """A note that cannot be written does not stop the run."""
+    with contextlib.suppress(OSError):
+        os.ftruncate(lock.fileno(), 0)
+        os.pwrite(lock.fileno(), note, 0)
+
+
+def active_state():
+    shown = subprocess.run(["systemctl", "--user", "show", "--property=ActiveState", "--value", UNIT], timeout=30,
+                           stdout=subprocess.PIPE, text=True)
+    if shown.returncode != 0:
+        raise NoAnswer
+    return shown.stdout.strip()
+
+
+def restart(same, lock):
     """Restart hypridle for a new file; with the `same` file only one that failed. False when it does not start.
     Only one that runs or failed: enabling it is the user's choice."""
-    now = subprocess.run(["systemctl", "--user", "show", "--property=ActiveState", "--value", UNIT], timeout=30,
-                         stdout=subprocess.PIPE, text=True).stdout.strip()
-    if now in ("", "inactive", "deactivating") or (same and now != "failed"):
+    now = active_state()
+    failed = now == "failed" or (now == "inactive" and read_note(lock) == FAILED)
+    if not failed and (same or now in ("", "inactive", "deactivating")):
         return True
+    if failed:
+        # after reset-failed it looks like one the user stopped
+        write_note(lock, FAILED)
     # systemd refuses a sixth start within 10 s and leaves the unit failed: a loose plug ended the idle lock like that.
     # This sets the count to zero as well.
     subprocess.run(["systemctl", "--user", "reset-failed", UNIT], timeout=30, check=False)
-    return subprocess.run(["systemctl", "--user", "restart", UNIT], timeout=120).returncode == 0
+    started = subprocess.run(["systemctl", "--user", "restart", UNIT], timeout=120).returncode == 0
+    if failed and not started:
+        # systemd shows the failure again, so the note is not needed: it would start a hypridle the user stops later
+        with contextlib.suppress(NoAnswer, subprocess.SubprocessError):
+            if active_state() == "failed":
+                write_note(lock, DUE)
+    # the hypridle that dimmed the screens is gone, and the new one does not know that it has to undo it
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(["sh", "-c", event("undim")], timeout=10, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return started
 
 
 def lock_line(text):
@@ -620,9 +664,12 @@ def main(argv):
         print(json.dumps(dict(found, auto=explicit is None, path=str(conf), target=os.path.realpath(conf),
                               exists=conf.exists(), owned=state(conf) == "own")))
         return 0
-    battery = True if "--battery" in argv else False if "--ac" in argv else on_battery()
+    def build():
+        battery = True if "--battery" in argv else False if "--ac" in argv else on_battery()
+        return battery, config(settings(battery))
+
     try:
-        text = config(settings(battery))
+        battery, text = build()
     except SettingsBroken as exc:
         # the bar has reported the file by itself when it asks for the reminder
         return refuse_broken(str(exc), tell="--print" not in argv and "--remind" not in argv)
@@ -654,7 +701,7 @@ def main(argv):
     # one run at a time, and the file replaced whole: runs started together (the charger flapping)
     # must not leave a half-written config for hypridle to read
     try:
-        fd = os.open(lock_path(), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        fd = os.open(lock_path(), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     except OSError as exc:
         print(f"not written: the lock {lock_path()} cannot be opened ({exc.strerror})")
         return EXIT_LOCK
@@ -663,6 +710,12 @@ def main(argv):
             print(f"not written: the lock {lock_path()} belongs to someone else")
             return EXIT_LOCK
         fcntl.flock(lock, fcntl.LOCK_EX)
+        # built again: the settings may have changed while another run had the lock, and what was read before would undo
+        # the newer Apply
+        try:
+            battery, text = build()
+        except SettingsBroken as exc:
+            return refuse_broken(str(exc), tell=True)
         # everything from here on works on one resolved file, checked while the lock is held
         target, why = resolve_target(conf)
         if why:
@@ -694,18 +747,26 @@ def main(argv):
             saved = backup(target)
         # the bar runs this at every start and power change: the same text again changes nothing
         same = "--background" in argv and target.read_bytes() == text.encode()
+        restarts = shutil.which("systemctl") is not None
+        due = restarts and (not same or read_note(lock) != b"")
         if not same:
+            if due and read_note(lock) != FAILED:
+                write_note(lock, DUE)
             write_through(target, text)
-        if shutil.which("systemctl"):
+        if restarts:
             # limits, so a hung systemd does not keep the lock: longer than the unit's own stop timeout of 90 s
             try:
-                if not restart(same):
+                if not restart(not due, lock):
                     print(f"{UNIT} did not start again", file=sys.stderr)
                     notify("Idle lock is off", f"{UNIT} did not start again, so the screen does not lock by itself or "
                            f"before sleep. See: systemctl --user status {UNIT}", "critical")
                     return 1
-            except subprocess.TimeoutExpired:
+                write_note(lock, b"")
+            except (subprocess.TimeoutExpired, NoAnswer):
                 print(f"wrote {target}, but systemd gave no answer: restart {UNIT} yourself" + (f"; the old file is {saved}" if saved else ""))
+                if due:
+                    notify("Idle timers not switched", f"systemd gave no answer, so hypridle may still use the old timers. "
+                           f"Run: systemctl --user restart {UNIT}")
                 return 1
     if same:
         print(f"{target} is up to date")

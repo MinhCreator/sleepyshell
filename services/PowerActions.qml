@@ -20,9 +20,16 @@ Singleton {
         Quickshell.execDetached(["notify-send", "-a", "Battery", "-u", urgency, "-i", urgency === "critical" ? "battery-empty" : "battery-low", title, body]);
     }
 
-    // verb: "suspend" | "hibernate"
+    // Runs a session command and, when it fails, says so with the command's own reason. thenLock: ask for the lock as
+    // well then, so a machine that was to sleep with nobody there is not left open.
+    function runOrTell(command, title, thenLock) {
+        Quickshell.execDetached(["sh", "-c", 'title=$1; lock=$2; shift 2; why=$("$@" 2>&1) && exit; if [ "$lock" = yes ]; then loginctl lock-session || why="$why The screen could not be locked either."; fi; notify-send -u critical -a "Sleepy Shell" "$title" "$*: $why"', "sh", title, thenLock ? "yes" : "no", ...command]);
+    }
+
+    // verb: "suspend" | "hibernate", for a closed lid or a critical battery: nobody may be there to type a password, so a
+    // sleep that would ask for one (another program or user holds it back) fails at once
     function systemctl(verb) {
-        Quickshell.execDetached(["systemctl", verb]);
+        root.runOrTell(["systemctl", "--no-ask-password", verb], verb === "hibernate" ? "The machine did not hibernate" : "The machine did not go to sleep", true);
     }
 
     // ---- BEGIN toml custom ----: the "Custom…" command of the lid and critical-battery pickers, run only when that event
@@ -35,7 +42,7 @@ Singleton {
 
     // `lock-session` ends in hypridle's lock_cmd (the lock screen), see scripts/idle.py
     function lockSession() {
-        Quickshell.execDetached(["loginctl", "lock-session"]);
+        root.runOrTell(["loginctl", "lock-session"], "The screen was not locked", false);
     }
 
     // rewrite hypridle.conf for a power source: "battery" | "ac". In the background, so only the shell's own file

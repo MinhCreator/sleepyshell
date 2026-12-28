@@ -91,7 +91,7 @@ Scope {
             return refuse(i);
         held = -1;
         open = false;
-        Quickshell.execDetached(["sh", "-c", actions[i].cmd]);
+        PowerActions.runOrTell(actions[i].cmd.split(" "), actions[i].label + " did not work", false); // qmllint disable unqualified
     }
 
     // a danger button runs only after its ring is full (SessionButton.confirmed)
