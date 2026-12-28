@@ -12,7 +12,8 @@ for something else after the check.
 Passes: a regular file of at most MAX_BYTES that starts as a PNG, JPEG, GIF, WebP, BMP, ICO, XPM or AVIF, or
 is an SVG that refers to nothing outside itself and does not ask for more drawing work than MAX_WORK (a few
 hundred bytes of <use> inside <use>, or of a line in very short dashes, kept Qt busy for minutes). A JPEG has at most
-MAX_SCANS scans. The size in pixels is left to Qt, which refuses to decode
+MAX_SCANS scans, a PNG at most MAX_TEXT of text, and the pictures inside an SVG at most MAX_PIXELS. The size of any other
+picture is left to Qt, which refuses to decode
 more than 256 MB.
 """
 import base64
@@ -35,6 +36,12 @@ MAX_SVG = 4 * 1024 * 1024         # drawn, not decoded: its cost grows with its 
 # a progressive JPEG is drawn once more for each of its scans: cameras and programs write 1 to about 20, and 1500 of
 # them, a few hundred bytes each, kept Qt busy for 22 s
 MAX_SCANS = 100
+# the texts in a PNG, unzipped: Qt keeps all of them. A title or the settings of the program that made it take
+# kilobytes; 60 zipped texts of 8 MB fit in 462 KB and took 1.1 GB
+MAX_TEXT = 8 * 1024 * 1024
+# of all pictures inside one SVG: Qt keeps each of them unpacked, in 4 to 8 bytes a pixel. Two 4K screens are 17
+# million; nine flat ones of 64 million fit in 2 MB and took 2.3 GB
+MAX_PIXELS = 32_000_000
 MAX_WORK = 50_000                 # about one per element drawn; Qt takes some 25 ms for this many
 CACHE_BYTES = 256 * 1024 * 1024   # the folder is in memory (XDG_RUNTIME_DIR): the oldest copies go
 CACHE_FILES = 600                 # more than the answers ImageGate.qml keeps (500): what it names is still there
@@ -55,6 +62,7 @@ COMMAND = re.compile(r"([MmLlHhVvCcSsQqTtAaZz])([^MmLlHhVvCcSsQqTtAaZz]*)")
 # how often each measure of a box, a circle or an ellipse goes into the line around it, at most
 AROUND = {"width": 2, "height": 2, "r": 8, "rx": 4, "ry": 4}
 TAKES = {"m": 2, "l": 2, "h": 1, "v": 1, "c": 6, "s": 4, "q": 4, "t": 2, "a": 7}
+PNG, JPEG = b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff"
 # what follows a byte FF in a JPEG, unless it is a 0 (then the FF is part of the picture)
 MARKER = re.compile(rb"\xff+([^\x00\xff])", re.S)
 # a picture written inside the file, in the one form Qt and this read the same way
@@ -268,30 +276,79 @@ class Work:
         return cost(0)
 
 
-def jpeg_is_safe(data):
-    """No more than MAX_SCANS scans, found the way the JPEG library walks through the file."""
-    at, scans = 2, 0
+def jpeg_parts(data):
+    """The markers of a JPEG and where their contents start, found the way the JPEG library walks through the file."""
+    at = 2
     while found := MARKER.search(data, at):
         marker, at = found[1][0], found.end()
         if marker == 0xD9:      # the end of the picture: a phone can put a film behind it
             break
         if marker < 0xC0 or 0xD0 <= marker <= 0xD8:     # nothing belongs to these
             continue
+        yield marker, at
+        at += int.from_bytes(data[at:at + 2])
+
+
+def jpeg_is_safe(data):
+    scans = 0
+    for marker, _ in jpeg_parts(data):
         scans += marker == 0xDA
         if scans > MAX_SCANS:
             return False
-        at += int.from_bytes(data[at:at + 2])
     return True
 
 
-def inline_picture(value):
-    """Is this reference a PNG or JPEG inside the file? Qt goes by the bytes, not by the type written before them: an SVG
-    there is drawn as one, with references of its own."""
+def png_is_safe(data, start=0):
+    """No more than MAX_TEXT of text in the PNG that starts there."""
+    at, room = start + len(PNG), MAX_TEXT
+    while at + 8 <= len(data):
+        size, name = int.from_bytes(data[at:at + 4]), data[at + 4:at + 8]
+        if name == b"IEND":
+            break
+        if name in (b"tEXt", b"zTXt", b"iTXt"):
+            text = data[at + 8:at + 8 + size]
+            room -= len(text)
+            # the zipped part comes after the name and a byte, and in an iTXt after the name, two bytes and two more names
+            rest = text.split(b"\0", 1)[-1]
+            if name == b"iTXt":
+                rest = rest[2:].split(b"\0", 2)[-1] if rest[:1] != b"\0" else b""
+            else:
+                rest = rest[1:]
+            if name != b"tEXt" and room >= 0:
+                try:
+                    room -= len(zlib.decompressobj().decompress(rest, room + 1))
+                except zlib.error:      # Qt cannot read it either
+                    pass
+            if room < 0:
+                return False
+        at += 12 + size
+    return True
+
+
+def ico_is_safe(data):
+    """An icon file can hold whole PNGs."""
+    at = data.find(PNG)
+    while at >= 0:
+        if not png_is_safe(data, at):
+            return False
+        at = data.find(PNG, at + 1)
+    return True
+
+
+def inline_pixels(value):
+    """The size of a PNG or JPEG inside the file, which is all a reference may be. Qt goes by the bytes, not by the type
+    written before them: an SVG there is drawn as one, with references of its own."""
     found = INLINE.fullmatch(value)
     if not found:
-        return False
+        raise ValueError("outside reference")
     data = base64.b64decode("".join(found[1].split()), validate=True)    # a bad one raises a ValueError
-    return data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")) and kind(data) is not None
+    if not data.startswith((PNG, JPEG)) or kind(data) is None:
+        raise ValueError("no picture this takes")
+    if data.startswith(PNG):
+        return int.from_bytes(data[16:20]) * int.from_bytes(data[20:24])
+    # C4, C8 and CC are something else than the size
+    return max((int.from_bytes(data[at + 3:at + 5]) * int.from_bytes(data[at + 5:at + 7])
+                for marker, at in jpeg_parts(data) if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC)), default=0)
 
 
 def svg_is_safe(data):
@@ -300,16 +357,19 @@ def svg_is_safe(data):
     seen_root = []
     work = Work()
     in_style = []
+    pixels = 0
 
     def start(name, attrs):
+        nonlocal pixels
         tag = name.rsplit(" ", 1)[-1]
         if not seen_root:
             seen_root.append(tag)
         for key, value in attrs.items():
             if key.rsplit(" ", 1)[-1] != "href" or tag == "a" or value.startswith("#"):
                 continue
-            if not inline_picture(value):
-                raise ValueError("outside reference")
+            pixels += inline_pixels(value)
+            if pixels > MAX_PIXELS:
+                raise ValueError("pictures too large")
         if tag in ("image", "feImage") and not any(k.rsplit(" ", 1)[-1] == "href" for k in attrs):
             raise ValueError("an image with no reference this reads")
         # a font inside the file goes through a font reader of its own; pictures and icons have outlines instead
@@ -361,9 +421,9 @@ def svg_is_safe(data):
 
 def kind(data):
     """The extension for what the bytes are, or None."""
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "png"
-    if data.startswith(b"\xff\xd8\xff"):
+    if data.startswith(PNG):
+        return "png" if png_is_safe(data) else None
+    if data.startswith(JPEG):
         return "jpg" if jpeg_is_safe(data) else None
     if data.startswith((b"GIF87a", b"GIF89a")):
         return "gif"
@@ -372,7 +432,7 @@ def kind(data):
     if data.startswith(b"BM"):
         return "bmp"
     if data.startswith(b"\x00\x00\x01\x00"):
-        return "ico"
+        return "ico" if ico_is_safe(data) else None
     if data.startswith(b"/* XPM */"):
         return "xpm"
     # the length of the first box comes before the name; without a look at it "<!--ftypavif-->" passed, which is an
