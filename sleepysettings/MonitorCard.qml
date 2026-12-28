@@ -96,7 +96,7 @@ ColumnLayout {
                 Layout.alignment: Qt.AlignVCenter
                 warn: true
                 tooltip: mc.host.tooltip
-                text: "This monitor's block in monitors.lua has a nested table, so the tab leaves it alone. Edit it by hand."
+                text: "This monitor's block in monitors.lua holds something the tab can't read safely, so the tab leaves it alone. Edit it by hand."
             },
             Text {
                 Layout.alignment: Qt.AlignVCenter

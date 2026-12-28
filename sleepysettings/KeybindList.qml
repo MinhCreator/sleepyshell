@@ -17,6 +17,8 @@ ListView {
     id: list
     // a model entry with `header: true` ({header, group, count, open}) is a group header: a click asks for it to be folded or unfolded
     signal groupToggled(string group)
+    // the remove button was pressed: `refusal` says why the bind stays, "" when it is gone from the list
+    signal removeTried(string refusal)
     // the window's Tooltip: a bind that came from a file says which on hover, and "Open" jumps to it
     property var tooltip: null
     clip: true
@@ -211,7 +213,7 @@ ListView {
             glyph: 0xF0156
             hpad: 4
             glued: false
-            onClicked: Keybinds.remove(row.modelData.index)
+            onClicked: list.removeTried(Keybinds.remove(row.modelData.index)) // qmllint disable unqualified
         }
     }
 }

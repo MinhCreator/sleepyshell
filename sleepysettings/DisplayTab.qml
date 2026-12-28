@@ -70,6 +70,12 @@ TabPage {
                 width: flick.width - (flick.contentHeight > flick.height ? 10 : 0)
                 spacing: 8
 
+                SmallText {
+                    visible: Displays.writeError !== "" // qmllint disable unqualified
+                    text: Displays.writeError // qmllint disable unqualified
+                    color: Theme.urgentFg // qmllint disable unqualified
+                }
+
                 // one card per monitor, with its Advanced fold under it
                 Repeater {
                     model: Displays.monitors

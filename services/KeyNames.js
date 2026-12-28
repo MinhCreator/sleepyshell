@@ -61,6 +61,15 @@ function evdev(c) {
     return "Key " + c;
 }
 
+// the key name for an xkb keycode ("36" of code:36 -> "return"), so a bind on a code is found under the key it is; "" for
+// a letter or a sign, which are on other codes on other keyboards
+function fromCode(c) {
+    const word = evdev(c - 8);
+    if (/^(\d|F\d+)$/.test(word))
+        return word;
+    return word.length === 1 ? "" : Object.keys(words).find(k => words[k] === word) ?? "";
+}
+
 // the modifier word for a name, or undefined when it is not a modifier
 function mod(name) {
     return modWords[String(name).trim().toLowerCase()];

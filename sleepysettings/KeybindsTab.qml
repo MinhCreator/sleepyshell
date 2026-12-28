@@ -174,6 +174,7 @@ TabPage {
                         Layout.preferredHeight: contentHeight
                 interactive: false
                         model: tab.yours
+                        onRemoveTried: refusal => tab.error = refusal
                     }
 
                     SmallText {
@@ -240,7 +241,7 @@ TabPage {
                                 visible: shellRow.bind !== null
                                 text: "Remove"
                                 glued: false
-                                onClicked: Keybinds.removeShellBind(shellRow.modelData.event)
+                                onClicked: tab.shellError = Keybinds.removeShellBind(shellRow.modelData.event) // qmllint disable unqualified
                             }
                             Item {
                                 Layout.fillWidth: true
