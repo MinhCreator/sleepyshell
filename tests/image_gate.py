@@ -51,6 +51,15 @@ def two_names(more):
     return svg(bomb('<use xlink:href="#a{}"' + more + "/>")).replace(b"<svg ", b'<svg xmlns:z="urn:z" ')
 
 
+def lines(attrs, around=""):
+    """200 lines across the picture: with a dash of 0.05 that is some 270,000 dashes."""
+    return svg(f'{around or "<g>"}<path {attrs} d="M0 0{"L48 48L0 0" * 100}"/></g>')
+
+
+DASHED = 'stroke="#000" stroke-dasharray="{}"'
+BLURS = '<filter id="f">' + '<feGaussianBlur stdDeviation="3"/>' * 100 + "</filter>"
+
+
 def entities(inner, use):
     """2 KB that a reader of the XML unfolds into gigabytes."""
     names = "".join(f'<!ENTITY e{i} "{f"&e{i - 1};" * 40}">' for i in range(1, 5))
@@ -86,6 +95,18 @@ def script(files, env):
         "patterns.svg": svg(bomb('<rect fill="url(#a{})"/>', "pattern")),
         "markers.svg": svg(bomb('<path style="marker-mid: url( \'#a{}\' )" d="M0 0L1 1L2 2L3 3"/>', "marker")),
         "filters.svg": svg('<filter id="f"/>' + '<rect filter="url(#f)"/>' * 2000),
+        # the steps of one filter, and the dashes of one line: Qt draws every one
+        "blurs.svg": svg(BLURS + '<rect filter="url(#f)"/>'), "blurs-style.svg": svg(BLURS + '<rect style="filter:url(#f)"/>'),
+        "blurs-sheet.svg": svg("<style>rect{filter:url(#f)}</style>" + BLURS + "<rect/>"),
+        "dashes.svg": lines(DASHED.format("0.05")), "dashes-style.svg": lines('style="stroke:red;stroke-dasharray : 0.05px, 3px"'),
+        "dashes-sheet.svg": lines("", "<style>path{stroke:red;stroke-dasharray:0.05}</style><g>"),
+        "dashes-around.svg": lines("", f'<g {DASHED.format("0.05")}>'),
+        "dashes-comment.svg": lines('style="stroke-dasharray:/*;*/0.05"'),
+        "dashes-used.svg": svg('<defs><path id="p" d="M0 0' + "L48 48L0 0" * 100 + f'"/></defs><use {DASHED.format("0.05")} href="#p"/>'),
+        "dashes-mirrored.svg": svg(f'<path {DASHED.format("0.05")} d="M0 0Q48 48 0 0{"T0 0" * 200}"/>'),
+        "dashes-flags.svg": svg(f'<path {DASHED.format("0.05")} d="M0 0{"a9 9 0 019 9a9 9 0 01-9-9" * 100}"/>'),
+        "dashes-letters.svg": svg(f'<text {DASHED.format("0.05")}>some words</text>'),
+        "dashes-unit.svg": svg(f'<line {DASHED.format("0.05")} x2="100%"/>'),
         "circle.svg": svg('<g id="a"><use href="#a"/></g>'),
         "sheet.svg": svg('<style>rect{mask:url(#m)}</style><mask id="m"/><rect/>'),
         "escape.svg": svg('<g id="m"/><rect style="mask:u\\72l(#m)"/>'),
@@ -118,6 +139,14 @@ def script(files, env):
         "sheet-gradient.svg": svg('<style>.a{fill:url(#g)}</style><linearGradient id="g"/><rect class="a"/>'),
         "used-often.svg": svg('<g id="r"><rect/></g>' + '<use href="#r"/>' * 500 + '<rect filter="url(#f)"/><filter id="f"/>'),
         "two-spaces.svg": svg('<g xml:space="preserve" space="x"><rect fill="url( \'#g\' )"/></g><linearGradient id="g"/>'),
+        # a shadow as drawing programs write it, a chart with a dashed grid and a dashed curve, and an unbroken line
+        "shadow.svg": svg('<filter id="f"><feFlood/><feColorMatrix/><feOffset/><feGaussianBlur/><feComposite/><feBlend/><feBlend/></filter>'
+                          + '<g filter="url(#f)"><rect/></g>' * 3),
+        "chart.svg": svg("".join(f'<line x1="60" x2="460" y1="{y}" y2="{y}" {DASHED.format("4 2")}/>' for y in range(20, 300, 20))
+                         + f'<path {DASHED.format("3,1.5")} d="M60 300' + "".join(f"L{x} {200 + x % 7}" for x in range(60, 460, 4))
+                         + 'c1 1 2 2 3 3a5 5 0 0 1 5 5zM5 5h9v9H5V5"/><text>words</text>'),
+        "sheet-dashes.svg": svg('<style>.a{stroke-dasharray:4 2;stroke:red}</style><rect class="a" width="40" height="40"/>'),
+        "unbroken.svg": lines('style="stroke-dasharray:none;stroke:red"'),
         "still.avif": b"\0\0\0\x20ftypavif rest",
         "photo.jpg": b"\xff\xd8\xff\xe0rest", "moving.gif": b"GIF89a rest",
     }

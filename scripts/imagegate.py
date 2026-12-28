@@ -11,12 +11,13 @@ for something else after the check.
 
 Passes: a regular file of at most MAX_BYTES that starts as a PNG, JPEG, GIF, WebP, BMP, ICO, XPM or AVIF, or
 is an SVG that refers to nothing outside itself and does not ask for more drawing work than MAX_WORK (a few
-hundred bytes of <use> inside <use> kept Qt busy for minutes). The size in pixels is left to Qt, which refuses to decode
+hundred bytes of <use> inside <use>, or of a line in very short dashes, kept Qt busy for minutes). The size in pixels is left to Qt, which refuses to decode
 more than 256 MB.
 """
 import base64
 import hashlib
 import json
+import math
 import os
 import re
 import resource
@@ -40,8 +41,101 @@ MAX_MEMORY = 1024 * 1024 * 1024   # for the whole helper
 URL = re.compile(r"url\(\s*(?:[\"']\s*)?#([^\"')]*)", re.I)
 # what a reference costs beside the elements it draws again: each of these gets a picture of its own first
 EXTRA = {"filter": 2500, "mask": 200, "pattern": 200}
+# and a filter works through every pixel of that picture once for each of its steps; a blur is the slowest of them
+BLUR, STEP = 2500, 800
+# one dash of a dashed line is a shape of its own; wide ones that overlap are far slower than this
+DASH = 20
+SHAPES = {"path", "line", "polyline", "polygon", "rect", "circle", "ellipse"}
+NUMBER = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
+COMMAND = re.compile(r"([MmLlHhVvCcSsQqTtAaZz])([^MmLlHhVvCcSsQqTtAaZz]*)")
+# how often each measure of a box, a circle or an ellipse goes into the line around it, at most
+AROUND = {"width": 2, "height": 2, "r": 8, "rx": 4, "ry": 4}
+TAKES = {"m": 2, "l": 2, "h": 1, "v": 1, "c": 6, "s": 4, "q": 4, "t": 2, "a": 7}
 # a picture written inside the file, in the one form Qt and this read the same way
 INLINE = re.compile(r"data:image/(?:png|jpeg);base64,([A-Za-z0-9+/=\s]*)")
+
+
+def dash_size(value):
+    """How long one round of a dash pattern is: 0 for an unbroken line, None when the value names no pattern."""
+    value = value.strip().lower()
+    if value == "none":
+        return 0
+    parts = re.split(r"[ \t\r\n]*,[ \t\r\n]*|[ \t\r\n]+", value)
+    if all(NUMBER.fullmatch(p) and float(p) >= 0 for p in parts):
+        return sum(map(float, parts))
+    # with a unit or a word in it Qt may stop reading halfway: the finest dash it could find
+    sizes = [abs(float(n)) for n in NUMBER.findall(value)]
+    return min((n for n in sizes if n), default=0) if sizes else None
+
+
+def style_dashes(text):
+    """The dash patterns that a style attribute or a style sheet sets."""
+    text = text.lower()
+    found = re.findall(r"stroke-dasharray\s*:([^;}]*)", text)
+    if len(found) != text.count("dasharray") or any("/" in v for v in found):
+        raise ValueError("a dash pattern this cannot read")
+    return [size for size in map(dash_size, found) if size is not None]
+
+
+def path_length(d):
+    """No less than the length of a path: a curve is never longer than the line through its control points."""
+    at = first = control = 0j
+    length, before = 0, ""
+    for command, rest in COMMAND.findall(d):
+        letter, words = command.lower(), NUMBER.findall(rest)
+        if letter == "z":
+            length += abs(at - first)
+            at, before = first, "z"
+            continue
+        size = TAKES[letter]
+        # flags may be written without a space after them: then this reads other numbers than Qt
+        if letter == "a" and (len(words) % 7 or not {*words[3::7], *words[4::7]} <= {"0", "1"}):
+            return math.inf
+        for i in range(0, len(words) - size + 1, size):
+            n = [float(w) for w in words[i:i + size]]
+            base = at if command == letter else 0j
+            if letter == "h":
+                points = [complex(base.real + n[0], at.imag)]
+            elif letter == "v":
+                points = [complex(at.real, base.imag + n[0])]
+            else:
+                points = [base + complex(x, y) for x, y in zip(n[-size % 2::2], n[1 + size % 2::2])]
+            if letter == "a":
+                points = points[-1:]
+                length += 7 * (abs(n[0]) + abs(n[1]) + abs(points[0] - at))
+            elif letter in ("s", "t"):
+                # its first control point is the last one mirrored
+                points.insert(0, 2 * at - control if before in (("c", "s") if letter == "s" else ("q", "t")) else at)
+            if letter == "m" and i == 0:
+                at = first = points[0]
+            for point in points:
+                length += abs(point - at)
+                at = point
+            control = points[-2] if len(points) > 1 else at
+            before = letter
+    return length
+
+
+def outline(tag, attrs):
+    """No less than the length of the line around a shape."""
+    length, ends = 0, {"x": [], "y": []}
+    for key, value in attrs:
+        if key == "d":
+            length += path_length(value)
+        elif key == "points":
+            length += path_length(f"M{value}z")
+        elif key in AROUND or key in ("x1", "y1", "x2", "y2"):
+            number = value.strip().removesuffix("px")
+            # another unit, or a part of the picture: this does not know how long that is
+            size = float(number) if NUMBER.fullmatch(number) else math.inf
+            if key in AROUND:
+                length += AROUND[key] * abs(size)
+            else:
+                ends[key[0]].append(size)
+    if tag == "line":
+        # an end that is not given is at 0
+        length += sum(max(e) - min(e) for e in (e if len(e) > 1 else [*e, 0] for e in ends.values()))
+    return length
 
 
 class Work:
@@ -53,6 +147,12 @@ class Work:
         self.named = {}            # id -> the parts that carry it
         self.kinds = {}            # id -> the tags that carry it
         self.open = [0]            # the part each open element counts for
+        self.filters = [None]      # the part of the filter each open element is in
+        self.steps = {}            # the part of a filter -> what its steps cost
+        self.dashes = [0]          # the dash pattern each open element draws with
+        self.shapes = []           # (part, tag, dash pattern, attributes) of each shape
+        self.anywhere = []         # dash patterns that any shape may get
+        self.words = False         # is there text?
         self.sheet = []            # the text of <style> elements
         self.seen = 0              # everything so far, drawn or not
 
@@ -76,6 +176,11 @@ class Work:
             self.named.setdefault(name, []).append(at)
             self.kinds.setdefault(name, set()).add(tag)
         self.open.append(at)
+        self.filters.append(at if tag == "filter" else self.filters[-1])
+        if tag.startswith("fe") and self.filters[-1] is not None:
+            step = BLUR if tag == "feGaussianBlur" else STEP
+            self.steps[self.filters[-1]] = self.steps.get(self.filters[-1], 0) + step
+        self.dash(tag, plain, at)
         # a long path or text is work as well
         self.add(1 + sum(len(v) for _, v in plain) // 50)
         # one marker is drawn at each point of the line
@@ -88,8 +193,42 @@ class Work:
             times = points if "marker" in key or "marker" in value else 1
             self.parts[at][1] += [(target.strip(), times) for target in URL.findall(value)]
 
+    def dash(self, tag, plain, at):
+        own = []
+        for key, value in plain:
+            if key == "stroke-dasharray":
+                own.append(dash_size(value))
+            elif key == "style":
+                own += style_dashes(value)
+        own = [size for size in own if size is not None]
+        # of two the finer one; an element without its own takes that of the one around it
+        size = min(filter(None, own), default=0) if own else self.dashes[-1]
+        self.dashes.append(size)
+        if tag in SHAPES:
+            self.shapes.append((at, tag, size, plain))
+        elif tag == "use" and size:
+            self.anywhere.append(size)
+        elif tag in ("text", "tspan", "textArea"):
+            self.words = True
+            if size:
+                raise ValueError("dashed letters: their outline is not in the file")
+
+    def count_dashes(self, sheet):
+        anywhere = min(filter(None, self.anywhere + style_dashes(sheet)), default=0)
+        if anywhere and self.words:
+            raise ValueError("letters that may be dashed")
+        for part, tag, size, attrs in self.shapes:
+            size = min(filter(None, (size, anywhere)), default=0)
+            if size:
+                dashes = outline(tag, attrs) / size
+                if not dashes * DASH <= MAX_WORK:
+                    raise ValueError("too many dashes")
+                self.parts[part][0] += int(dashes * DASH)
+
     def end(self):
         self.open.pop()
+        self.filters.pop()
+        self.dashes.pop()
 
     def total(self):
         sheet = "".join(self.sheet)
@@ -97,6 +236,7 @@ class Work:
         if "\\" in sheet or any(not self.kinds.get(t.strip(), set()) <= {"linearGradient", "radialGradient"}
                                 for t in URL.findall(sheet)):
             raise ValueError("a style sheet that refers to more than a gradient")
+        self.count_dashes(sheet)
         done, busy = {}, set()
 
         def cost(part):
@@ -110,8 +250,9 @@ class Work:
                 if isinstance(target, int):
                     own += cost(target)
                     continue
-                extra = max((EXTRA.get(k, 0) for k in self.kinds.get(target, ())), default=0)
-                own += times * (extra + sum(cost(p) for p in self.named.get(target, ())))
+                same = self.named.get(target, ())
+                extra = max([EXTRA.get(k, 0) for k in self.kinds.get(target, ())] + [self.steps.get(p, 0) for p in same], default=0)
+                own += times * (extra + sum(cost(p) for p in same))
                 if own > MAX_WORK:
                     raise ValueError("too much to draw")
             busy.discard(part)
