@@ -44,6 +44,11 @@ TestCase {
         compare(face(row.messages), row.shown);
     }
 
+    function test_brokenPam() {
+        compare(LockMessage.failureText([], true), "The password could not be checked");
+        compare(LockMessage.failureText([locked], true), locked);
+    }
+
     // a module that talks without end must not grow the list without end
     function test_keptMessagesAreBounded() {
         let said = [];

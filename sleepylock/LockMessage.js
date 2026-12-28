@@ -25,7 +25,7 @@ function heard(said, message, responseRequired) {
     return text === "" ? said : said.concat(bounded(text));
 }
 
-// The text for a check that did not succeed.
-function failureText(said) {
-    return said.length > 0 ? bounded(said.join(" ")) : "Wrong password";
+// The text for a check that did not succeed. broken: PAM itself failed, so nothing is known about the password.
+function failureText(said, broken) {
+    return said.length > 0 ? bounded(said.join(" ")) : broken ? "The password could not be checked" : "Wrong password";
 }
