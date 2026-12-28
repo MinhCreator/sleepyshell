@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""An output's name written to monitors.lua stays a name, whatever is in it, and reads back as it was.
+"""Apply on the Display tab writes the edited values of the edited monitors and nothing else; comments are never read as values, a
+block that cannot be read safely is not editable, and an output's name stays a name, whatever is in it.
 
 Runs tests/monitor_block.qml headless in a throwaway copy of the services. Needs qs.
 

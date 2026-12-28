@@ -7,8 +7,9 @@ import "Lua.js" as Lua
 // Display settings for the settings window's Display tab. Under the Lua config a monitor cannot
 // be changed at run time (`hyprctl keyword monitor` fails), so
 // this edits ~/.config/hypr/modules/monitors.lua, which Hyprland reloads on save. Only the
-// hl.monitor({...}) block of each edited output is rewritten; comments, other blocks and keys
-// the tab does not know (position, mirror, ...) stay as they were. After Apply the previous
+// hl.monitor({...}) block of each edited output is rewritten; other blocks, values that were not
+// edited and keys the tab does not know (position, mirror, ...) stay as they were. Comments stay
+// too, except the ones inside a rewritten block. After Apply the previous
 // file is kept in memory and written back after 15 s unless Keep is pressed, so a mode the panel
 // cannot show reverts by itself.
 Singleton {
@@ -68,7 +69,7 @@ Singleton {
     // ---- reading ------------------------------------------------------------------------------
 
     function unquote(s) {
-        return s.length >= 2 && s.startsWith('"') && s.endsWith('"') ? Lua.unstr(s.slice(1, -1)) : s;
+        return Lua.literal(s) ?? s;
     }
 
     function num(s, def) {
@@ -82,35 +83,34 @@ Singleton {
         return isNaN(n) ? def : n;
     }
 
-    // every hl.monitor({...}) call: its span, output and [key, raw value] pairs; a block with a
-    // nested table (reserved = {...}) is marked unsupported and left alone
+    // the keys the tab reads and sets
+    readonly property var ownKeys: ["output", "mode", "scale", "transform", "vrr", "bitdepth", "cm", "sdrbrightness", "sdrsaturation"]
+
+    // every hl.monitor({...}) call that is no comment: its span, output and [key, raw value] pairs. A block is `supported` only when
+    // all of it was read: nothing nested (reserved = {...}), nothing left between the pairs, no key twice, and in the tab's own keys a
+    // plain string, number, true or false. Any other block is left alone: a variable or a sum would be shown wrong and written over.
     function blocks(text) {
+        const { clean, code } = Lua.scan(text);
         const re = /hl\.monitor\(\s*\{([\s\S]*?)\}\s*\)/g;
         const out = [];
         let m;
-        while ((m = re.exec(text)) !== null) {
-            // a commented-out call (`-- hl.monitor({ ... })`) is not a block: rewriting it left
-            // the `-- ` on the first line only and broke the file (review 4). Skip it and resume
-            // the scan on the next line, so a real block after it is still found.
-            const lineStart = text.lastIndexOf("\n", m.index) + 1;
-            if (text.slice(lineStart, m.index).includes("--")) {
-                const eol = text.indexOf("\n", m.index);
-                re.lastIndex = eol === -1 ? text.length : eol + 1;
-                continue;
-            }
-            const body = m[1].split("\n").filter(l => !l.trim().startsWith("--")).join("\n");
+        while ((m = re.exec(code)) !== null) {
+            const from = m.index + m[0].indexOf("{") + 1;
+            const kre = /(\w+)\s*=\s*("_*"|[^,;\n}]+)/g;
             const keys = [];
-            const kre = /(\w+)\s*=\s*("(?:[^"\\]|\\.)*"|[^,\n}]+)/g;
             let k;
-            while ((k = kre.exec(body)) !== null)
-                keys.push([k[1], k[2].trim()]);
+            while ((k = kre.exec(m[1])) !== null) {
+                const end = from + k.index + k[0].length;
+                keys.push([k[1], clean.slice(end - k[2].length, end).trim()]);
+            }
             const o = keys.find(p => p[0] === "output");
             out.push({
                 start: m.index,
                 end: m.index + m[0].length,
                 output: o ? unquote(o[1]) : "",
                 keys: keys,
-                supported: !body.includes("{")
+                supported: !m[1].includes("{") && /^[\s,;]*$/.test(m[1].replace(kre, "")) && new Set(keys.map(p => p[0])).size === keys.length
+                    && keys.every(p => !ownKeys.includes(p[0]) || Lua.literal(p[1]) !== null || /^(true|false|-?\d+(\.\d*)?|-?\.\d+)$/.test(p[1]))
             });
         }
         return out;
@@ -141,10 +141,29 @@ Singleton {
         return !b || b.supported;
     }
 
+    // what `configured` said when the draft was last brought up to date: a value that differs from it was edited in the tab
+    property var base: ({})
+
     function resetDraft() {
         const d = {};
         for (const m of monitors)
             d[m.name] = configured(m.name);
+        base = d;
+        draft = d;
+    }
+
+    // the file or the running state changed: values that were not edited follow it, unapplied edits stay (review 3, F7)
+    function follow() {
+        const b = Object.assign({}, base), d = Object.assign({}, draft);
+        for (const m of monitors) {
+            const c = configured(m.name), old = b[m.name], mine = d[m.name];
+            b[m.name] = c;
+            d[m.name] = Object.assign({}, c);
+            for (const k in c)
+                if (old && mine && mine[k] !== old[k])
+                    d[m.name][k] = mine[k];
+        }
+        base = b;
         draft = d;
     }
 
@@ -226,9 +245,8 @@ Singleton {
                 vrrActive: m.vrr === true
             };
         });
-        // a re-query (window reopened) or a file change must not drop an unapplied draft (review 3, F7)
-        if (!pending && !dirty)
-            resetDraft();
+        if (!pending)
+            follow();
         root.readHdr();
     }
 
@@ -257,9 +275,11 @@ Singleton {
         return String(Number(Number(s).toFixed(2)));
     }
 
-    // one hl.monitor block, keys in their old order, values from the draft; transform and
-    // bitdepth are only written when they differ from Hyprland's default or were there already
-    function blockText(name, keys, d) {
+    // one hl.monitor block, keys in their old order, values from the draft. A new block gets the usual keys, transform and
+    // bitdepth only when they differ from Hyprland's default; with `was` (what the file says) only the values that differ
+    // from it are written, so "auto", 1.333333 or a key that is not there stay that way
+    function blockText(name, keys, d, was) {
+        const same = k => was !== undefined && (k === "output" || k === "position" || d[k] === was[k]);
         const set = {
             output: Lua.str(name),
             mode: Lua.str(d.mode),
@@ -280,9 +300,9 @@ Singleton {
         };
         const have = keys.map(p => p[0]);
         // an empty `cm` in the draft means "take the key out of the block" (the HDR notice's Remove it): only that key goes
-        const pairs = keys.filter(p => !(p[0] === "cm" && d.cm === "")).map(p => [p[0], set[p[0]] ?? p[1]]);
+        const pairs = keys.filter(p => !(p[0] === "cm" && d.cm === "")).map(p => [p[0], same(p[0]) ? p[1] : set[p[0]] ?? p[1]]);
         for (const k of ["output", "mode", "position", "scale", "vrr", "transform", "bitdepth", "cm", "sdrbrightness", "sdrsaturation"]) {
-            if (have.includes(k) || (k === "cm" && d.cm === ""))
+            if (have.includes(k) || same(k) || (k === "cm" && d.cm === ""))
                 continue;
             if (k === "position")
                 pairs.push([k, '"auto"']);
@@ -300,13 +320,15 @@ Singleton {
         const appends = [];
         for (const m of monitors) {
             const d = draft[m.name];
-            if (!d)
+            const c = configured(m.name);
+            // only the monitors that were edited
+            if (!d || JSON.stringify(d) === JSON.stringify(c))
                 continue;
             const b = bs.find(x => x.output === m.name);
             if (!b)
                 appends.push(blockText(m.name, [], d));
             else if (b.supported)
-                edits.push([b.start, b.end, blockText(m.name, b.keys, d)]);
+                edits.push([b.start, b.end, blockText(m.name, b.keys, d, c)]);
         }
         edits.sort((a, b) => b[0] - a[0]);
         for (const e of edits)
@@ -343,6 +365,8 @@ Singleton {
     function keep() {
         tick.stop();
         pending = false;
+        // the kept file is the new starting point
+        resetDraft();
     }
 
     function revert() {
@@ -366,8 +390,8 @@ Singleton {
         onFileChanged: reload()
         onLoaded: {
             root.fileText = text();
-            if (!root.pending && !root.dirty)
-                root.resetDraft();
+            if (!root.pending)
+                root.follow();
         }
     }
 
