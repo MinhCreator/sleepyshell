@@ -97,9 +97,41 @@ ShellRoot {
         t.binds.customText = file;
     }
 
+    // nothing can follow the `return` that ends a file: adding is refused, removing still works
+    function ended() {
+        const file = t.binds.customText;
+        const bind = 'hl.bind("SUPER + 4", hl.dsp.exec_cmd("echo mine"))\n';
+        for (const end of ["return", "return {}\n", "return { a = 1 } -- end\n-- note\n", "return function() if a then return 1 end return 2 end\n", "local function f() return 1 end\nreturn f\n",
+                "repeat local a = b until a\nreturn;\n"]) {
+            t.binds.customText = bind + end;
+            const what = ": " + end.replace(/\n/g, "|");
+            check(t.binds.add("SUPER + 9", "echo new").includes("add it by hand") && !t.binds.dirty, "adding after the last return is refused" + what);
+            check(t.binds.setShellBind("sleepyshell:clicks", "SUPER + 9").includes("add it by hand") && !t.binds.dirty, "a shell shortcut too" + what);
+            check(t.binds.remove(0) === "" && t.binds.dirty, "removing works" + what);
+            t.binds.discard();
+        }
+        for (const body of ["local function f() return 1 end\n", "if a then return end\n", "for i = 1, 2 do\n    while a do\n        return\n    end\nend\n", "repeat return until a\n",
+                "if a then f() elseif b then return else f() end\n", 'local a = "return" -- return\n--[[\nreturn\n]]\n', "local returned = 1\n"]) {
+            t.binds.customText = bind + body;
+            check(t.binds.add("SUPER + 9", "echo new") === "" && t.binds.dirty, "a return inside a block does not end the file: " + body.replace(/\n/g, "|"));
+            t.binds.discard();
+        }
+
+        // the return came by hand while the draft waited: Apply writes nothing and says so
+        t.binds.customText = bind;
+        t.binds.add("SUPER + 9", "echo new");
+        t.binds.customText = bind + "return {}\n";
+        t.binds.apply();
+        check(t.binds.writeError.includes("add it by hand") && t.binds.dirty && !t.binds.busy, "Apply refuses too: " + t.binds.writeError);
+        t.binds.discard();
+        t.binds.writeError = "";
+        t.binds.customText = file;
+    }
+
     function run() {
         imports();
         joined();
+        ended();
         const combos = t.binds.custom.map(b => b.combo.slice(-1)).join("");
         check(combos === "ABCDEGGH", "the keybinds of the file, without the one in a comment: " + combos);
         check(t.binds.custom.find(b => b.combo === "SUPER + B")?.run === 'echo ")" gone', "a command in long brackets is read");

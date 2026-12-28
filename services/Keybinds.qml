@@ -409,7 +409,7 @@ Singleton {
     // saw and accepted for a file Sleepysettings did not create (hyprconf.py write-binds refuses that file without it)
     function writeCustom(list, apply, sha) {
         // the file can have changed since the draft was made
-        const refused = refusal(fileCustom.filter(b => removed.includes(b.id)));
+        const refused = refusal(fileCustom.filter(b => removed.includes(b.id)), list.some(b => !b.src));
         if (refused !== "") {
             writeError = refused + " Your changes are still there to apply.";
             return;
@@ -650,20 +650,22 @@ Singleton {
         return settle(current().filter(b => !root.isShellBind(b, event)));
     }
 
-    // why the binds `gone` cannot be taken out of the file, or ""
-    function refusal(gone) {
+    // why the binds `gone` cannot be taken out of the file, or (`adds`) nothing can be added at its end; "" when all is fine
+    function refusal(gone, adds) {
         if (gone.some(b => !b.alone))
             return "A keybind to remove is part of other code in " + fileName(customPath) + ", so it can't be removed here. Open the file and edit it by hand.";
+        if (adds && Lua.endsInReturn(Lua.scan(customText).code))
+            return fileName(customPath) + " ends in a return, and Lua allows nothing after it, so a keybind can't be added here. Open the file and add it by hand above the return.";
         return "";
     }
 
     // stage `list`, or nothing when it is the file's binds unchanged: removing a pending add left
     // an empty staged list behind, so the tab stayed dirty with nothing to apply (review 3, F45).
     // A bind added in the tab has no source line, so re-adding a removed file bind still differs.
-    // Returns "" or, when `list` lacks a bind that cannot be taken out of the file on its own, why nothing was staged.
+    // Returns "" or, when the file cannot be changed that way (refusal), why nothing was staged.
     function settle(list) {
         const gone = current().filter(b => b.id !== "" && !list.some(x => x.id === b.id));
-        const refused = refusal(gone);
+        const refused = refusal(gone, list.some(b => !b.src));
         if (refused !== "")
             return refused;
         const same = list.length === fileCustom.length && list.every((b, i) => b.id === fileCustom[i].id);

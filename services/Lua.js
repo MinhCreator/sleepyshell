@@ -95,3 +95,18 @@ function standsAlone(code, start, end) {
     return /(^|[\w;)\]}"])$/.test(before) && !/\b(and|or|not|return|in|if|while|until|elseif|local|function|goto)$/.test(before)
         && /^($|[;\w])/.test(after) && !/^(and|or)\b/.test(after);
 }
+
+// does the file with this `code` (from scan()) end in a `return` of its own? Lua takes no statement after it, so nothing
+// can be added at the end. A `return` inside a function or another block does not count.
+function endsInReturn(code) {
+    let depth = 0;
+    for (const word of code.match(/\b(function|do|if|repeat|end|until|return)\b/g) ?? []) {
+        if (word === "return") {
+            if (depth === 0)
+                return true;
+        } else {
+            depth += word === "end" || word === "until" ? -1 : 1;
+        }
+    }
+    return false;
+}

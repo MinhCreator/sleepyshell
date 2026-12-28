@@ -88,12 +88,26 @@ ShellRoot {
         check(t.displays.editable("A") && t.displays.compose().includes("position = left,\n    vrr      = 2,"), "another key's variable stays");
     }
 
+    // nothing can follow the `return` that ends a file: a new block is refused and the edit stays, an old block is still edited
+    function ended() {
+        const file = 'hl.monitor({\n    output = "A",\n    vrr    = 1,\n})\nreturn {}\n';
+        open(file, ["A", "B"]);
+        t.displays.setDraft("B", "vrr", 2);
+        t.displays.apply();
+        check(!t.displays.pending && t.displays.fileText === file && t.displays.dirty && t.displays.writeError.includes("add it by hand"), "a block after the last return is refused: " + t.displays.fileText);
+        t.displays.resetDraft();
+        check(t.displays.writeError === "", "Discard takes the message away");
+        t.displays.setDraft("A", "vrr", 2);
+        check(t.displays.refusal() === "" && t.displays.compose() === file.replace("= 1", "= 2"), "an old block is still edited: " + t.displays.compose());
+    }
+
     Component.onCompleted: {
         name();
         edited();
         changedElsewhere();
         comments();
         unreadable();
+        ended();
         if (failed === 0)
             console.log("MONITORTEST PASS");
         Qt.callLater(Qt.quit);

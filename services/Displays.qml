@@ -40,6 +40,8 @@ Singleton {
     property bool pending: false
     property int countdown: 0
     property string backup: ""
+    // why the last Apply wrote nothing, in plain words ("" when fine)
+    property string writeError: ""
     // output name -> { hdr, pq, hlg, maxNits } from the EDID (scripts/edid.py hdr), read when the monitors are
     property var hdr: ({})
     function hasHdr(name) {
@@ -150,6 +152,7 @@ Singleton {
             d[m.name] = configured(m.name);
         base = d;
         draft = d;
+        writeError = "";
     }
 
     // the file or the running state changed: values that were not edited follow it, unapplied edits stay (review 3, F7)
@@ -338,6 +341,16 @@ Singleton {
         return text;
     }
 
+    // why `compose` cannot write the draft, or "": an edited monitor without a block needs one at the end of the file
+    function refusal() {
+        const { code } = Lua.scan(fileText);
+        const bs = blocks(fileText);
+        const adds = monitors.some(m => draft[m.name] && JSON.stringify(draft[m.name]) !== JSON.stringify(configured(m.name)) && !bs.some(b => b.output === m.name));
+        if (adds && Lua.endsInReturn(code))
+            return path.replace(/^.*\//, "") + " ends in a return, and Lua allows nothing after it, so a monitor can't be added here. Open the file and add it by hand above the return. Your changes are still there to apply.";
+        return "";
+    }
+
     // a new monitors file (FileChecks "Create", the file is missing): a header and one block for each connected output as it is set now
     function createFile() {
         let text = "-- Monitors, written by Sleepysettings (Display tab). Hyprland loads this file with a require line in hyprland.lua.\n";
@@ -354,6 +367,9 @@ Singleton {
 
     function apply() {
         if (pending || !dirty)
+            return;
+        writeError = refusal();
+        if (writeError !== "")
             return;
         backup = fileText;
         write(compose());
