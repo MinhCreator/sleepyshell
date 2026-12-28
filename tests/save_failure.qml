@@ -226,11 +226,15 @@ ShellRoot {
                     Settings.advancedOpenChanged.connect(f);
                     sh("chmod 755 \"$1\" && sed -i 's/^advancedOpen .*/advancedOpen = \"outside\"/' \"$2\"", done);
                 }))],
-            ["18 a damaged file answers at once, as before", () => {
+            ["18 a damaged file: Apply is not saved and stays unapplied", () => {
                     const done = both(() => {
+                        Settings.stage("barHeight", 37);
                         let at = false;
-                        expect("committed", () => { apply(37); at = waiting === null; }, () => sh("cat \"$2\"", text => {
+                        expect("failed", () => { Settings.commit(["barHeight"]); at = waiting === null; }, () => sh("cat \"$2\"", text => {
                             check(text === "[bar\n", "the damaged file is left alone");
+                            check(Settings.pending.barHeight === 37, "still unapplied: " + JSON.stringify(Settings.pending));
+                            check(Settings.stored("barHeight") !== 37, "the stored value did not change");
+                            check(told.length === 1 && told[0].why.includes("mistake on line 1"), "unsaved told once, with the line: " + JSON.stringify(told));
                             next();
                         }));
                         check(at, "answered at once");
@@ -243,7 +247,51 @@ ShellRoot {
                     };
                     Settings.brokenChanged.connect(f);
                     sh("printf '[bar\\n' > \"$2\"", done);
-                }]
+                }],
+            ["19 a damaged file: the bar tells the window why", () => {
+                    server.client = window_;
+                    expect("failed", () => server.receive(JSON.stringify({ type: "commit", values: { barHeight: 37 } })), () => {
+                        const m = sent.filter(x => x.type === "refused" || x.type === "committed");
+                        check(m.length === 1 && m[0].type === "refused" && m[0].why === "damaged" && m[0].keys.join() === "barHeight", "one refused/damaged sent: " + JSON.stringify(m));
+                        server.client = null;
+                        next();
+                    });
+                }],
+            ["20 a damaged file: the linked window keeps the change and says why", () => {
+                    told = [];
+                    Settings.link = fakeLink;
+                    Settings.commit(["barHeight"]);
+                    Settings.refused(["barHeight"], "", "damaged");
+                    check(Settings.pending.barHeight === 37, "still unapplied");
+                    check(told.length === 1 && told[0].why.includes("mistake on line 1"), "told why: " + JSON.stringify(told));
+                    // a reason from a newer bar
+                    Settings.commit(["barHeight"]);
+                    Settings.refused(["barHeight"], "", "not-known-here");
+                    check(Settings.pending.barHeight === 37 && told.length === 2 && told[1].why.includes("refused"), "an unknown reason is still a refusal: " + JSON.stringify(told));
+                    Settings.link = null;
+                    next();
+                }],
+            ["21 a damaged file: a value saved at once is used until the file is fixed", () => expect("failed", () => Settings.commitValues({ dnd: true }), () => {
+                    check(Settings.dnd, "it is in use");
+                    check(told.length === 0, "no Apply is reported");
+                    const done = both(() => {
+                        check(!Settings.dnd, "the fixed file's value counts again");
+                        check(Settings.pending.barHeight === 37, "the unapplied change is still there");
+                        expect("committed", () => Settings.commit(["barHeight"]), () => {
+                            check(Settings.pending.barHeight === undefined, "nothing unapplied left");
+                            disk("barHeight", 37, next);
+                        });
+                    });
+                    const f = () => {
+                        if (Settings.broken)
+                            return;
+                        Settings.brokenChanged.disconnect(f);
+                        // after the file's values are in
+                        Qt.callLater(done);
+                    };
+                    Settings.brokenChanged.connect(f);
+                    sh("printf '[bar]\\nbarHeight = 30\\n' > \"$2\"", done);
+                })]
         ];
         Qt.callLater(next);
     }

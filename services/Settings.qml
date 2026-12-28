@@ -16,7 +16,7 @@ import "SettingsDocs.js" as Docs
 // services/SettingsServer.qml, the window's sleepysettings/BarLink.qml). While the window is
 // open (`previewing`) its staged values show on the bar at once; Apply (commit) sends them to the
 // bar, the one writer of the file while the window is linked, and `committed` fires once the bar
-// says they are saved; a save that cannot be written is never answered `committed` (file.onSaveFailed).
+// says they are saved; a save that cannot be written is never answered `committed` (file.onSaveFailed, commitValues).
 // Without the bar the window writes the file itself. Closing the window puts the bar back to the
 // stored values. The theme* keys never preview (that would need matugen), nor do updateMinutes and
 // wallpaperDir (see below).
@@ -123,8 +123,9 @@ Singleton {
     signal committed(var keys)
     // this process wrote sleepysettings.toml
     signal saved()
-    // the file could not be written: the keys of that save, one entry for each commit (SettingsServer's `refused`)
-    signal writeFailed(var keys)
+    // not saved: the keys of that save, one entry for each commit, and why: "write" (the file could not be written) or
+    // "damaged" (it does not parse, so it is left alone). SettingsServer's `refused`
+    signal writeFailed(var keys, string why)
 
     // true while the settings window is open: staged values then show instead of the stored ones
     // (in the bar, SettingsServer sets it and `pending` from the window's messages)
@@ -844,8 +845,8 @@ Singleton {
     }
 
     // the bar refused a commit of these keys and wrote none of them: `key` is the one it named, `why` "unknown" (a
-    // setting it does not know, as when it runs older code than this window), "kind" (a value of the wrong kind) or
-    // "write" (it could not write the file).
+    // setting it does not know, as when it runs older code than this window), "kind" (a value of the wrong kind),
+    // "write" (it could not write the file) or "damaged" (the file does not parse).
     // The answer counts like `committed` for the waiting, but an Apply's values stay staged and the tabs are told why.
     // A value saved at once (setNow) stays in this process only; Apply again would be refused the same way.
     function refused(keys, key, why) {
@@ -867,6 +868,7 @@ Singleton {
         inflight = f;
         const name = key !== "" ? "\u201c" + key + "\u201d" : "the settings sent";
         const text = why === "write" ? writeFailedText
+            : why === "damaged" ? damagedText
             : why === "unknown" ? "Sleepy Shell's bar doesn't know the setting " + name + ", likely because it runs an older version than this window. Restart the bar, then Apply again"
             : why === "kind" ? "Sleepy Shell's bar refused the value of " + name + " because it isn't the kind of value that setting takes"
             : "Sleepy Shell's bar refused " + name;
@@ -876,19 +878,36 @@ Singleton {
     }
 
     // write these values to sleepysettings.toml: the bar does this for the window's commits and for
-    // the bell's do-not-disturb switch. `committed` follows once the file is saved, at once when
-    // the file already holds them (then nothing is written); `writeFailed` when it cannot be written.
+    // the bell's do-not-disturb switch. `committed` follows once the file holds them, at once when it
+    // already does (then nothing is written); `writeFailed` when it cannot be written.
+    // A damaged file is never written (see `broken`), so nothing is saved then: a value with a draft stays unapplied.
+    // One without (the bell, setNow) is used by this process until the file is read again, then the file's value counts.
     function commitValues(values) {
-        // first, so these values go on top of a hand edit, and a file damaged meanwhile is not written over
-        catchUp();
         const keys = Object.keys(values);
+        // the write on its way holds these values already: its answer counts for them too
+        if (keys.length > 0 && saving.length > 0 && !stale && keys.every(k => same(adapter[k], values[k]))) {
+            saving = saving.concat(keys);
+            return;
+        }
+        // any other write on its way ends first and answers for its own keys: it does not hold these values
+        file.waitForJob();
+        // before the values are set, so they go on top of a hand edit, and a file damaged meanwhile is not written over
+        catchUp();
+        if (broken && keys.length > 0) {
+            const drafts = keys.filter(k => pending.hasOwnProperty(k));
+            const now = {};
+            for (const k of keys.filter(k => !drafts.includes(k)))
+                now[k] = values[k];
+            setStored(now);
+            notSaved(keys, drafts, "damaged", damagedText);
+            return;
+        }
         const was = {};
         for (const k of keys)
             was[k] = adapter[k];
         const changed = setStored(values);
-        // a damaged file is never written (see `broken`): the values live on in memory and `committed` follows at once.
-        // Nothing changed still waits for a save in flight, and writes again after a failed one (`stale`).
-        if (broken || keys.length === 0 || !(changed || stale || saving.length > 0)) {
+        // nothing changed: written again only after a failed write (`stale`)
+        if (keys.length === 0 || !(changed || stale)) {
             written(keys);
             return;
         }
@@ -899,8 +918,15 @@ Singleton {
         }
         before = b;
         saving = saving.concat(keys);
-        if (changed || stale)
-            writeFile();
+        writeFile();
+    }
+
+    // tell the window (writeFailed) and this process's own tabs (unsaved) that these keys are not in the file
+    function notSaved(keys, drafts, why, text) {
+        if (keys.length > 0)
+            writeFailed(keys, why);
+        if (drafts.length > 0)
+            unsaved(drafts, text);
     }
 
     // the watcher tells of an outside edit a moment later than the edit; a save in that moment would write over it. So
@@ -922,6 +948,8 @@ Singleton {
     property var before: ({})    // what the file holds for the keys changed since it was last written
     property bool stale: false   // the last write failed: the values here may not be on disk
     readonly property string writeFailedText: "Sleepy Shell couldn't write your settings file. Check that you're allowed to change the file and its folder and that the disk isn't full, then Apply again"
+
+    readonly property string damagedText: "your settings file has a mistake" + (brokenLine > 0 ? " on line " + brokenLine : "") + ", so nothing is written to it. Fix the file, then Apply again"
 
     function setStored(values) {
         const from = writes;
@@ -1473,10 +1501,7 @@ Singleton {
                 delete was[k];
             }
             root.before = was;   // the rest still differ from the file
-            if (keys.length > 0)
-                root.writeFailed(keys);
-            if (drafts.length > 0)
-                root.unsaved(drafts, root.writeFailedText);
+            root.notSaved(keys, drafts, "write", root.writeFailedText);
         }
     }
     // ---- END toml ----

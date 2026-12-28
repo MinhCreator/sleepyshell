@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A save that cannot be written must be answered "not saved", never "saved".
+"""A save that is not written (a read-only folder, a damaged file) must be answered "not saved", never "saved".
 
 Runs tests/save_failure.qml headless in a throwaway copy of the shell, so the real
 sleepysettings.toml is never touched. Needs qs, and a user other than root (the failure is

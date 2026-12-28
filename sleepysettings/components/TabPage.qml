@@ -96,6 +96,18 @@ ColumnLayout {
     property var files: page.group !== "" ? [Settings.tilde(Settings.path)] : []
     property string afterNote: ""
 
+    // why the last Apply saved nothing, "" once nothing is unapplied or Apply is pressed again
+    property string unsaved: ""
+    onChangesChanged: if (page.changes === 0) page.unsaved = ""
+
+    Connections {
+        target: Settings // qmllint disable unqualified
+        function onUnsaved(keys, why) {
+            if (keys.some(k => page.keys.includes(k)))
+                page.unsaved = "Not saved: " + (why !== "" ? why : "Sleepy Shell's bar stopped first. Apply again") + ". Your changes are still unapplied.";
+        }
+    }
+
     signal applying()
     signal discarding()
     signal keeping()
@@ -119,6 +131,7 @@ ColumnLayout {
     }
 
     function apply() {
+        page.unsaved = "";
         page.applying();
         if (page.keys.length > 0)
             Settings.commit(page.keys);
@@ -153,6 +166,13 @@ ColumnLayout {
         visible: page.needsText !== ""
         text: page.needsText
         color: Theme.urgentFg
+    }
+
+    SmallText {
+        objectName: "unsavedNote"
+        visible: page.unsaved !== ""
+        text: page.unsaved
+        color: Theme.urgentFg // qmllint disable unqualified
     }
 
     FileNotice {
