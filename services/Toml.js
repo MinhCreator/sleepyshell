@@ -341,7 +341,8 @@ function isScalar(v) {
 function plain(v) {
     if (isScalar(v))
         return true;
-    if (v !== null && typeof v === "object" && typeof v.length === "number" && !(v instanceof String)) {
+    // an object may have a key called length, a list has nothing but its items
+    if (v !== null && typeof v === "object" && Object.keys(v).length === v.length && !(v instanceof String)) {
         for (var i = 0; i < v.length; i++)
             if (!isScalar(v[i]))
                 return false;
@@ -382,15 +383,17 @@ function serialise(sections) {
         if (lines.length > 0)
             lines.push("");
         if (sec.comment && sec.comment.length > 0)
-            lines = lines.concat(commentLines(sec.comment));
+            lines.push(commentLines(sec.comment).join("\n"));
         if (sec.name !== "")
             lines.push("[" + sec.name + "]");
+        else if (sec.entries.length > 0 && sec.comment && sec.comment.length > 0)
+            lines.push("");   // else the first key takes this block for its own comment when it is read
         for (var i = 0; i < sec.entries.length; i++) {
             var e = sec.entries[i];
             if (i > 0 && e.comment && e.comment.length > 0)
                 lines.push("");
             if (e.comment && e.comment.length > 0)
-                lines = lines.concat(commentLines(e.comment));
+                lines.push(commentLines(e.comment).join("\n"));
             lines.push(formatKey(e.key) + " = " + formatValue(e.value, e.literal === true));
         }
     }

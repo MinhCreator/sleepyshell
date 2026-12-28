@@ -36,4 +36,32 @@ TestCase {
         compare(Toml.parse("[s]\n__proto__ = 1\n__proto__ = 2\n").ok, false);
         compare(Toml.parse("constructor = 1\ntoString = 2\n").ok, true);
     }
+
+    // the comment block of the file's top must not become the first key's own comment, or each save adds one more copy
+    function test_aKeyAboveTheFirstSectionKeepsItsComments() {
+        const write = e => Toml.serialise([{ name: "", comment: ["head"], keepEmpty: true, entries: [e] }]);
+        const text = write({ key: "mine", value: 1, comment: ["own"] });
+        const read = Toml.parse(text).sections[0].entries[0];
+        compare(read.comments, ["own"]);
+        compare(write({ key: "mine", value: read.value, comment: read.comments }), text);
+        compare(Toml.parse(write({ key: "mine", value: 1, comment: [] })).sections[0].entries[0].comments, []);
+    }
+
+    function test_manyKeysAreWrittenFast() {
+        const entries = [];
+        for (let i = 0; i < 40000; i++)
+            entries.push({ key: "k" + i, value: 1, comment: ["c"] });
+        const start = Date.now();
+        const text = Toml.serialise([{ name: "s", entries: entries }]);
+        const ms = Date.now() - start;
+        verify(ms < 8000, "writing took " + ms + " ms");
+        compare(text.split("\n").length, 3 * 40000 + 1);
+    }
+
+    // an object is written as JSON text, also when it has a key called length
+    function test_anObjectWithALengthIsNoList() {
+        compare(Toml.plain({ length: 0 }), false);
+        compare(Toml.plain([]), true);
+        compare(Toml.plain([1, "a"]), true);
+    }
 }
