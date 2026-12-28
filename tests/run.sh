@@ -7,7 +7,7 @@
 # --repeat runs only the named files, 40 times each and 4 at once, and fails when a single run fails: a test that
 # depends on timing passes most of the time. A harness (x.qml beside x.py) counts as its x.py; files that are no test
 # are left out. checks.yml does this for the tests a pull request changes.
-# Runs all of them, also after a failure, and exits 1 when one failed or when a kind of test is missing.
+# Runs all of them, one per processor and at most 6 at once, also after a failure, and exits 1 when one failed or when a kind of test is missing.
 # Not as root: some tests take rights away from a folder, which does not stop root.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -63,17 +63,24 @@ if ((${#qml[@]} == 0 || ${#py[@]} == 0)); then
     exit 1
 fi
 
-failed=()
-run() {
-    local name=$1
-    shift
-    printf '\n== %s\n' "$name"
-    "$@" || failed+=("$name")
-}
+# more at once would starve the tests that start Quickshell
+most=$(nproc)
+((most <= 6)) || most=6
+logs=$(mktemp -d)
+trap 'rm -rf -- "$logs"' EXIT
+tests=("${qml[@]}" "${py[@]}")
+for t in "${tests[@]}"; do
+    while (($(jobs -rp | wc -l) >= most)); do wait -n || true; done
+    { one "$t" >"$logs/${t##*/}.log" 2>&1 && : >"$logs/${t##*/}.passed"; } &
+done
+wait
 
-run "QML tests" env QT_QPA_PLATFORM=offscreen /usr/lib/qt6/bin/qmltestrunner -input tests
-for t in "${py[@]}"; do
-    run "$t" python3 -I "$t"
+# a test passed only when it said so: one that was killed has no .passed file
+failed=()
+for t in "${tests[@]}"; do
+    printf '\n== %s\n' "$t"
+    cat -- "$logs/${t##*/}.log"
+    [[ -f $logs/${t##*/}.passed ]] || failed+=("$t")
 done
 
 echo
