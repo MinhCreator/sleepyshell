@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""The ratchet refuses notes of agents in the project folder, also when Git ignores them.
+
+Runs .github/scripts/ratchet.py in a small throwaway repository. Exits 0 when every step passes.
+
+    python3 tests/ratchet_leftovers.py
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+REFUSED = [".agents/notes.txt", "handoff-1.md", "docs/round-6-findings.md", "docs/fix-brief.md"]
+FINE = ["README.md", "docs/agents/rules.md", ".claude/handoff-1.md", "tests/handoff.py"]
+
+
+def main():
+    bad = 0
+
+    def check(what, ok, out=""):
+        nonlocal bad
+        print(f"ratchet_leftovers: {what}: {'PASS' if ok else 'FAIL'}")
+        if not ok:
+            bad = 1
+            print(out)
+
+    with tempfile.TemporaryDirectory(prefix="ratchetleft-") as tmp:
+        repo = Path(tmp)
+        env = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, "HOME": tmp,
+               "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
+
+        def git(*args):
+            subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)
+
+        def ratchet(*args):
+            run = subprocess.run([sys.executable, "-I", "-B", ".github/scripts/ratchet.py", *args], cwd=repo, env=env,
+                                 capture_output=True, text=True)
+            return run.returncode, run.stdout + run.stderr
+
+        (repo / ".github" / "scripts").mkdir(parents=True)
+        shutil.copy(ROOT / ".github" / "scripts" / "ratchet.py", repo / ".github" / "scripts")
+        (repo / ".github" / "ratchet.txt").write_text("# shellcheck counted\n")
+        (repo / ".gitignore").write_text(".agents/\n*.md\n")
+        git("init", "-q")
+        git("add", ".github", ".gitignore")
+        for name in FINE:
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text("")
+        code, out = ratchet()
+        check("other files pass", code == 0, out)
+        for name in REFUSED:
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text("")
+            for mode in ((), ("--staged",)):
+                code, out = ratchet(*mode)
+                check(f"{name} is refused {' '.join(mode)}".rstrip(), code == 1 and name in out, out)
+            (repo / name).unlink()
+        code, out = ratchet()
+        check("an empty .agents is refused", code == 1 and ".agents/" in out, out)
+        (repo / ".agents").rmdir()
+        code, out = ratchet()
+        check("without them it passes again", code == 0, out)
+    return bad
+
+
+if __name__ == "__main__":
+    sys.exit(main())

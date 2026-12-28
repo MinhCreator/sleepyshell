@@ -9,6 +9,8 @@
 does a syntax error in a .qml, .py or shell file. --shrink never raises a count; --staged also refuses a list whose
 total for a category went up. After "git mv", run --shrink and stage the list: it moves the file's counts to the new
 name.
+Notes of agents (handoffs, findings, briefs, a folder .agents) also fail, tracked or not, ignored or not: they are
+temporary and belong in /tmp.
 The category "import" is left out: qmllint cannot resolve Quickshell's "qs" modules.
 
 Shell files are *.sh and files with a sh, bash or dash shebang, checked by shellcheck; the category is its code. Each
@@ -24,6 +26,7 @@ SHELLCHECK = os.environ.get("SHELLCHECK", "shellcheck")
 SHEBANG = re.compile(rb"#![ \t]*(\S*/env[ \t]+(-S[ \t]+)?)?(\S*/)?(ba|da)?sh(\s|$)")
 MARK = "# shellcheck counted\n"
 IGNORED = {"import", "SC1091"}
+LEFTOVER = re.compile(r"(^|/)(\.agents/.*|handoff[^/]*\.md|[^/]*-(findings|handoff|brief)\.md)$", re.S)
 
 
 def git(*args):
@@ -44,6 +47,13 @@ def write(counts):
     head += MARK
     rows = [f"{n} {category} {name}\n" for (name, category), n in sorted(counts.items()) if n > 0]
     pathlib.Path(LIST).write_text(head + "".join(rows))
+
+
+def leftovers():
+    """Notes of agents anywhere in the project folder; Git's ignore rules do not hide them here."""
+    names = (git("ls-files", "-z") + git("ls-files", "--others", "-z", "--", ":!.claude")).split("\0")
+    found = {".agents/"} if os.path.isdir(".agents") else set()
+    return sorted(found | {n for n in names if LEFTOVER.search(n) and os.path.lexists(n)})
 
 
 def staged_changes():
@@ -138,6 +148,11 @@ def main():
     if len(sys.argv) > 2 or mode not in ("", "--staged", "--shrink"):
         sys.exit(__doc__)
     os.chdir(git("rev-parse", "--show-toplevel").strip())
+    left = leftovers()
+    if left and mode != "--shrink":
+        print("ratchet: notes of agents belong in /tmp, not in the project. Move or delete them:\n  "
+              + "\n  ".join(map(ascii, left)), file=sys.stderr)
+        return 1
     staged = mode == "--staged"
     files, renamed = staged_changes()
     if not staged:
