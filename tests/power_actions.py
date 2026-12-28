@@ -2,9 +2,10 @@
 """The critical battery action runs unless the charger is plugged in, and a sleep or lock that fails says so.
 
 A charge that jitters one percent above the limit, or a battery without a state, in the last second of the countdown
-dropped the announced suspend without a word. A failed suspend, hibernate or lock was silent too: a closed laptop stayed
-on and unlocked. Runs tests/power_actions.qml headless in a throwaway copy of the shell, with stand-ins for systemctl,
-loginctl and notify-send first on PATH: nothing sleeps and nothing is locked. Needs qs. Exits 0 when every step passes.
+dropped the announced suspend without a word. A failed suspend, hibernate or lock was silent too: a closed laptop
+stayed on and unlocked. A battery that appears, as at each start, was taken for an empty one before its percent was
+known. Runs tests/power_actions.qml headless in a throwaway copy of the shell, with stand-ins for systemctl, loginctl
+and notify-send first on PATH: nothing sleeps and nothing is locked. Needs qs. Exits 0 when every step passes.
 
     python3 tests/power_actions.py
 """
@@ -29,6 +30,10 @@ Singleton {
 }
 """
 BATTERY = {
+    "appears just above the limit": ["said Battery low"],
+    "appears at the limit": ["said Battery critical", "did suspend"],
+    "appears empty": ["said Battery critical", "did suspend"],
+    "falls to empty": ["said Battery critical", "did suspend"],
     "just above the limit": ["said Battery critical", "did suspend"],
     "no state, on battery": ["said Battery critical", "did suspend"],
     "no reading, then discharging": ["said Battery critical", "did suspend"],

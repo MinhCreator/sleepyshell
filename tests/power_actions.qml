@@ -16,8 +16,12 @@ ShellRoot {
     property bool started: false
     property bool ended: false
     // during: the reading while the countdown runs; then: the next one, once a tick has found that it has to wait, or
-    // after the end
+    // after the end; appears: no battery is known until the first reading, as when the Bar starts
     readonly property var steps: [
+        { name: "appears just above the limit", appears: { percent: 6 } },
+        { name: "appears at the limit", appears: { percent: 5 } },
+        { name: "appears empty", appears: { percent: 0 } },
+        { name: "falls to empty", appears: { percent: 50 }, during: { percent: 0 } },
         { name: "just above the limit", during: { percent: 6 } },
         { name: "no state, on battery", during: { percent: 5, status: "unknown", ac: false } },
         { name: "no reading, then discharging", during: { percent: 5, status: "unknown" }, then: { percent: 5 } },
@@ -45,10 +49,16 @@ ShellRoot {
         t.reading({ percent: 80, status: "charging" });
         Settings.commitValues({ criticalPct: 5 }); // qmllint disable unqualified
         console.log("POWERTEST case " + s.name);
-        t.reading({ percent: 5 });
+        if (s.appears)
+            t.reading({ present: false });
+        t.reading(s.appears ?? { percent: 5 });
         if (s.limit)
             Settings.commitValues({ criticalPct: s.limit }); // qmllint disable unqualified
-        t.reading(s.during);
+        if (s.during)
+            t.reading(s.during);
+        // no countdown started, so its end cannot start the next case
+        if (s.appears && low.item.countdown === 0) // qmllint disable missing-property
+            Qt.callLater(t.next);
     }
 
     // after each start, tick or end of the countdown, once all it does is done

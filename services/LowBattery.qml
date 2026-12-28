@@ -35,8 +35,9 @@ Scope {
     Component.onCompleted: root.check()
 
     function check() {
-        // "unknown" (UPower between two readings) changes nothing: it is no plug-in, and a countdown runs on
-        if (!Battery.present || Battery.status === "unknown")
+        // "unknown" (UPower between two readings) changes nothing: it is no plug-in, and a countdown runs on.
+        // A battery that just appeared has no percent yet (below 0); `watch` changes again when it has one
+        if (!Battery.present || Battery.status === "unknown" || Battery.percent < 0)
             return;
         // Battery.status, not Battery.discharging: `watch` can run before that binding on status has caught up
         if (Battery.status !== "discharging") {
