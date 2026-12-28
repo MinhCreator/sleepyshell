@@ -58,21 +58,25 @@ Singleton {
     readonly property var fileCustom: parse(customText, true)
     // added and removed binds wait here until Apply (null: nothing staged)
     property var staged: null
+    // the file's binds the draft removes (their `id`); Apply deletes only these, so a line written meanwhile by hand stays
+    property var removed: []
     readonly property bool dirty: staged !== null
     readonly property var custom: staged === null ? fileCustom : staged.map((b, i) => ({
                 combo: b.combo,
                 keys: b.combo.split("+").map(x => x.trim()).filter(x => x !== ""),
-                action: b.src ? (fileCustom.find(f => f.src === b.src)?.action ?? "Run " + b.run) : (b.action ?? "Run " + b.run),
+                action: b.src ? (fileCustom.find(f => f.id === b.id)?.action ?? "Run " + b.run) : (b.action ?? "Run " + b.run),
                 run: b.run,
                 group: groupOf(b.combo, b.src ? "Run " + b.run : (b.action ?? "Run " + b.run), b.run),
-                flags: b.src ? (fileCustom.find(f => f.src === b.src)?.flags ?? []) : (b.flags ?? []),
+                flags: b.src ? (fileCustom.find(f => f.id === b.id)?.flags ?? []) : (b.flags ?? []),
                 note: "",
                 custom: true,
                 index: i,
                 src: b.src ?? "",
+                id: b.id ?? "",
+                alone: fileCustom.find(f => f.id === b.id)?.alone ?? true,
                 lua: b.lua ?? "",
                 file: customPath,
-                line: fileCustom.find(f => f.src === b.src)?.line ?? 0
+                line: fileCustom.find(f => f.id === b.id)?.line ?? 0
             }))
     readonly property var all: binds.concat(custom)
 
@@ -97,7 +101,7 @@ Singleton {
             }
         }
         return rows.map((r, i) => {
-            let b, key, action;
+            let b, key, action, covers;
             if (r.one) {
                 b = r.one;
                 key = b.key;
@@ -105,6 +109,8 @@ Singleton {
             } else {
                 b = r.loop[0];
                 const z = r.loop[r.loop.length - 1];
+                // the keys the loop really binds: "1…0" does not say which
+                covers = r.loop.map(x => keysOf(x.mods.concat([x.key]).join(" + "))[0]);
                 key = r.loop.length > 1 && z.key !== b.key ? b.key + "…" + z.key : b.key;
                 const ta = b.action.split(" "), tz = z.action.split(" ");
                 action = ta.map((t, j) => tz[j] !== undefined && tz[j] !== t ? t + "…" + tz[j] : t).join(" ");
@@ -117,6 +123,7 @@ Singleton {
             return {
                 combo: combo,
                 keys: keys,
+                covers: covers,
                 action: action,
                 run: run,
                 group: groupOf(combo, action, run),
@@ -148,24 +155,16 @@ Singleton {
 
     // split s at sep where not inside a string, parentheses or braces
     function splitTop(s, sep) {
+        const code = Lua.scan(s).code;
         const out = [];
-        let depth = 0, quote = "", start = 0;
-        for (let i = 0; i < s.length; i++) {
-            const c = s[i];
-            if (quote) {
-                if (c === "\\")
-                    i++;
-                else if (c === quote)
-                    quote = "";
-                continue;
-            }
-            if (c === '"' || c === "'")
-                quote = c;
-            else if (c === "(" || c === "{")
+        let depth = 0, start = 0;
+        for (let i = 0; i < code.length; i++) {
+            const c = code[i];
+            if (c === "(" || c === "{")
                 depth++;
             else if (c === ")" || c === "}")
                 depth--;
-            else if (depth === 0 && s.startsWith(sep, i)) {
+            else if (depth === 0 && code.startsWith(sep, i)) {
                 out.push(s.slice(start, i));
                 start = i + sep.length;
                 i += sep.length - 1;
@@ -177,8 +176,9 @@ Singleton {
 
     function evalExpr(e) {
         return splitTop(e, "..").map(t => {
-            if (/^(".*"|'.*')$/.test(t))
-                return Lua.unstr(t.slice(1, -1));
+            const text = Lua.literal(t);
+            if (text !== null)
+                return text;
             if (t in vars)
                 return vars[t];
             const m = t.match(/^app\.(\w+)$/);
@@ -295,29 +295,21 @@ Singleton {
 
     function parse(text, isCustom) {
         const out = [];
-        const re = /hl\.bind\(/g;
+        const { clean, code } = Lua.scan(text);
+        const re = /\bhl\.bind\s*\(/g;
+        const seen = new Map();
         let m;
-        while ((m = re.exec(text)) !== null) {
+        while ((m = re.exec(code)) !== null) {
             const lineStart = text.lastIndexOf("\n", m.index) + 1;
-            if (text.slice(lineStart, m.index).includes("--"))
-                continue;
-            // find the matching ")" outside strings
-            let depth = 1, quote = "", i = re.lastIndex;
-            for (; i < text.length && depth > 0; i++) {
-                const c = text[i];
-                if (quote) {
-                    if (c === "\\")
-                        i++;
-                    else if (c === quote)
-                        quote = "";
-                } else if (c === '"' || c === "'")
-                    quote = c;
-                else if (c === "(")
+            // find the matching ")"
+            let depth = 1, i = re.lastIndex;
+            for (; i < code.length && depth > 0; i++) {
+                if (code[i] === "(")
                     depth++;
-                else if (c === ")")
+                else if (code[i] === ")")
                     depth--;
             }
-            const args = splitTop(text.slice(re.lastIndex, i - 1), ",");
+            const args = splitTop(clean.slice(re.lastIndex, i - 1), ",");
             const lineEnd = text.indexOf("\n", i);
             const rest = text.slice(i, lineEnd < 0 ? text.length : lineEnd);
             const note = (rest.match(/--\s*(.*)$/) ?? ["", ""])[1].trim();
@@ -328,6 +320,11 @@ Singleton {
             const d = describe(args[1]);
             const opts = args[2] ? table(args[2]) : {};
             const flags = ["locked", "repeating", "mouse", "release"].filter(f => opts[f] === "true");
+            const end = lineEnd < 0 ? text.length : lineEnd;
+            const src = text.slice(lineStart, end);
+            // the same line can be in the file more than once: its number tells them apart, also after an edit elsewhere
+            const nth = (seen.get(src) ?? 0) + 1;
+            seen.set(src, nth);
             out.push({
                 combo: combo,
                 keys: combo.split("+").map(x => x.trim()).filter(x => x !== ""),
@@ -340,8 +337,14 @@ Singleton {
                 file: isCustom ? customPath : fallbackBindsPath,
                 line: lineNo,
                 index: out.length,
-                // the bind's own line(s) in the file, what writeCustom deletes when it is removed
-                src: text.slice(lineStart, lineEnd < 0 ? text.length : lineEnd)
+                // the bind's own line(s) in the file and their place, what writeCustom deletes when it is removed
+                src: src,
+                id: nth + ":" + src,
+                start: lineStart,
+                end: lineEnd < 0 ? end : end + 1,
+                // nothing but the bind is on its line(s): no other code, and no comment or string that goes on past them
+                alone: depth === 0 && (lineStart === 0 || code[lineStart - 1] === "\n") && (lineEnd < 0 || code[lineEnd] === "\n")
+                    && /^[\s;]*$/.test(code.slice(lineStart, m.index) + code.slice(i, end))
             });
             re.lastIndex = i;
         }
@@ -374,9 +377,18 @@ Singleton {
         return keys.map(k => mods.concat([k]).join(" + "));
     }
 
+    // normalised, with the keys that have two names under one: a key code (code:36 is Return), Prior and Next. Only to compare:
+    // the descriptions are stored under the names of `normalised`.
+    function keysOf(combo) {
+        return normalised(combo).map(k => k.replace(/CODE:(\d+)$/, (code, n) => KeyNames.fromCode(Number(n)).toUpperCase() || code).replace(/\bPRIOR$/, "PAGE_UP").replace(/\bNEXT$/, "PAGE_DOWN"));
+    }
+    // does bind `b` use the keys of `combo`?
+    function uses(b, combo) {
+        return (b.covers ?? keysOf(b.combo)).includes(keysOf(combo)[0]);
+    }
+
     function conflict(combo) {
-        const want = normalised(combo)[0];
-        return all.find(b => normalised(b.combo).includes(want)) ?? null;
+        return all.find(b => uses(b, combo)) ?? null;
     }
 
     // ---- writing custom binds ----------------------------------------------------------------
@@ -385,29 +397,18 @@ Singleton {
         return Lua.str(s);
     }
 
-    // Edit sleepybinds.lua in place: the line of every file bind missing from `list` is deleted,
+    // Edit sleepybinds.lua in place: the line of every file bind the draft `removed` is deleted at its place in the file,
     // binds without a source line (added in the tab) are appended, and the rest of the file is
     // left as it is. Regenerating the file turned hand-written non-exec binds into exec_cmd("")
     // and dropped their flags and comments (review 3, F6).
     // `apply`: the write is the tab's Apply (its draft is dropped once the file is written); `sha`: the change the user
     // saw and accepted for a file Sleepysettings did not create (hyprconf.py write-binds refuses that file without it)
     function writeCustom(list, apply, sha) {
-        const keep = list.map(b => b.src).filter(s => s);
         let text = customText;
-        for (const b of fileCustom.slice().reverse()) {
-            const k = keep.indexOf(b.src);
-            if (k >= 0) {
-                keep.splice(k, 1);
-                continue;
-            }
-            const at = text.lastIndexOf(b.src);
-            if (at < 0)
-                continue;
-            let end = at + b.src.length;
-            if (text[end] === "\n")
-                end++;
-            text = text.slice(0, at) + text.slice(end);
-        }
+        // from the end, so the places before it stay right
+        for (const b of fileCustom.slice().reverse())
+            if (removed.includes(b.id) && b.alone)
+                text = text.slice(0, b.start) + text.slice(b.end);
         const fresh = text.trim() === "";
         if (fresh)
             text = ["-- Keybinds added in Sleepysettings: managed by Sleepysettings (Keybinds tab), loaded by its require line",
@@ -451,15 +452,15 @@ Singleton {
         const c = conflict(combo);
         if (c)
             return KeyNames.combo(combo) + " is already bound: " + c.action;
-        settle(current().concat([{
+        return settle(current().concat([{
                     combo: combo,
                     run: command.trim()
                 }]));
-        return "";
     }
 
+    // returns "" on success or the reason it was refused
     function remove(index) {
-        settle(current().filter((b, i) => i !== index));
+        return settle(current().filter((b, i) => i !== index));
     }
 
     // ---- plain descriptions (the Keybinds window, and the tab's lists) ----
@@ -608,7 +609,8 @@ Singleton {
         }
     ]
     function isShellBind(b, event) {
-        return String(b.lua || b.src || "").includes(luaString(event));
+        // a bind of the file by what it does: its line can also name the event in a comment
+        return b.lua ? b.lua.includes(luaString(event)) : b.run === "" && b.action === describe("hl.dsp.event(" + luaString(event) + ")").action;
     }
     // the custom bind (staged or in the file) that sends `event`, or null
     function shellBindOf(event) {
@@ -622,36 +624,44 @@ Singleton {
             return "Use at least one modifier (SUPER, CTRL, ALT or SHIFT).";
         const mine = shellBindOf(event);
         const c = conflict(combo);
-        if (c && !(mine && normalised(mine.combo).includes(normalised(combo)[0])))
+        if (c && !(mine && uses(mine, combo)))
             return KeyNames.combo(combo) + " is already bound: " + c.action;
         const action = describe("hl.dsp.event(" + luaString(event) + ")").action;
-        settle(current().filter(b => !root.isShellBind(b, event)).concat([{
+        return settle(current().filter(b => !root.isShellBind(b, event)).concat([{
                     combo: combo,
                     run: "",
                     lua: "hl.bind(" + luaString(combo) + ", hl.dsp.event(" + luaString(event) + "))",
                     flags: [],
                     action: action
                 }]));
-        return "";
     }
+    // returns "" on success or the reason it was refused
     function removeShellBind(event) {
-        settle(current().filter(b => !root.isShellBind(b, event)));
+        return settle(current().filter(b => !root.isShellBind(b, event)));
     }
 
     // stage `list`, or nothing when it is the file's binds unchanged: removing a pending add left
     // an empty staged list behind, so the tab stayed dirty with nothing to apply (review 3, F45).
     // A bind added in the tab has no source line, so re-adding a removed file bind still differs.
+    // Returns "" or, when `list` lacks a bind that cannot be taken out of the file on its own, why nothing was staged.
     function settle(list) {
-        const same = list.length === fileCustom.length && list.every((b, i) => b.src !== "" && b.src === fileCustom[i].src);
+        const gone = current().filter(b => b.id !== "" && !list.some(x => x.id === b.id));
+        if (gone.some(b => !b.alone))
+            return "The line of this keybind in " + fileName(customPath) + " holds something else too, so it can't be removed here. Open the file and edit it by hand.";
+        const same = list.length === fileCustom.length && list.every((b, i) => b.id === fileCustom[i].id);
+        removed = same ? [] : removed.concat(gone.map(b => b.id));
         staged = same ? null : list;
+        return "";
     }
 
-    // the custom binds as plain {combo, run, src}, staged or from the file (src "" for one added in the tab)
+    // the custom binds as plain {combo, run, src, id}, staged or from the file (src "" for one added in the tab)
     function current() {
         return custom.map(b => ({
                     combo: b.combo,
                     run: b.run,
                     src: b.src ?? "",
+                    id: b.id ?? "",
+                    alone: b.alone ?? false,
                     lua: b.lua ?? "",
                     flags: b.flags ?? [],
                     action: b.action
@@ -668,6 +678,7 @@ Singleton {
 
     function discard() {
         staged = null;
+        removed = [];
         importStaged = false;
     }
 
@@ -725,7 +736,7 @@ Singleton {
         let count = 0;
         if (!everything) {
             for (const b of custom) {
-                if (b.src && /^\s*hl\.bind\(/.test(b.src)) {
+                if (b.src && b.alone && /^\s*hl\.bind\(/.test(b.src)) {
                     lines.push(b.src.trim());
                     count++;
                 } else if (b.lua || b.run !== "") {
@@ -837,7 +848,7 @@ Singleton {
         importVars = d.variables ?? ({});
         const seen = new Map();
         for (const b of d.binds) {
-            const k = normalised(b.combo)[0];
+            const k = keysOf(b.combo)[0];
             if (seen.has(k)) {
                 const first = seen.get(k);
                 if (first.run === b.run && first.action === b.action)
@@ -851,7 +862,8 @@ Singleton {
             const it = { status: "new", line: b.line, combo: b.combo, run: b.run, action: b.action, flags: b.flags, lua: b.lua, choice: "mine", builtin: false, existing: "", note: "" };
             if (ex) {
                 it.existing = ex.action;
-                it.builtin = !ex.custom;
+                // a bind of the custom file that covers more keys, or has other code on its line, cannot be replaced from here either
+                it.builtin = !ex.custom || ex.combo.includes("…") || (ex.src !== "" && !ex.alone);
                 it.existingFile = ex.file;
                 if (ex.run === b.run && (b.run !== "" || sameAction(ex.action, b.action))) {
                     it.status = "same";
@@ -926,18 +938,22 @@ Singleton {
                 list.push(imported);
                 n++;
             } else if (it.status === "conflict" && !it.builtin && it.choice === "theirs") {
-                const want = normalised(it.combo)[0];
-                list = list.filter(b => normalised(b.combo)[0] !== want);
+                list = list.filter(b => !uses(b, it.combo));
                 list.push(imported);
                 n++;
             }
         }
+        const refused = settle(list);
+        if (refused !== "") {
+            importError = refused;
+            return 0;
+        }
+        importError = "";
         importPlan = null;
         if (n === 0) {
             importMessage = "Nothing to add.";
             return 0;
         }
-        settle(list);
         importStaged = staged !== null;
         importMessage = n + (n === 1 ? " keybind" : " keybinds") + " added to the list below. Apply saves them.";
         return n;
@@ -1013,6 +1029,7 @@ Singleton {
             if (code === 0 && r && r.ok) {
                 if (bindsProc.apply) {
                     root.staged = null;
+                    root.removed = [];
                     root.importStaged = false;
                 }
                 root.customText = bindsProc.text;

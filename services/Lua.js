@@ -37,3 +37,45 @@ function unstr(body) {
         return named[e] ?? e;
     });
 }
+
+// Lua text with its comments and strings told apart, so code is never looked for inside them. Both answers are as long
+// as the text, so a place in one is the same place in the others. `clean`: every comment is spaces. `code`: also every
+// string is "___", whichever way it is written. A line end inside a comment or a string is no "\n" in `code`.
+function scan(text) {
+    const s = String(text);
+    const re = /--(?:\[(=*)\[)?|["']|\[(=*)\[/g;
+    let clean = "", code = "", at = 0, m;
+    while ((m = re.exec(s)) !== null) {
+        const level = m[1] ?? m[2];
+        const comment = m[0].startsWith("--");
+        let end;
+        if (level !== undefined) {
+            end = s.indexOf("]" + level + "]", re.lastIndex);
+            end = end < 0 ? s.length : end + level.length + 2;
+        } else if (comment) {
+            end = s.indexOf("\n", re.lastIndex);
+            end = end < 0 ? s.length : end;
+        } else {
+            for (end = re.lastIndex; end < s.length && s[end] !== m[0] && s[end] !== "\n"; end++)
+                if (s[end] === "\\")
+                    end++;
+            end = Math.min(s[end] === m[0] ? end + 1 : end, s.length);
+        }
+        const size = end - m.index;
+        const before = s.slice(at, m.index);
+        clean += before + (comment ? " ".repeat(size) : s.slice(m.index, end));
+        code += before + (comment ? " ".repeat(size) : size < 2 ? "_" : '"' + "_".repeat(size - 2) + '"');
+        at = re.lastIndex = end;
+    }
+    return { clean: clean + s.slice(at), code: code + s.slice(at) };
+}
+
+// the text of an expression that is one string and nothing else ("a", 'a' or [[a]]), or null
+function literal(expr) {
+    const s = String(expr).trim();
+    if (!/^"_*"$/.test(scan(s).code))
+        return null;
+    const long = /^\[=*\[/.exec(s);
+    // Lua leaves out a line end right after the opening brackets
+    return long ? s.slice(long[0].length, -long[0].length).replace(/^\r?\n/, "") : unstr(s.slice(1, -1));
+}
