@@ -15,13 +15,15 @@ import qs.services
 //                   {type: "toggle", name: "..."}   open or close a dropdown (the wallpaper picker)
 //                   {type: "chime"}   the Play button of the urgent sound: the bar plays it with the staged
 //                                     values, through its own connection to the audio server
-//   bar to window   {type: "committed", keys: [...]}   the written keys are on disk
+//   bar to window   Each commit gets one answer, `committed` or `refused`, on the connection it came from. The newest
+//                   window also hears of the bar's own commits (the bell's do-not-disturb switch).
+//                   {type: "committed", keys: [...]}   the written keys are on disk
 //                   {type: "refused", keys: [...], key: "...", why: "unknown"|"kind"|"write"|"damaged"}   none of these
 //                                     keys was written: a commit with a key the bar does not know or a value of the
 //                                     wrong kind, or (key "") a file the bar could not write ("write") or left alone
-//                                     because it does not parse ("damaged"); then `keys` has one entry per commit, as
-//                                     `committed` does. A window that does not know one of these reasons says the bar
-//                                     refused the settings sent; one that predates the message ignores it (no answer).
+//                                     because it does not parse ("damaged"). A window that does not know one of these
+//                                     reasons says the bar refused the settings sent; one that predates the message
+//                                     ignores it (no answer).
 //                   {type: "close"}   toggle while the window is up: it closes (asking about unapplied changes first)
 //                   {type: "show"}    toggle while it is up but hidden: it shows again
 //                   {type: "tab", name: "power"}   open this tab (the battery widget); sent after "show"
@@ -34,8 +36,10 @@ QtObject {
     // window reports (its preview messages say whether it is visible), so a close request the
     // user cancels at the unapplied-changes dialog leaves it true and the next toggle asks again.
     property bool open: false
-    // the connected window's socket, null without one
+    // the connected window's socket, null without one; the newest when there are more
     property var client: null
+    // the socket the values on show came from (its last preview message): they go when that window goes
+    property var previewer: null
     readonly property bool connected: client !== null
     property bool settling: false
     // closed again while the window was still starting: it is sent a close when it connects
@@ -104,14 +108,15 @@ QtObject {
         launchWait.restart();
     }
 
-    function send(msg) {
-        if (!client)
+    function send(msg, to = client) {
+        if (!to)
             return;
-        client.write(JSON.stringify(msg) + "\n");
-        client.flush();
+        to.write(JSON.stringify(msg) + "\n");
+        to.flush();
     }
 
-    function receive(line) {
+    // `from`: the socket the line came from
+    function receive(line, from = client) {
         let m;
         try {
             m = JSON.parse(line);
@@ -132,6 +137,7 @@ QtObject {
                     console.warn("settings: preview refused, bad key:", v.key || "(not an object)");
                     return;
                 }
+                previewer = from;
                 Settings.pending = v.values;
                 Settings.previewing = !!m.previewing;
                 // the window previews exactly while it shows
@@ -145,10 +151,10 @@ QtObject {
                     console.warn("settings: commit refused, bad key:", v.key || "(not an object)");
                     // answered, so the window stops waiting for a save that will not come
                     const keys = m.values !== null && typeof m.values === "object" && !Array.isArray(m.values) ? Object.keys(m.values) : [];
-                    send({ type: "refused", keys: keys, key: v.key, why: v.why });
+                    send({ type: "refused", keys: keys, key: v.key, why: v.why }, from);
                     return;
                 }
-                Settings.commitValues(v.values);
+                Settings.commitValues(v.values, { socket: from });
                 break;
             }
         case "toggle":
@@ -159,6 +165,20 @@ QtObject {
             break;
         default:
             console.warn("settings: unknown message from the window:", line);
+        }
+    }
+
+    // a window went away: when its values were on show, the bar shows the stored ones again
+    function left(from) {
+        if (previewer === from) {
+            previewer = null;
+            Settings.previewing = false;
+            Settings.pending = {};
+        }
+        if (client === from) {
+            client = null;
+            wantTab = "";
+            settle(false);
         }
     }
 
@@ -190,7 +210,7 @@ QtObject {
         handler: Socket {
             id: sock
             parser: SplitParser {
-                onRead: data => root.receive(data)
+                onRead: data => root.receive(data, sock)
             }
             onConnectionStateChanged: {
                 if (connected) {
@@ -208,13 +228,8 @@ QtObject {
                         root.send({ type: "tab", name: root.wantTab });
                         root.wantTab = "";
                     }
-                } else if (root.client === sock) {
-                    // the window went away: the bar shows the stored values again
-                    root.client = null;
-                    root.wantTab = "";
-                    Settings.previewing = false;
-                    Settings.pending = {};
-                    root.settle(false);
+                } else {
+                    root.left(sock);
                 }
             }
         }
@@ -227,15 +242,14 @@ QtObject {
         }
     }
 
-    // a commit is on disk, or was not written (also the bell's do-not-disturb switch, which the window may ignore),
-    // or the check of the runtime folder refused it
+    // a commit is on disk or was not written (also the bell's do-not-disturb switch, which the window may ignore),
+    // or the check of the runtime folder refused the socket
     readonly property Connections ack: Connections {
         target: Settings
-        function onCommitted(keys) {
-            root.send({ type: "committed", keys: keys });
-        }
-        function onWriteFailed(keys, why) {
-            root.send({ type: "refused", keys: keys, key: "", why: why });
+        function onAnswered(keys, why, by) {
+            // a window that has closed gets nothing, and neither does another one in its place
+            const to = by ? by.socket : root.client;
+            root.send(why === "" ? { type: "committed", keys: keys } : { type: "refused", keys: keys, key: "", why: why }, to);
         }
         function onSocketRefusedChanged() {
             root.sayRefused();

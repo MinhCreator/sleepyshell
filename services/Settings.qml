@@ -124,8 +124,11 @@ Singleton {
     // this process wrote sleepysettings.toml
     signal saved()
     // not saved: the keys of that save, one entry for each commit, and why: "write" (the file could not be written) or
-    // "damaged" (it does not parse, so it is left alone). SettingsServer's `refused`
+    // "damaged" (it does not parse, so it is left alone)
     signal writeFailed(var keys, string why)
+    // the answer to one commitValues call: `why` is "" when its keys are on disk, else as in writeFailed. `by` is what
+    // the caller gave, so SettingsServer can answer the window that asked
+    signal answered(var keys, string why, var by)
 
     // true while the settings window is open: staged values then show instead of the stored ones
     // (in the bar, SettingsServer sets it and `pending` from the window's messages)
@@ -882,11 +885,12 @@ Singleton {
     // already does (then nothing is written); `writeFailed` when it cannot be written.
     // A damaged file is never written (see `broken`), so nothing is saved then: a value with a draft stays unapplied.
     // One without (the bell, setNow) is used by this process until the file is read again, then the file's value counts.
-    function commitValues(values) {
+    // `by` comes back in `answered`; null for this process's own commits.
+    function commitValues(values, by = null) {
         const keys = Object.keys(values);
         // the write on its way holds these values already: its answer counts for them too
         if (keys.length > 0 && saving.length > 0 && !stale && keys.every(k => same(adapter[k], values[k]))) {
-            saving = saving.concat(keys);
+            saving = saving.concat([{ keys: keys, by: by }]);
             return;
         }
         // any other write on its way ends first and answers for its own keys: it does not hold these values
@@ -900,6 +904,7 @@ Singleton {
                 now[k] = values[k];
             setStored(now);
             notSaved(keys, drafts, "damaged", damagedText);
+            answered(keys, "damaged", by);
             return;
         }
         const was = {};
@@ -909,6 +914,7 @@ Singleton {
         // nothing changed: written again only after a failed write (`stale`)
         if (keys.length === 0 || !(changed || stale)) {
             written(keys);
+            answered(keys, "", by);
             return;
         }
         const b = Object.assign({}, before);
@@ -917,7 +923,7 @@ Singleton {
                 b[k] = was[k];
         }
         before = b;
-        saving = saving.concat(keys);
+        saving = saving.concat([{ keys: keys, by: by }]);
         writeFile();
     }
 
@@ -944,7 +950,7 @@ Singleton {
     // set the adapter's properties, without a write; whether any changed. One write for the lot follows, not one
     // per key (the other process would reload a half-written file in between).
     property int writes: 0
-    property var saving: []      // the keys waiting for the write in flight
+    property var saving: []      // the commits waiting for the write in flight: { keys, by }
     property var before: ({})    // what the file holds for the keys changed since it was last written
     property bool stale: false   // the last write failed: the values here may not be on disk
     readonly property string writeFailedText: "Sleepy Shell couldn't write your settings file. Check that you're allowed to change the file and its folder and that the disk isn't full, then Apply again"
@@ -1472,7 +1478,8 @@ Singleton {
         onSaved: {
             root.onDisk = text();
             root.saveError = "";
-            const keys = root.saving;
+            const commits = root.saving;
+            const keys = [].concat(...commits.map(c => c.keys));
             root.saving = [];
             root.before = {};
             root.stale = false;
@@ -1483,12 +1490,15 @@ Singleton {
             root.saved();
             if (keys.length > 0)
                 root.written(keys);
+            for (const c of commits)
+                root.answered(c.keys, "", c.by);
         }
         // not saved. A value with a draft goes back to what the file holds, so it is unapplied again (the draft
         // carries it, Discard forgets it). One without (the bell, setNow, a migration) stays in use, and the next
         // commit writes it (`stale`); `migrating` stays set, so settings.json is renamed after that write only.
         onSaveFailed: error => {
-            const keys = root.saving;
+            const commits = root.saving;
+            const keys = [].concat(...commits.map(c => c.keys));
             const was = Object.assign({}, root.before);
             root.saving = [];
             root.stale = true;
@@ -1502,6 +1512,8 @@ Singleton {
             }
             root.before = was;   // the rest still differ from the file
             root.notSaved(keys, drafts, "write", root.writeFailedText);
+            for (const c of commits)
+                root.answered(c.keys, "write", c.by);
         }
     }
     // ---- END toml ----
