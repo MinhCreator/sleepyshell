@@ -18,7 +18,11 @@ ShellRoot {
             } catch (e) {
                 click = "threw";
             }
-            console.log("MEMTEST " + JSON.stringify({ pictures: pictures, texts: texts, small: list.filter(n => n.summary === "small").length, click: click, chimes: Chime.played }));
+            const count = s => list.filter(n => n.summary === s).length;
+            // ids count up from 1, and the script sends five updates: each of these is a reason to count once
+            const once = Notifs.reads <= list[0].id + 5;
+            const stored = Object.keys(Notifs.weights ?? [0]).every(id => list.some(n => String(n.id) === id));
+            console.log("MEMTEST " + JSON.stringify({ pictures: pictures, texts: texts, small: count("small"), shrunk: count("shrunk"), grown: count("grown"), once: once, stored: stored, click: click, chimes: Chime.played }));
             Qt.quit();
         })
 }

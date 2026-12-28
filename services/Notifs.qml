@@ -207,6 +207,20 @@ Singleton {
         };
         for (const s of [n.summaryChanged, n.bodyChanged, n.imageChanged, n.appIconChanged, n.hintsChanged, n.actionsChanged, n.urgencyChanged])
             s.connect(f);
+        // what was counted of its texts is no longer true. A new label on an old button is told by the button only
+        const stale = () => {
+            delete root.weights[n.id];
+        };
+        const watchLabels = () => {
+            for (const a of n.actions) {
+                a.textChanged.disconnect(stale);    // a button that stayed is not connected twice
+                a.textChanged.connect(stale);
+            }
+        };
+        for (const s of [n.summaryChanged, n.bodyChanged, n.imageChanged, n.appIconChanged, n.hintsChanged, n.actionsChanged, n.appNameChanged])
+            s.connect(stale);
+        n.actionsChanged.connect(watchLabels);
+        watchLabels();
         // an update may name another reader of a secret, or none
         for (const s of [n.appNameChanged, n.bodyChanged])
             s.connect(() => root.noteCaller(n, true));
@@ -235,6 +249,17 @@ Singleton {
     // of these, the ones that hold a picture in memory (sent as image data, not as a file) or a very long text
     readonly property int maxPictures: 30
     readonly property int maxTexts: 3
+    // by notification id: the length of all its texts, counted once until an update changes one (watchReplace). Counted
+    // for the whole history at each arrival, a few with thousands of hints held up every later one
+    readonly property var weights: ({})
+    // every text of it is kept, not only what the card shows; a hint can also be bytes or a list of texts
+    function weight(n) {
+        const size = v => typeof v === "string" ? v.length : v?.byteLength ?? (v?.length ? Array.from(v, size).reduce((sum, l) => sum + l, 0) : 0);
+        if (root.weights[n.id] === undefined)
+            root.weights[n.id] = size([n.summary, n.body, n.appName, n.appIcon, n.image, Object.entries(n.hints ?? {}),
+                Array.from(n.actions, a => a.identifier + a.text)]);
+        return root.weights[n.id];
+    }
     // `arriving` is the one that triggered the cap: it is never the one dismissed (it is not yet a popup, so the
     // urgent exemption cannot see it; dismissed here it would still be added to the popups as a closed object)
     function capHistory(arriving) {
@@ -243,11 +268,8 @@ Singleton {
         for (const n of NotifCap.leaving(all, root.maxHistory, root.maxHeld, arriving, held, n => String(n.appName ?? "")))
             n.dismiss();
         const left = server.trackedNotifications.values.slice();
-        // every text of it is kept, not only what the card shows
-        const text = n => [n.summary, n.body, n.appName, n.appIcon, n.image, ...Object.values(n.hints ?? {}),
-            ...Array.from(n.actions, a => a.identifier + a.text)].reduce((sum, s) => sum + (s?.length ?? 0), 0) > 65536;
         for (const n of new Set([...NotifCap.heavy(left, root.maxPictures, arriving, n => String(n.image ?? "").startsWith("image://qsimage/")),
-            ...NotifCap.heavy(left, root.maxTexts, arriving, text)]))
+            ...NotifCap.heavy(left, root.maxTexts, arriving, n => root.weight(n) > 65536)]))
             n.dismiss();
     }
 
@@ -261,6 +283,7 @@ Singleton {
     function forget(n) {
         delete root.times[n.id];
         delete root.rung[n.id];
+        delete root.weights[n.id];
         root.dropCaller(n.id);
         root.popups = root.popups.filter(p => p !== n);
         // the last card of a Clear all gone: the clear is over, though newer ones may still be listed
