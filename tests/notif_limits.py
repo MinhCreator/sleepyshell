@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A notification cannot fill the screen: its lines, lengths and buttons are bounded.
+"""A notification cannot fill the screen: its lines, lengths and buttons are bounded. Nor can the name of a device or a recording program.
 
 Runs tests/notif_limits.qml headless in a throwaway copy of the shell. Needs qs. Exits 0 when it passes.
 

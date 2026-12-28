@@ -16,6 +16,8 @@ ShellRoot {
     readonly property string name: Quickshell.env("GATETEST_CASE")
     property Item subject: null
     property bool done: false
+    // files that were ready without having been loading: decoded on the thread that draws
+    property var blocking: []
 
     FloatingWindow {
         implicitWidth: 500
@@ -83,6 +85,24 @@ ShellRoot {
         return out;
     }
 
+    // from the start, before the answer of the gate is in
+    function watch(item) {
+        if (item instanceof Image) {
+            let loading = "";
+            const see = () => {
+                const source = String(item.source);
+                if (item.status === Image.Loading)
+                    loading = source;
+                else if (source.startsWith("file:") && item.status !== Image.Null && loading !== source)
+                    t.blocking.push(source);
+            };
+            item.statusChanged.connect(see);
+            see();
+        }
+        for (const c of item.children)
+            watch(c);
+    }
+
     // settled: no answer outstanding and no image still loading
     function look() {
         Qt.callLater(report);
@@ -103,7 +123,7 @@ ShellRoot {
         }
         t.done = true;
         const ready = found.filter(i => i.status === Image.Ready).map(i => String(i.source));
-        console.log("GATETEST " + JSON.stringify(ready));
+        console.log("GATETEST " + JSON.stringify(ready) + (t.blocking.length ? "BLOCKED" : ""));
         Qt.quit();
     }
 
@@ -112,6 +132,7 @@ ShellRoot {
         const make = (comp, props) => {
             const n = note.createObject(t, props);
             t.subject = comp.createObject(host, { notif: n });
+            t.watch(t.subject);
             t.subject.iconSourcesChanged.connect(t.look);
         };
         const inTray = icon => {
@@ -137,6 +158,7 @@ ShellRoot {
         case "card-traversal": make(card, { appIcon: "../../../../../../../../../.." + t.dir + "/fifo" }); break;
         case "card-preview": make(card, { appName: "hyprshot", image: file("fifo.png") }); break;
         case "card-good": make(card, { appName: "hyprshot", image: file("good%20%23.png") }); break;
+        case "toast-good": make(toast, { appIcon: t.dir + "/good #.png" }); break;
         case "tray-fifo": inTray("image://icon/fifo.png?path=" + t.dir); break;
         case "tray-file": inTray(file("fifo.png")); break;
         case "tray-good": inTray("image://icon/good #.png?path=" + t.dir); break;

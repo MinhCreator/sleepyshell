@@ -43,8 +43,10 @@ Rectangle {
             IconImage {
                 anchors.fill: parent
                 visible: row.iconSource !== ""
-                source: row.iconSource
                 asynchronous: row.iconSource.startsWith("file:")
+                // a file waits for asynchronous: when the gate's answer changed the source first, the file was
+                // decoded on the thread that draws, and a slow one froze the Bar
+                source: asynchronous === row.iconSource.startsWith("file:") ? row.iconSource : ""
                 onStatusChanged: if (status === Image.Error) row.iconTry++
             }
 

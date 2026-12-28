@@ -84,7 +84,7 @@ Item {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
                     visible: root.sub !== ""
-                    text: root.sub
+                    text: NotifText.name(root.sub)      // can hold a device name as well
                     textFormat: Text.PlainText
                     font.family: Theme.font
                     font.pixelSize: Theme.fontSize - 2

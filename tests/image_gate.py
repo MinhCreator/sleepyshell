@@ -23,13 +23,24 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def png(side):
-    def chunk(kind, data):
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+def chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
-    rows = (b"\0" + b"\xff\0\0" * side) * side
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+def png(side, before=b"", after=b"", high=0):
+    """A red square; with a height given only its header says so, and there are no rows for it."""
+    rows = (b"\0" + b"\xff\0\0" * side) * (0 if high else side)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", side, high or side, 8, 2, 0, 0, 0)) + before
+            + chunk(b"IDAT", zlib.compress(rows)) + after + chunk(b"IEND", b""))
+
+
+def words(size, kind=b"zTXt"):
+    """A zipped text in a PNG: one of 1 MB takes 1 KB."""
+    return chunk(kind, (b"note\0\1\0en\0note\0" if kind == b"iTXt" else b"note\0\0") + zlib.compress(b"x" * size))
+
+
+def ico(data):
+    return struct.pack("<HHHBBBBHHII", 0, 1, 1, 8, 8, 0, 0, 1, 32, len(data), 22) + data
 
 
 def svg(inner):
@@ -49,6 +60,22 @@ def bomb(ref, tag="g"):
 def two_names(more):
     """The bomb again, with a second attribute of the same local name that points nowhere."""
     return svg(bomb('<use xlink:href="#a{}"' + more + "/>")).replace(b"<svg ", b'<svg xmlns:z="urn:z" ')
+
+
+def lines(attrs, around=""):
+    """200 lines across the picture: with a dash of 0.05 that is some 270,000 dashes."""
+    return svg(f'{around or "<g>"}<path {attrs} d="M0 0{"L48 48L0 0" * 100}"/></g>')
+
+
+DASHED = 'stroke="#000" stroke-dasharray="{}"'
+BLURS = '<filter id="f">' + '<feGaussianBlur stdDeviation="3"/>' * 100 + "</filter>"
+
+
+def jpeg(scans, before=b"", after=b"", side=8):
+    """The markers of a progressive JPEG; the picture data of a scan holds a stuffed FF and a restart marker."""
+    scan = b"\xff\xda\x00\x08\x01\x01\x00\x00\x00\x00ab\xff\x00\xda\xff\xd0cd"
+    size = struct.pack(">HHBHH", 0xFFC2, 11, 8, side, side) + b"\x01\x01\x11\x00"
+    return b"\xff\xd8\xff\xe0\x00\x04ab" + before + size + scan * scans + b"\xff\xd9" + after
 
 
 def entities(inner, use):
@@ -86,6 +113,18 @@ def script(files, env):
         "patterns.svg": svg(bomb('<rect fill="url(#a{})"/>', "pattern")),
         "markers.svg": svg(bomb('<path style="marker-mid: url( \'#a{}\' )" d="M0 0L1 1L2 2L3 3"/>', "marker")),
         "filters.svg": svg('<filter id="f"/>' + '<rect filter="url(#f)"/>' * 2000),
+        # the steps of one filter, and the dashes of one line: Qt draws every one
+        "blurs.svg": svg(BLURS + '<rect filter="url(#f)"/>'), "blurs-style.svg": svg(BLURS + '<rect style="filter:url(#f)"/>'),
+        "blurs-sheet.svg": svg("<style>rect{filter:url(#f)}</style>" + BLURS + "<rect/>"),
+        "dashes.svg": lines(DASHED.format("0.05")), "dashes-style.svg": lines('style="stroke:red;stroke-dasharray : 0.05px, 3px"'),
+        "dashes-sheet.svg": lines("", "<style>path{stroke:red;stroke-dasharray:0.05}</style><g>"),
+        "dashes-around.svg": lines("", f'<g {DASHED.format("0.05")}>'),
+        "dashes-comment.svg": lines('style="stroke-dasharray:/*;*/0.05"'),
+        "dashes-used.svg": svg('<defs><path id="p" d="M0 0' + "L48 48L0 0" * 100 + f'"/></defs><use {DASHED.format("0.05")} href="#p"/>'),
+        "dashes-mirrored.svg": svg(f'<path {DASHED.format("0.05")} d="M0 0Q48 48 0 0{"T0 0" * 200}"/>'),
+        "dashes-flags.svg": svg(f'<path {DASHED.format("0.05")} d="M0 0{"a9 9 0 019 9a9 9 0 01-9-9" * 100}"/>'),
+        "dashes-letters.svg": svg(f'<text {DASHED.format("0.05")}>some words</text>'),
+        "dashes-unit.svg": svg(f'<line {DASHED.format("0.05")} x2="100%"/>'),
         "circle.svg": svg('<g id="a"><use href="#a"/></g>'),
         "sheet.svg": svg('<style>rect{mask:url(#m)}</style><mask id="m"/><rect/>'),
         "escape.svg": svg('<g id="m"/><rect style="mask:u\\72l(#m)"/>'),
@@ -106,6 +145,16 @@ def script(files, env):
         "inline-comment.svg": inline("png", b"<!--\x89PNG-->" + svg(outside)),
         "inline-twice.svg": inline("png", png(8)).replace(b'"/></svg>', b"base64," + base64.b64encode(svg(outside)) + b'"/></svg>'),
         "inline-plain.svg": svg('<image href="data:image/png;,AAAA"/>'),
+        # Qt draws the whole picture again for each scan; before one there may be more than one FF, or bytes of nothing
+        "scans.jpg": jpeg(1500), "scans-filled.jpg": jpeg(1500).replace(b"\xff\xda", b"xy\xff\xff\xff\xda"),
+        "scans.svg": inline("jpeg", jpeg(1500)),
+        # Qt keeps every text of a PNG and every picture inside an SVG, unzipped
+        "texts.png": png(8, words(1 << 20) * 12), "texts-behind.png": png(8, after=words(1 << 20) * 12),
+        "texts-international.png": png(8, words(1 << 20, b"iTXt") * 12), "text-plain.png": png(8, chunk(b"tEXt", b"note\0" + b"x" * (9 << 20))),
+        "texts.ico": ico(png(8, words(1 << 20) * 12)), "texts.svg": inline("png", png(8, words(1 << 20) * 12)),
+        "inline-many.svg": inline("png", png(4000, high=3000)).replace(b"<image", b"<g/><image").replace(b"</svg>", b"")
+                           + inline("png", png(4000, high=3000)).split(b">", 1)[1].replace(b"</svg>", b"") * 2 + b"</svg>",
+        "inline-large.svg": inline("png", png(8000, high=8000)), "inline-large-jpeg.svg": inline("jpeg", jpeg(1, side=8000)),
         "font.svg": svg('<font id="f"><font-face font-family="X"/></font>'),
     }
     passing = {
@@ -118,8 +167,22 @@ def script(files, env):
         "sheet-gradient.svg": svg('<style>.a{fill:url(#g)}</style><linearGradient id="g"/><rect class="a"/>'),
         "used-often.svg": svg('<g id="r"><rect/></g>' + '<use href="#r"/>' * 500 + '<rect filter="url(#f)"/><filter id="f"/>'),
         "two-spaces.svg": svg('<g xml:space="preserve" space="x"><rect fill="url( \'#g\' )"/></g><linearGradient id="g"/>'),
+        # a shadow as drawing programs write it, a chart with a dashed grid and a dashed curve, and an unbroken line
+        "shadow.svg": svg('<filter id="f"><feFlood/><feColorMatrix/><feOffset/><feGaussianBlur/><feComposite/><feBlend/><feBlend/></filter>'
+                          + '<g filter="url(#f)"><rect/></g>' * 3),
+        "chart.svg": svg("".join(f'<line x1="60" x2="460" y1="{y}" y2="{y}" {DASHED.format("4 2")}/>' for y in range(20, 300, 20))
+                         + f'<path {DASHED.format("3,1.5")} d="M60 300' + "".join(f"L{x} {200 + x % 7}" for x in range(60, 460, 4))
+                         + 'c1 1 2 2 3 3a5 5 0 0 1 5 5zM5 5h9v9H5V5"/><text>words</text>'),
+        "sheet-dashes.svg": svg('<style>.a{stroke-dasharray:4 2;stroke:red}</style><rect class="a" width="40" height="40"/>'),
+        "unbroken.svg": lines('style="stroke-dasharray:none;stroke:red"'),
         "still.avif": b"\0\0\0\x20ftypavif rest",
-        "photo.jpg": b"\xff\xd8\xff\xe0rest", "moving.gif": b"GIF89a rest",
+        "photo.jpg": b"\xff\xd8\xff\xe0rest", "progressive.jpg": jpeg(20),
+        # what programs write into a screenshot, an icon file with a PNG, and a drawing around a 4K screenshot
+        "described.png": png(8, chunk(b"tEXt", b"Software\0grim") + words(300_000) + words(300_000, b"iTXt") + chunk(b"iTXt", b"XML:com.adobe.xmp\0\0\0\0\0<x/>")),
+        "app.ico": ico(png(8, words(3000))), "inline-screen.svg": inline("png", png(3840, high=2160)),
+        "inline-photo.svg": inline("jpeg", jpeg(10, side=5000)),
+        # the same bytes in what a camera writes before the picture, and in the film a phone puts behind it
+        "camera.jpg": jpeg(1, b"\xff\xe1\x03\x22" + b"\xff\xda\0\x02" * 200, b"\xff\xda\0\x02" * 200), "moving.gif": b"GIF89a rest",
     }
     for name, data in (refused | passing).items():
         if data is not None:
@@ -178,7 +241,7 @@ def harness(tmp, files, env):
     shutil.copy(ROOT / "tests" / "image_gate.qml", shell / "shell.qml")
     (files / "ref.svg").write_bytes(svg(f'<image width="8" height="8" xlink:href="{files}/fifo.png"/>'))
     (files / "good #.png").write_bytes(png(8))
-    cases = ("card-fifo", "toast-fifo", "card-svg", "card-traversal", "card-preview", "card-good", "tray-fifo",
+    cases = ("card-fifo", "toast-fifo", "card-svg", "card-traversal", "card-preview", "card-good", "toast-good", "tray-fifo",
              "tray-file", "tray-good", "many")
     for case in cases:
         try:
@@ -192,7 +255,8 @@ def harness(tmp, files, env):
         if not shown:
             check(False, f"{case}: the shell froze or said nothing\n{out}")
             continue
-        shown = json.loads(shown[0])
+        check(not shown[0].endswith("BLOCKED"), f"{case}: no file is decoded on the thread that draws")
+        shown = json.loads(shown[0].removesuffix("BLOCKED"))
         if case.endswith("good"):
             # the card shows the icon and the preview
             wanted = 2 if case == "card-good" else 1

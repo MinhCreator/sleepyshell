@@ -2,6 +2,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Services.Pipewire
+import "NotifText.js" as NotifText
 
 // Which apps are using the microphone, the camera or a screen share right now, read off PipeWire's
 // stream nodes so nothing polls. Audio.qml already runs one PwObjectTracker over Pipewire.nodes.values,
@@ -36,9 +37,8 @@ Singleton {
     readonly property var engineNames: ["webrtc voiceengine", "chromium input"]
     function appLabel(n) {
         const app = prop(n, "application.name"), bin = prop(n, "application.process.binary");
-        if (bin && engineNames.includes(app.toLowerCase()))
-            return bin;
-        return app || bin || n.name;
+        // a program gives itself its name: one line, and no characters that redraw other text
+        return NotifText.name(bin && engineNames.includes(app.toLowerCase()) ? bin : app || bin || n.name);
     }
     function unique(list) {
         return list.filter((x, i) => list.indexOf(x) === i);
