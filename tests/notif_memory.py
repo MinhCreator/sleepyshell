@@ -3,7 +3,7 @@
 
 A hundred Notifications with 50 MB of picture or text each filled the memory. Sends such a flood (small pictures; the
 count is what matters) to the real server, headless on a private bus: the newest pictures and texts stay, small ones
-are not touched, and a hint of the wrong type does not break the click. Needs qs, dbus-run-session and gdbus.
+are not touched, and a hint of the wrong type does not break the click. One that an update makes urgent rings, once. Needs qs, dbus-run-session and gdbus.
 
     python3 tests/notif_memory.py
 """
@@ -20,12 +20,22 @@ SEND = """
 gdbus wait --session --timeout 30 org.freedesktop.Notifications || exit 1
 send() {
     gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \\
-        --method org.freedesktop.Notifications.Notify app 0 "" "$1" "$2" '[]' "$3" 0 >/dev/null || exit 1
+        --method org.freedesktop.Notifications.Notify app "${6:-0}" "${4:-}" "$1" "$2" "${5:-[]}" "$3" 0 || exit 1
 }
+exec >/dev/null
 long=$(head -c 70000 /dev/zero | tr '\\0' x)
 send small "" '{}'
+# (uint32 7,) is the answer
+id=$(send turns "" '{}' | tr -dc '0-9 ' | cut -d' ' -f2)
+send turns "" "{'urgency': <byte 2>}" "" "[]" "$id"
+send turns more "{'urgency': <byte 2>}" "" "[]" "$id"
 send typed "" "{'image-path': <int32 5>}"
 i=0; while [ $i -lt 40 ]; do send picture "" "{'image-data': <(1, 1, 3, false, 8, 3, [byte 1, 2, 3])>}"; i=$((i + 1)); done
+for i in 1 2; do
+    send text "" "{'x-more': <'$long'>}"
+    send text "" '{}' "$long"
+    send text "" '{}' "" "['open', '$long']"
+done
 i=0; while [ $i -lt 6 ]; do send text "$long" '{}'; i=$((i + 1)); done
 send END "" '{}'
 """
@@ -40,8 +50,12 @@ def main():
             shutil.copytree(ROOT / name, shell / name)
         shutil.copy(ROOT / "Theme.qml", shell / "Theme.qml")
         shutil.copy(ROOT / "tests" / "notif_memory.qml", shell / "shell.qml")
+        # the player of the chime: none is heard, and it need not be installed
+        (tmp / "bin").mkdir()
+        (tmp / "bin" / "pw-play").write_text("#!/bin/sh\n")
+        (tmp / "bin" / "pw-play").chmod(0o755)
         # nothing of the running session: no display, its own bus, home and runtime folder
-        env = {"PATH": os.environ["PATH"], "LANG": "C.UTF-8", "QT_QPA_PLATFORM": "offscreen", "SEND": SEND,
+        env = {"PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "LANG": "C.UTF-8", "QT_QPA_PLATFORM": "offscreen", "SEND": SEND,
                "SHELL_QML": str(shell / "shell.qml")}
         for var, name in (("HOME", "home"), ("XDG_RUNTIME_DIR", "run"), ("XDG_CONFIG_HOME", "home/config"),
                           ("XDG_CACHE_HOME", "home/cache"), ("XDG_STATE_HOME", "home/state"),
@@ -55,7 +69,7 @@ def main():
     finally:
         shutil.rmtree(tmp)
     said = [line.split("MEMTEST ", 1)[1] for line in out.splitlines() if "MEMTEST " in line]
-    want = {"pictures": 30, "texts": 3, "small": 1, "click": "ok"}
+    want = {"pictures": 30, "texts": 3, "small": 1, "click": "ok", "chimes": 1}
     ok = bool(said) and json.loads(said[0]) == want
     print("notif_memory: " + ("ok" if ok else f"FAIL, wanted {want}\n{out}"))
     return 0 if ok else 1

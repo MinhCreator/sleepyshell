@@ -146,17 +146,25 @@ Singleton {
             n.tracked = true;
             n.closed.connect(() => root.forget(n));
             root.capHistory(n);
+            if (n.lastGeneration)
+                root.rung[n.id] = root.isUrgent(n);     // rang before the reload
             // kept ones too: an update to one after a reload pops it like any other
             root.watchReplace(n);
             root.refreshImages(n);
             if (n.lastGeneration)
                 return;
-            const urgent = root.pop(n);
-            // rings under do not disturb too, since urgent is what must not be missed (urgentSound
-            // silences it); an app's own "no sound" hint is kept
-            if (urgent && n.hints?.["suppress-sound"] !== true)
-                Chime.play();
+            root.ring(n, root.pop(n));
         }
+    }
+
+    // by notification id: was it urgent when it last came?
+    readonly property var rung: ({})
+    // Rings for one that is urgent now and was not before, new or updated. Under do not disturb too, since urgent is
+    // what must not be missed (urgentSound silences it); an app's own "no sound" hint is kept
+    function ring(n, urgent) {
+        if (urgent && !root.rung[n.id] && n.hints?.["suppress-sound"] !== true)
+            Chime.play();
+        root.rung[n.id] = urgent;
     }
 
     // A toast for n, unless do not disturb holds it back or the list is open (it shows there already);
@@ -210,7 +218,7 @@ Singleton {
         for (const n of queue) {
             root.refreshImages(n);
             root.times[n.id] = Date.now();
-            root.pop(n);
+            root.ring(n, root.pop(n));
             root.replaced(n);
         }
         // an update can bring a picture or a long text as well
@@ -235,7 +243,9 @@ Singleton {
         for (const n of NotifCap.leaving(all, root.maxHistory, root.maxHeld, arriving, held, n => String(n.appName ?? "")))
             n.dismiss();
         const left = server.trackedNotifications.values.slice();
-        const text = n => n.summary.length + n.body.length > 65536;
+        // every text of it is kept, not only what the card shows
+        const text = n => [n.summary, n.body, n.appName, n.appIcon, n.image, ...Object.values(n.hints ?? {}),
+            ...Array.from(n.actions, a => a.identifier + a.text)].reduce((sum, s) => sum + (s?.length ?? 0), 0) > 65536;
         for (const n of new Set([...NotifCap.heavy(left, root.maxPictures, arriving, n => String(n.image ?? "").startsWith("image://qsimage/")),
             ...NotifCap.heavy(left, root.maxTexts, arriving, text)]))
             n.dismiss();
@@ -250,6 +260,7 @@ Singleton {
 
     function forget(n) {
         delete root.times[n.id];
+        delete root.rung[n.id];
         root.dropCaller(n.id);
         root.popups = root.popups.filter(p => p !== n);
         // the last card of a Clear all gone: the clear is over, though newer ones may still be listed
