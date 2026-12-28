@@ -29,8 +29,10 @@ case "$*" in
         [ ! -e mute ] || { echo 'Failed to connect to bus' >&2; exit 1; }
         [ ! -e deadly ] || { rm deadly; kill -9 $PPID; exit 1; }
         cat state ;;
-    *reset-failed*) echo 0 >starts; [ "$(cat state)" != failed ] || echo inactive >state ;;
+    *reset-failed*) echo 0 >starts; [ "$(cat state)" != failed ] || echo inactive >state
+        [ ! -e deadlyreset ] || { rm deadlyreset; kill -9 $PPID; exit 1; } ;;
     *restart*)
+        [ ! -e lost ] || { rm lost; echo 'Failed to connect to bus' >&2; exit 1; }
         n=$(($(cat starts) + 1)); echo "$n" >starts
         if [ "$n" -gt 5 ] || [ -e broken ]; then echo failed >state; exit 1; fi
         echo active >state ;;
@@ -64,7 +66,7 @@ def main():
         def reset(state="active"):
             (unit / "state").write_text(state + "\n")
             (unit / "starts").write_text("0\n")
-            for name in ("calls", "said", "broken", "mute", "deadly"):
+            for name in ("calls", "said", "broken", "mute", "deadly", "deadlyreset", "lost"):
                 (unit / name).unlink(missing_ok=True)
 
         def idle(*args):
@@ -152,6 +154,35 @@ def main():
         check("(the run was killed before the restart)", done.returncode == -9 and calls("restart") == 0, done.returncode)
         idle("--background", "--battery")
         check("the next run restarts hypridle for the file of a killed one", calls("restart") == 1, lines())
+
+        reset("failed")
+        (unit / "deadlyreset").touch()
+        done = idle("--background", "--battery")
+        check("(the run was killed after reset-failed)", done.returncode == -9 and state() == "inactive", (done.returncode, state()))
+        (unit / "deadly").touch()
+        done = idle("--background", "--ac")
+        check("(the next one, with another file, was killed too)", done.returncode == -9 and state() == "inactive",
+              (done.returncode, state()))
+        idle("--background", "--ac")
+        check("a hypridle that failed is started by the next run after killed ones", state() == "active", lines())
+        reset("inactive")
+        idle("--background", "--battery")
+        check("and stays off when the user stops it after that", state() == "inactive" and calls("restart") == 0, lines())
+
+        reset("failed")
+        (unit / "lost").touch()
+        done = idle("--background", "--battery")
+        check("(the restart did not reach systemd)", done.returncode == 1 and state() == "inactive", (done.returncode, state()))
+        idle("--background", "--battery")
+        check("a hypridle that failed is started when systemd answers again", state() == "active", lines())
+
+        reset("failed")
+        (unit / "broken").touch()
+        idle("--background", "--battery")
+        reset("inactive")
+        idle("--background", "--battery")
+        check("a hypridle that failed again, was mended and then stopped by the user stays stopped",
+              state() == "inactive" and calls("restart") == 0, lines())
 
         reset()
         settings.write_text("[idle]\nidleLockMin = 60\n")

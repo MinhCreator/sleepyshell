@@ -451,37 +451,54 @@ class NoAnswer(Exception):
     """systemd did not say whether hypridle runs, so it may still use the old file."""
 
 
-def restart(same):
-    """Restart hypridle for a new file; with the `same` file only one that failed. False when it does not start.
-    Only one that runs or failed: enabling it is the user's choice."""
+# what a run notes in the lock file, so it goes when the session does: a file was written without the restart that belongs
+# to it, or hypridle had failed and is not started again yet. A later run makes up for one that was stopped in between.
+DUE = b"restart"
+FAILED = b"failed"
+
+
+def read_note(lock):
+    return os.pread(lock.fileno(), 16, 0)
+
+
+def write_note(lock, note):
+    """A note that cannot be written does not stop the run."""
+    with contextlib.suppress(OSError):
+        os.ftruncate(lock.fileno(), 0)
+        os.pwrite(lock.fileno(), note, 0)
+
+
+def active_state():
     shown = subprocess.run(["systemctl", "--user", "show", "--property=ActiveState", "--value", UNIT], timeout=30,
                            stdout=subprocess.PIPE, text=True)
     if shown.returncode != 0:
         raise NoAnswer
-    now = shown.stdout.strip()
-    if now in ("", "inactive", "deactivating") or (same and now != "failed"):
+    return shown.stdout.strip()
+
+
+def restart(same, lock):
+    """Restart hypridle for a new file; with the `same` file only one that failed. False when it does not start.
+    Only one that runs or failed: enabling it is the user's choice."""
+    now = active_state()
+    failed = now == "failed" or (now == "inactive" and read_note(lock) == FAILED)
+    if not failed and (same or now in ("", "inactive", "deactivating")):
         return True
+    if failed:
+        # after reset-failed it looks like one the user stopped
+        write_note(lock, FAILED)
     # systemd refuses a sixth start within 10 s and leaves the unit failed: a loose plug ended the idle lock like that.
     # This sets the count to zero as well.
     subprocess.run(["systemctl", "--user", "reset-failed", UNIT], timeout=30, check=False)
     started = subprocess.run(["systemctl", "--user", "restart", UNIT], timeout=120).returncode == 0
+    if failed and not started:
+        # systemd shows the failure again, so the note is not needed: it would start a hypridle the user stops later
+        with contextlib.suppress(NoAnswer, subprocess.SubprocessError):
+            if active_state() == "failed":
+                write_note(lock, DUE)
     # the hypridle that dimmed the screens is gone, and the new one does not know that it has to undo it
     with contextlib.suppress(OSError, subprocess.SubprocessError):
         subprocess.run(["sh", "-c", event("undim")], timeout=10, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return started
-
-
-def restart_due(lock, due=None):
-    """Whether a file was written without the restart that belongs to it (the run was stopped in between); with `due`,
-    note that. The note is the content of the lock file, so it goes when the session does. A note that cannot be written
-    does not stop the run."""
-    if due is None:
-        return os.pread(lock.fileno(), 1, 0) != b""
-    with contextlib.suppress(OSError):
-        os.ftruncate(lock.fileno(), 0)
-        if due:
-            os.pwrite(lock.fileno(), b"restart", 0)
-    return due
 
 
 def lock_line(text):
@@ -731,19 +748,20 @@ def main(argv):
         # the bar runs this at every start and power change: the same text again changes nothing
         same = "--background" in argv and target.read_bytes() == text.encode()
         restarts = shutil.which("systemctl") is not None
-        due = restarts and (not same or restart_due(lock))
+        due = restarts and (not same or read_note(lock) != b"")
         if not same:
-            restart_due(lock, due)
+            if due and read_note(lock) != FAILED:
+                write_note(lock, DUE)
             write_through(target, text)
         if restarts:
             # limits, so a hung systemd does not keep the lock: longer than the unit's own stop timeout of 90 s
             try:
-                if not restart(not due):
+                if not restart(not due, lock):
                     print(f"{UNIT} did not start again", file=sys.stderr)
                     notify("Idle lock is off", f"{UNIT} did not start again, so the screen does not lock by itself or "
                            f"before sleep. See: systemctl --user status {UNIT}", "critical")
                     return 1
-                restart_due(lock, False)
+                write_note(lock, b"")
             except (subprocess.TimeoutExpired, NoAnswer):
                 print(f"wrote {target}, but systemd gave no answer: restart {UNIT} yourself" + (f"; the old file is {saved}" if saved else ""))
                 if due:
