@@ -74,6 +74,7 @@ Singleton {
                 src: b.src ?? "",
                 id: b.id ?? "",
                 alone: fileCustom.find(f => f.id === b.id)?.alone ?? true,
+                oneKey: fileCustom.find(f => f.id === b.id)?.oneKey ?? true,
                 lua: b.lua ?? "",
                 file: customPath,
                 line: fileCustom.find(f => f.id === b.id)?.line ?? 0
@@ -344,7 +345,9 @@ Singleton {
                 end: lineEnd < 0 ? end : end + 1,
                 // nothing but the bind is on its line(s): no other code, and no comment or string that goes on past them
                 alone: depth === 0 && (lineStart === 0 || code[lineStart - 1] === "\n") && (lineEnd < 0 || code[lineEnd] === "\n")
-                    && /^[\s;]*$/.test(code.slice(lineStart, m.index) + code.slice(i, end))
+                    && /^[\s;]*$/.test(code.slice(lineStart, m.index) + code.slice(i, end)),
+                // the keys are written out; a loop's variable (or one not known here) can stand for many keys
+                oneKey: splitTop(args[0], "..").every(t => Lua.literal(t) !== null || (t in vars && !String(vars[t]).includes("…")))
             });
             re.lastIndex = i;
         }
@@ -859,24 +862,31 @@ Singleton {
             }
             seen.set(k, b);
             const ex = conflict(b.combo);
-            const it = { status: "new", line: b.line, combo: b.combo, run: b.run, action: b.action, flags: b.flags, lua: b.lua, choice: "mine", builtin: false, existing: "", note: "" };
+            // every keybind of the custom file on these keys: "Take imported" removes all of them, so the preview names them all
+            const mine = custom.filter(c => uses(c, b.combo));
+            const it = { status: "new", line: b.line, combo: b.combo, run: b.run, action: b.action, flags: b.flags, lua: b.lua, choice: "mine", builtin: false, existing: "", note: "", replaces: mine.map(rowName) };
             if (ex) {
                 it.existing = ex.action;
-                // a bind of the custom file that covers more keys, or has other code on its line, cannot be replaced from here either
-                it.builtin = !ex.custom || ex.combo.includes("…") || (ex.src !== "" && !ex.alone);
+                // a bind of the custom file that can cover more keys, or has other code on its line, cannot be replaced from here either
+                it.builtin = !ex.custom || mine.some(c => !c.oneKey || (c.src !== "" && !c.alone));
                 it.existingFile = ex.file;
                 if (ex.run === b.run && (b.run !== "" || sameAction(ex.action, b.action))) {
                     it.status = "same";
                     it.note = (b.run !== "" ? "Already bound to the same command" : "Already bound to the same action") + (ex.custom ? "" : " in " + fileName(ex.file)) + ".";
                 } else {
                     it.status = "conflict";
-                    it.note = (ex.custom ? "Yours: " : "Built-in" + (ex.file ? " (" + fileName(ex.file) + ")" : "") + ": ") + ex.action;
+                    it.note = ex.custom ? "Yours: " + mine.map(c => c.action).join("; ") : "Built-in" + (ex.file ? " (" + fileName(ex.file) + ")" : "") + ": " + ex.action;
                 }
             }
             items.push(it);
         }
         errors.sort((a, b) => a.line - b.line);
         return { path: importPath, defaults: importDefaults, format: d.format, items: items, errors: errors, ignored: d.ignored ?? 0 };
+    }
+
+    // which custom bind a row is: its place in the file, or what it does when it is not written yet
+    function rowName(b) {
+        return b.id !== "" ? b.id : [b.combo, b.run, b.action].join("\n");
     }
 
     function fileName(path) {
@@ -926,7 +936,7 @@ Singleton {
         return c;
     }
 
-    // Add: stage the new binds, and the imported ones chosen over a bind of sleepybinds.lua (that bind's line goes). Writes nothing.
+    // Add: stage the new binds, and the imported ones chosen over a bind of sleepybinds.lua (the lines of the binds the preview named go). Writes nothing.
     function confirmImport() {
         if (!importPlan)
             return 0;
@@ -938,7 +948,8 @@ Singleton {
                 list.push(imported);
                 n++;
             } else if (it.status === "conflict" && !it.builtin && it.choice === "theirs") {
-                list = list.filter(b => !uses(b, it.combo));
+                // only what the preview named: the file can have changed since
+                list = list.filter(b => !it.replaces.includes(rowName(b)));
                 list.push(imported);
                 n++;
             }

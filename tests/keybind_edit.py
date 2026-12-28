@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Removing a keybind on the Keybinds tab removes exactly that one, and a key that is taken is found, whichever way it is written.
+An import removes only the keybinds that its preview named, and never a loop.
 
 Runs tests/keybind_edit.qml headless in a throwaway copy of the services, with a small Hyprland config. Needs qs.
 
