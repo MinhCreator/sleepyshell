@@ -12,6 +12,8 @@ name.
 Notes of agents (handoffs, findings, briefs, a folder .agents) also fail, tracked or not, ignored or not: they are
 temporary and belong in /tmp.
 It also names the local branches that are merged into origin/dev and can go. That is a reminder, not a failure.
+Without an option it also fails when no commit of the branch names its issue, as in "Closes #204" or "Part of #204":
+the issue comes first. It reads only the text, and it needs origin/dev, so CI and the pre-commit hook skip it.
 The category "import" is left out: qmllint cannot resolve Quickshell's "qs" modules.
 
 Shell files are *.sh and files with a sh, bash or dash shebang, checked by shellcheck; the category is its code. Each
@@ -28,6 +30,8 @@ SHEBANG = re.compile(rb"#![ \t]*(\S*/env[ \t]+(-S[ \t]+)?)?(\S*/)?(ba|da)?sh(\s|
 MARK = "# shellcheck counted\n"
 IGNORED = {"import", "SC1091"}
 LEFTOVER = re.compile(r"(^|/)(\.agents/.*|handoff[^/]*\.md|[^/]*-(findings|handoff|brief)\.md)$", re.S)
+
+ISSUE = re.compile(r"\b(close[sd]?|fix(e[sd])?|resolve[sd]?|part of|refs?):?\s+#[1-9]\d*\b", re.I)
 
 
 def git(*args):
@@ -66,6 +70,13 @@ def merged_branches():
     tip = git("rev-parse", "refs/remotes/origin/dev").strip()
     rows = [line.split("\t") for line in run.stdout.splitlines()]
     return [name for name, folder, commit in rows if name not in ("dev", "main") and not folder and commit != tip]
+
+
+def names_no_issue():
+    """True when this branch has commits that origin/dev lacks, and none of them names an issue."""
+    run = subprocess.run(["git", "log", "--no-merges", "--format=%B", "refs/remotes/origin/dev..HEAD"],
+                         capture_output=True, text=True, errors="replace")
+    return run.returncode == 0 and bool(run.stdout.strip()) and not ISSUE.search(run.stdout)
 
 
 def staged_changes():
@@ -169,6 +180,10 @@ def main():
     if done:
         print("ratchet: reminder, these branches are merged and can go:\n  git branch -d " + " ".join(map(shlex.quote, done)),
               file=sys.stderr)
+    if not mode and names_no_issue():
+        print("ratchet: no commit of this branch names an issue. Create the issue first, then end a commit message with a "
+              "line such as: Part of #204", file=sys.stderr)
+        return 1
     staged = mode == "--staged"
     files, renamed = staged_changes()
     if not staged:

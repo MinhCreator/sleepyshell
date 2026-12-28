@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The ratchet refuses notes of agents in the project folder, also when Git ignores them, and names merged branches.
+"""The ratchet refuses notes of agents in the project folder, also when Git ignores them, names merged branches,
+and refuses a branch that names no issue.
 
 Runs .github/scripts/ratchet.py in a small throwaway repository. Exits 0 when every step passes.
 
@@ -75,11 +76,24 @@ def main():
         git("branch", "main", "merged")
         git("branch", "started")
         git("checkout", "-q", "-b", "open")
-        git("commit", "-q", "--allow-empty", "-m", "three")
+        git("commit", "-q", "--allow-empty", "-m", "three, part of #7")
         for mode in ((), ("--staged",)):
             code, out = ratchet(*mode)
             check(f"only the merged branch is named, and it is no failure {' '.join(mode)}".rstrip(),
                   code == 0 and "git branch -d merged\n" in out, out)
+
+        for text, ok in (("Fix G2", False), ("see #7", False), ("Closes #", False), ("Closes #7", True),
+                         ("Fix it\n\nPart of #7", True)):
+            git("commit", "-q", "--amend", "--allow-empty", "-m", text)
+            code, out = ratchet()
+            check(f"a branch with {text!r} {'passes' if ok else 'is refused'}", (code == 0) == ok
+                  and ("names an issue" in out) != ok, out)
+        git("commit", "-q", "--amend", "--allow-empty", "-m", "Fix G2")
+        code, out = ratchet("--staged")
+        check("the pre-commit hook does not ask for the issue", code == 0, out)
+        git("checkout", "-q", "--detach", "refs/remotes/origin/dev")
+        code, out = ratchet()
+        check("without own commits no issue is needed", code == 0, out)
     return bad
 
 
