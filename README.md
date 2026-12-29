@@ -320,7 +320,7 @@ everything else works.
 | xdg-utils (optional) | Default apps and opening links |
 | glib2 (`gsettings`), fontconfig (`fc-list`) (optional) | Icon theme, interface font and light or dark for GTK apps |
 | libnotify (`notify-send`) (optional) | Test notifications and battery warnings |
-| uwsm (optional) | Log out from the session menu |
+| uwsm (optional) | Log out from the session menu, and [autostart](#autostart) in systemd units of their own |
 | walker with its elephant service (optional) | The clipboard button (walker's clipboard mode; hidden without walker) |
 | khal (optional) | The calendar popup and the Calendar tool (hidden without it) |
 | pwvucontrol, hyprpicker (optional) | The Audio mixer tool, and the Colour picker tool once switched on |
@@ -380,6 +380,30 @@ Then open **Sleepysettings** (the gear in the control centre, or
 `qs -c sleepyshell ipc call sleepybar toggle settings`). Its Config tab checks every file the shell needs and
 offers to set things up. Anything that would change a Hyprland file is shown first and asked for, with a backup
 kept. Settings live in `sleepysettings.toml` beside the shell, ignored by git.
+
+### Autostart
+
+The installer's module starts the shell and the wallpaper daemon with Hyprland. In a session started by
+[UWSM](https://github.com/Vladimir-csp/uwsm) each gets a systemd unit of its own; in any other session they start
+directly.
+
+Do the same for the programs you start yourself when you use UWSM. A plain `hl.exec_cmd` runs a program inside
+Hyprland's own unit, which [UWSM](https://github.com/Vladimir-csp/uwsm#3-applications-and-slices) and
+[Hyprland's wiki](https://wiki.hypr.land/useful-utilities/uwsm/) advise against:
+
+1. A program with its own systemd user service (such as hypridle) is enabled there, and has no line in Hyprland's
+   config: `systemctl --user enable --now hypridle.service`.
+2. Any other program starts through `uwsm app --`:
+
+```lua
+hl.on("hyprland.start", function()
+    hl.exec_cmd("uwsm app -- easyeffects --service-mode")
+    hl.exec_cmd("uwsm app -- firefox", { workspace = "1 silent" })
+end)
+```
+
+The program keeps its process number, so its workspace rule still works, and the Apps tab lists it under its own name.
+A change takes effect at the next login; `systemctl --user list-units 'app-*'` then shows the units.
 
 ## Keybinds and scripting
 

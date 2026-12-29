@@ -806,7 +806,7 @@ for c in json.load(open(sys.argv[1]))["hypr"]["conflicts"]:
     fi
 
     # start it now
-    if pgrep -f '^(qs|quickshell) -c sleepyshell( -d)?$' >/dev/null; then
+    if pgrep -f '^([^ ]*/)?(qs|quickshell) -c sleepyshell( -d)?$' >/dev/null; then
         START=0
     else
         body_clear

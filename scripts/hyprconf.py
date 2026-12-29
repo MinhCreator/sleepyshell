@@ -1732,13 +1732,35 @@ def is_test_rule(r):
     return any("sleepytest" in v for v in vals) or "(sandbox)" in str(r.get("match", ""))
 
 
+def without_launcher(words):
+    """The words of a command line without a leading `exec` and `uwsm app [options] --`, which only choose the systemd
+    unit the program runs in. A line whose program cannot be told (options and no `--`) is left as it is."""
+    if words[:1] == ["exec"]:
+        words = words[1:]
+    name = Path(words[0]).name if words else ""
+    if name == "uwsm" and words[1:2] == ["app"]:
+        rest = words[2:]
+    elif name == "uwsm-app":
+        rest = words[1:]
+    else:
+        return words
+    if rest and not rest[0].startswith("-"):
+        return rest
+    if "--" in rest and rest[-1] != "--":
+        return rest[rest.index("--") + 1:]
+    return words
+
+
 def app_word(command):
-    """The program a command line starts, for display: the word after the last `exec`, else the first word, without its path."""
+    """The program a command line starts, for display: the word after the last `exec`, else the first word, without
+    `uwsm app --`, its path and the ending of a desktop entry."""
     words = re.findall(r"[^\s;&|]+", command)
     for i in range(len(words) - 1, -1, -1):
         if words[i] == "exec" and i + 1 < len(words):
-            return Path(words[i + 1]).name
-    return Path(words[0]).name if words else ""
+            words = words[i:]
+            break
+    words = without_launcher(words)
+    return re.sub(r"\.desktop(:.*)?$", "", Path(words[0]).name) if words else ""
 
 
 def workspace_apps(d):
