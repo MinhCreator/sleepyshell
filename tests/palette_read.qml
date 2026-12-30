@@ -13,7 +13,7 @@ ShellRoot {
     property string expected: ""
     property string step: ""
     property var next: null
-    readonly property string good: "[palette]\nsurface = \"#a00001\"\non_surface = \"#A00002\"\nprimary_container = \"#a00003\"\nprimary = \"#a00004\"\n"
+    readonly property string good: "[palette]\nsurface = \"#a00001\"\non_surface = \"#A00002\"\nprimary_container = \"#a00003\"\nprimary = \"#a00004\"\non_primary = \"#a0000b\"\n"
         + "surface_container = \"#a00005\"\nsurface_container_high = \"#a00006\"\nsurface_container_highest = \"#a00007\"\n"
         + "on_primary_container = \"#a00008\"\nerror_container = \"#a00009\"\non_error_container = \"#a0000a\"\n"
 
