@@ -188,8 +188,8 @@ Singleton {
 
     // a new or updated notification may name a path seen before whose content has changed
     function refreshImages(n) {
-        for (const s of [String(n.image ?? ""), String(n.appIcon ?? "")])
-            ImageGate.refresh(root.localIcon(s.replace(/^image:\/\/icon\//, "")));
+        ImageGate.refresh(ImageGate.local(n.image, "image"));
+        ImageGate.refresh(ImageGate.local(n.appIcon, "appIcon"));
     }
 
     // replaces_id: an app that updates its notification (a download's progress, a chat's new message) sends
@@ -369,55 +369,23 @@ Singleton {
         return LocalImage.fileUrl(p);
     }
 
-    // One icon name, path or URL an app sent, as a local source, else "": a path or file: URL loads
-    // as a file, a name only when the icon theme has it (Quickshell draws a magenta checkerboard for
-    // one it lacks), anything else (a web address) never loads.
-    function localIcon(s) {
-        s = String(s ?? "");
-        if (s === "")
-            return "";
-        if (s.startsWith("/"))
-            return LocalImage.fileUrl(s);
-        if (s.startsWith("file:"))
-            return LocalImage.fromFileUrl(s);
-        // a theme icon's name has no slash: "../.." would walk out of the theme to a file of the sender's
-        // choosing, which the lookup itself opens
-        if (s.includes(":") || s.includes("?") || s.includes("/"))
-            return "";
-        return Quickshell.iconPath(s, true);
-    }
-
     // The icons a card can show, best first, each a local source: the notification's image, then
     // the app's icon. A file among them is the checked copy (ImageGate); while one is being checked the
-    // list ends there with null, so nothing worse shows for that moment. The card moves to the next when one fails to load, and shows the bell when
-    // none is left. Quickshell hands the image over as image data ("image://qsimage/…"), a file:
-    // URL, or "image://icon/" + whatever the app sent as its image path; a path there loads as a
-    // file (through the icon theme it warned "Could not load icon … at size QSize(2, 2)" for every
-    // Hyprshot toast).
+    // list ends there with null, so nothing worse shows for that moment.
+    // The card moves to the next when one fails to load, and shows the bell when none is left.
     function iconUrls(n) {
         if (!n)
             return [];
-        const img = String(n.image ?? "");
-        const out = [];
         // a KeePassXC card shows the app that read the secret, then KeePassXC's own icon
-        const caller = root.callers[n.id];
-        if (caller)
-            out.push(caller.icon);
-        if (img.startsWith("image://icon/"))
-            out.push(localIcon(img.slice("image://icon/".length)));
-        else if (img.startsWith("file:"))
-            out.push(LocalImage.fromFileUrl(img));
-        else
-            out.push(LocalImage.only(img));
-        out.push(localIcon(n.appIcon));
+        const sources = [root.callers[n.id]?.icon, ImageGate.local(n.image, "image"), ImageGate.local(n.appIcon, "appIcon")];
         const shown = [];
-        for (const s of out.filter((s, i) => s !== "" && LocalImage.isLocal(s) && out.indexOf(s) === i)) {
+        for (const s of sources) {
             const ok = ImageGate.url(s);
             if (ok === null) {
                 shown.push(null);
                 break;
             }
-            if (ok !== "")
+            if (ok !== "" && !shown.includes(ok))
                 shown.push(ok);
         }
         return shown;
@@ -553,7 +521,7 @@ Singleton {
         const name = e?.name || who.app;
         return {
             label: who.via ? name + " (via " + who.via + ")" : name,
-            icon: root.localIcon(e?.icon ?? "") || root.localIcon("utilities-terminal")
+            icon: ImageGate.local(e?.icon, "appIcon") || ImageGate.local("utilities-terminal", "appIcon")
         };
     }
 
