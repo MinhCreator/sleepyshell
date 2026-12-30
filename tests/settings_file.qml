@@ -66,6 +66,20 @@ ShellRoot {
             t.check(/^dnd = true$/m.test(text), "the shell's own change is in the file");
             t.check(Settings.barHeight === 36 && Settings.dnd, "both are in use");
             // the next step once this save's signals have run their course
+            Qt.callLater(t.unknownKeys);
+        });
+    }
+    // names every JavaScript object has are keys and sections like any other, and stay in the file
+    function unknownKeys() {
+        const long = "k".repeat(300);
+        t.editThenSave("theme = 7\n[constructor]\nmine = 1\n[other]\ntoString = 2\nhasOwnProperty = 3\n\"" + long + "\" = 4\n", { dnd: true }, () => {
+            const text = t.disk();
+            t.check(/^\[constructor\]\nmine = 1$/m.test(text), "an unknown section named constructor stays");
+            t.check(/^toString = 2$/m.test(text) && /^hasOwnProperty = 3$/m.test(text), "unknown keys named toString and hasOwnProperty stay");
+            Settings.loadText(text);
+            t.check(!Settings.broken, "the Shell reads its own file with a very long key: " + Settings.brokenWhy);
+            // TOML allows no key and section of one name, so the scripts would refuse the file
+            t.check(text.indexOf("\ntheme = 7\n") > text.indexOf("\n[theme]\n"), "a key named like a section moves into that section");
             Qt.callLater(t.step2);
         });
     }

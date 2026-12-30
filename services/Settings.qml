@@ -1123,6 +1123,11 @@ Singleton {
         return true;
     }
 
+    // own keys only: toString or constructor would otherwise pass as known
+    function known(k) {
+        return Object.prototype.hasOwnProperty.call(schema, k) || k === "pathBinds";
+    }
+
     // a value from the file for key k, in the kind its default has: { ok, value }
     function coerce(k, v) {
         const d = k === "pathBinds" ? "" : schema[k].def;
@@ -1162,8 +1167,7 @@ Singleton {
             return { ok: false, key: "", why: "kind" };
         const out = {};
         for (const k in values) {
-            // own keys only: toString or constructor would otherwise pass as known
-            if (!Object.prototype.hasOwnProperty.call(schema, k) && k !== "pathBinds")
+            if (!root.known(k))
                 return { ok: false, key: k, why: "unknown" };
             const c = root.coerce(k, values[k]);
             if (!c.ok)
@@ -1216,12 +1220,6 @@ Singleton {
     // the text of sleepysettings.toml: into the adapter, or into the broken state with the adapter left as it was
     function loadText(text) {
         const t = String(text ?? "");
-        if (t.trim() === "") {
-            root.clearBroken();
-            root.reloaded();
-            root.applyFound({}, []);
-            return;
-        }
         const r = Toml.parse(t);
         if (!r.ok) {
             root.setBroken(r, t);
@@ -1231,7 +1229,7 @@ Singleton {
         const extra = [];
         for (const sec of r.sections) {
             for (const e of sec.entries) {
-                if (schema[e.key] !== undefined || e.key === "pathBinds") {
+                if (root.known(e.key)) {
                     // a key counts wherever it sits (moved to another section by hand); the first one wins
                     if (!found.hasOwnProperty(e.key))
                         found[e.key] = e.value;
@@ -1309,7 +1307,8 @@ Singleton {
             keepEmpty: true
         };
         const sections = [head];
-        const byName = { "": head };
+        // no prototype: a section may be named constructor
+        const byName = Object.assign(Object.create(null), { "": head });
         // the settings window's layout (Docs.LAYOUT): one section per tab in sidebar order, its cards as headings in their order
         const placed = {};
         const byTab = {};
@@ -1349,11 +1348,13 @@ Singleton {
         if (adapter.pathBinds !== "" && byTab.files)
             byTab.files.entries.push(root.entryFor("pathBinds", adapter.pathBinds, ["Old key: a keybinds file from an earlier version; the shell moves it into keybindExtraFiles and clears this."]));
         for (const x of root.extras) {
-            if (!byName[x.section]) {
-                byName[x.section] = { name: x.section, comment: [], entries: [] };
-                sections.push(byName[x.section]);
+            // TOML allows no key above the sections with the name of a section
+            const name = x.section === "" && byName[x.key] ? x.key : x.section;
+            if (!byName[name]) {
+                byName[name] = { name: name, comment: [], entries: [] };
+                sections.push(byName[name]);
             }
-            byName[x.section].entries.push(root.entryFor(x.key, x.value, x.comments ?? []));
+            byName[name].entries.push(root.entryFor(x.key, x.value, x.comments ?? []));
         }
         return Toml.serialise(sections);
     }
@@ -1398,7 +1399,7 @@ Singleton {
         const found = {};
         const extra = [];
         for (const k in d) {
-            if (schema[k] !== undefined || k === "pathBinds")
+            if (root.known(k))
                 found[k] = d[k];
             else if (!root.retiredKeys.includes(k))
                 extra.push({ section: "other", key: k, value: d[k], comments: [] });
