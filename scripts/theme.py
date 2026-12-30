@@ -388,6 +388,22 @@ def render(text, roles, custom, where):
     return out, problems
 
 
+def draw_folders(templates, roles, dest):
+    """Every folder icon of `templates` in the colours of the palette `roles`, written into `dest`: {name: path}, without
+    matugen. All are rendered before the first is written, so a palette that lacks a role writes nothing (ValueError)."""
+    jobs, problems = {}, []
+    for src in sorted(templates.glob("*.svg")):
+        text, errs = render(src.read_text(), roles, {}, src.name)
+        jobs[src.stem] = (dest / src.name, text)
+        problems += errs
+    if problems:
+        raise ValueError("; ".join(problems))
+    for path, text in jobs.values():
+        if not path.is_file() or path.read_text() != text:
+            write_atomic(path, text)
+    return {name: str(path) for name, (path, _) in jobs.items()}
+
+
 class LinkNowhere(OSError):
     """A write refused because its path is a link to a file that does not exist."""
 

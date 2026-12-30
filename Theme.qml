@@ -31,7 +31,8 @@ Singleton {
             on_primary_container: "#d0e4ff",
             error_container: "#93000a",
             on_error_container: "#ffdad6",
-            primary: "#9dcaff"
+            primary: "#9dcaff",
+            on_primary: "#003258"
         })
     property var fileColours: ({})   // what colors.json gave, by role
     readonly property var palette: Settings.palette ?? null
@@ -57,6 +58,7 @@ Singleton {
     readonly property color urgent: colour("error_container")
     readonly property color urgentFg: colour("on_error_container")
     readonly property color primary: colour("primary")       // slider fills, active list rows
+    readonly property color primaryFg: colour("on_primary")  // the folder icons' marks (the Theme tab's preview)
 
     // derived tones for interactive surfaces (light overlays read on the frosted islands;
     // container_high did not, it is darker than the island fill)

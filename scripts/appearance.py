@@ -15,8 +15,8 @@ Python standard library only; every answer is one JSON object on stdout.
                                        add those lines to the matugen config (backup kept, atomic, idempotent); with
                                        --expect, only when they are still the lines folders-state showed (else exit 6)
   appearance.py folders-preview --primary #RRGGBB --on #RRGGBB
-                                       five of the folder icons drawn in those colours into the cache folder (the Theme tab's
-                                       "with matched folder colours" preview, before anything is applied)
+                                       every folder icon drawn in a palette's primary and on_primary into the cache folder,
+                                       without matugen (the Theme tab's "with matched folder colours" preview)
 
 Apply: icons = gsettings icon-theme; font = gsettings font-name; colorScheme = gsettings color-scheme
 ('prefer-dark' or 'prefer-light', the Theme tab's Light or dark). The mouse pointer is not set here: it comes from the
@@ -460,7 +460,6 @@ def cmd_folders_setup(a):
     return out({"ok": True, "changed": True, "backup": str(backup)})
 
 
-PREVIEW_NAMES = ["folder", "user-home", "folder-download", "folder-documents", "folder-music"]
 HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
@@ -470,21 +469,10 @@ def cmd_folders_preview(a):
     if not HEX.match(prim) or not HEX.match(on):
         return out({"ok": False, "error": "--primary and --on need colours like #RRGGBB"}, 1)
     d = cache_dir() / "folders" / (prim[1:].lower() + "-" + on[1:].lower())
-    res = {}
-    for n in PREVIEW_NAMES:
-        src = FOLDER_TEMPLATES / (n + ".svg")
-        try:
-            text = src.read_text()
-        except OSError:
-            continue
-        text = theme.PLACEHOLDER.sub(lambda m: prim if m.group(1) == "primary" else on if m.group(1) == "on_primary" else m.group(0), text)
-        dest = d / (n + ".svg")
-        try:
-            if not dest.is_file() or dest.read_text() != text:
-                theme.write_atomic(dest, text)
-        except OSError:
-            continue
-        res[n] = str(dest)
+    try:
+        res = theme.draw_folders(FOLDER_TEMPLATES, {"primary": prim, "on_primary": on}, d)
+    except (OSError, ValueError) as e:
+        return out({"ok": False, "error": f"cannot draw the folder icons: {e}", "icons": {}}, 1)
     return out({"ok": bool(res), "icons": res})
 
 

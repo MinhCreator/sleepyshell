@@ -366,7 +366,7 @@ TabPage {
                 return [v.colors.primary, v.colors.on_primary];
         }
         const f = c => String(Qt.rgba(c.r, c.g, c.b, 1));
-        return [f(Theme.primary), f(Theme.surface)];
+        return [f(Theme.primary), f(Theme.primaryFg)];
     }
     onFolderColoursChanged: previewDelay.restart()
     Timer {
