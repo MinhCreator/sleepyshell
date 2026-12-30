@@ -58,14 +58,8 @@ Singleton {
 
     function flush() {
         root.waiting = false;
-        root.write("backlight", root.device, root.queued);
+        Quickshell.execDetached(["busctl", "call", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session", "SetBrightness", "ssu", "backlight", root.device, String(root.queued)]);
         writeGap.restart();
-    }
-
-    // the backlight write; DDC outputs go through MonitorQueue
-    function write(kind, id, value) {
-        if (kind === "backlight")
-            Quickshell.execDetached(["busctl", "call", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session", "SetBrightness", "ssu", "backlight", id, String(value)]);
     }
 
     Timer {

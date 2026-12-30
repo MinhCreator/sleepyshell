@@ -4,7 +4,7 @@ import Quickshell
 import Quickshell.Io
 import "ThemeFailure.js" as ThemeFailure
 
-// Starts scripts/theme.py for the Bar: the control centre, the wallpaper picker, the wallpaper timer and the on-screen
+// Starts scripts/theme.py for the Shell: the control centre, the wallpaper picker, the wallpaper timer and the on-screen
 // keyboard. A run that fails gives one Notification with the cause. Runs go one after the other here; the script has a
 // lock of its own for the ones Sleepysettings or a keybind starts. (The Theme tab shows its failures itself.)
 Singleton {

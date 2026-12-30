@@ -112,9 +112,9 @@ ColumnLayout {
         }
     }
 
-    // For a tab whose script reads the settings file, called from applying(): `run` is called once the bar has saved
-    // `keys`, the ones of this Apply the script is for. When the bar refuses them or goes away first they are still
-    // unapplied, `unsaved` says why, and nothing runs on the old file. `lateText` is shown when the bar takes too long.
+    // For a tab whose script reads the settings file, called from applying(): `run` is called once the Shell has saved
+    // `keys`, the ones of this Apply the script is for. When the Shell refuses them or goes away first they are still
+    // unapplied, `unsaved` says why, and nothing runs on the old file. `lateText` is shown when the Shell takes too long.
     property var waiting: null
     function afterSave(keys, lateText, run) {
         page.running = true;
@@ -122,7 +122,7 @@ ColumnLayout {
         saveWait.restart();
     }
 
-    // the bar's answer to the Apply that waits, or null: an answer to an older Apply of the same keys does not count
+    // the Shell's answer to the Apply that waits, or null: an answer to an older Apply of the same keys does not count
     function answered(keys) {
         const w = page.waiting;
         if (!w || !keys.some(k => w.keys.includes(k)) || w.keys.some(k => Settings.inflight.hasOwnProperty(k))) // qmllint disable unqualified
@@ -148,7 +148,7 @@ ColumnLayout {
         }
     }
 
-    // no word from the bar (it hangs): the tab stops being busy so the window can close, and the script still runs if
+    // no word from the Shell (it hangs): the tab stops being busy so the window can close, and the script still runs if
     // the answer comes later
     Timer {
         id: saveWait

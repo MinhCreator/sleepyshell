@@ -52,7 +52,6 @@ import settingsfile  # noqa: E402
 import xdgdirs  # noqa: E402
 import userfile  # noqa: E402
 from settingsfile import SettingsBroken  # noqa: E402
-# appearance.py writes through this name too
 from userfile import write_atomic  # noqa: E402
 
 SETTINGS = Path(os.environ.get("THEME_SETTINGS") or Path(__file__).resolve().parent.parent / "sleepysettings.toml")

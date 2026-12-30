@@ -41,7 +41,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import theme  # noqa: E402  (theme.raw_settings, theme.write_atomic)
+import theme  # noqa: E402  (theme.raw_settings)
 import userfile  # noqa: E402
 import xdgdirs  # noqa: E402
 
@@ -291,7 +291,7 @@ def write_overlay(base):
             return False
     except OSError:
         pass
-    theme.write_atomic(idx, text)
+    userfile.write_atomic(idx, text)
     return True
 
 
@@ -453,7 +453,7 @@ def cmd_folders_setup(a):
         return out({"ok": False, "error": f"the result would not be valid TOML, nothing written: {e}"}, 1)
     try:
         backup = userfile.backup(path, "%Y-%m-%d-%H%M%S")
-        theme.write_atomic(path, new)
+        userfile.write_atomic(path, new)
     except OSError as e:
         return out({"ok": False, "error": f"cannot write the matugen config: {e}"}, 1)
     return out({"ok": True, "changed": True, "backup": str(backup)})

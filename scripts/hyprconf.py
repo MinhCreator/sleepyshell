@@ -1640,6 +1640,15 @@ def write_binds(path_arg, expect, text):
     return save_binds(out, path, real, exists, old, text, expect)
 
 
+def write_failed(name, e, backup):
+    """What the user reads when userfile.write_in_place, or a step before it, failed."""
+    message = "Could not write " + name + " (" + str(e.strerror or e) + "). "
+    # no .restored: the folder or the copy failed, before the file was touched
+    if getattr(e, "restored", True):
+        return message + "It was left as it was."
+    return message + "It may be incomplete now." + (" The old text is in " + backup + "." if backup else "")
+
+
 def save_binds(out, path, real, exists, old, text, expect):
     """The rules of write_binds and edit_binds for a file that holds `old` and gets `text`."""
     if old.strip() and not old.startswith(BINDS_MARK):
@@ -1665,13 +1674,7 @@ def save_binds(out, path, real, exists, old, text, expect):
             out["backup"] = str(userfile.backup(real))
         userfile.write_in_place(real, text)
     except OSError as e:
-        message = "Could not write " + str(path) + " (" + str(e.strerror or e) + "). "
-        # no .restored: the folder or the copy failed, before the file was touched
-        if getattr(e, "restored", True):
-            message += "It was left as it was."
-        else:
-            message += "It may be incomplete now." + (" The old text is in " + out["backup"] + "." if out["backup"] else "")
-        return dict(out, message=message), 1
+        return dict(out, message=write_failed(str(path), e, out["backup"])), 1
     out.update(ok=True, changed=True, text=text, message="Saved to " + str(path) + ".")
     return out, 0
 
@@ -1796,27 +1799,23 @@ def write_monitors(path_arg, expect, text):
         # as bytes: read_text would turn the line ends of the file into others
         old = real.read_bytes().decode("utf-8") if exists else ""
     except (OSError, UnicodeDecodeError) as e:
-        out["message"] = "Can't read " + str(path) + " (" + str(getattr(e, "strerror", None) or e) + ")."
+        out["message"] = "Can't read " + path.name + " (" + str(getattr(e, "strerror", None) or e) + ")."
         return out, 1
     if old != expect:
-        out["message"] = str(path) + " was changed since it was read; nothing was written."
+        out["message"] = path.name + " was changed since it was read; nothing was written."
         return out, 3
     try:
         if old:
             out["backup"] = str(userfile.backup(real))
     except OSError as e:
-        out["message"] = "Could not keep a copy of " + str(path) + " (" + str(e.strerror or e) + "), so it was left as it was."
+        out["message"] = "Could not keep a copy of " + path.name + " (" + str(e.strerror or e) + "), so it was left as it was."
         return out, 1
     try:
         userfile.write_in_place(real, text)
     except OSError as e:
-        out["message"] = "Could not write " + str(path) + " (" + str(e.strerror or e) + "). "
-        if e.restored:
-            out["message"] += "It was left as it was."
-        else:
-            out["message"] += "It may be incomplete now." + (" The old text is in " + out["backup"] + "." if out["backup"] else "")
+        out["message"] = write_failed(path.name, e, out["backup"] and Path(out["backup"]).name)
         return out, 1
-    out.update(ok=True, message="Saved to " + str(path) + ".")
+    out.update(ok=True, message="Saved to " + path.name + ".")
     return out, 0
 
 

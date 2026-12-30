@@ -65,13 +65,13 @@ def main():
         p.parent.chmod(0o500)
         code, answer = run(p, OLD, NEW)
         p.parent.chmod(0o700)
-        check(f"no copy: {code} {answer}", code == 1 and "left as it was" in answer["message"])
+        check(f"no copy: {code} {answer}", code == 1 and "left as it was" in answer["message"] and str(tmp) not in answer["message"])
         check("no copy: the file was written", text(p) == OLD and copies(p) == [])
 
         # the disk takes 300 bytes
         p = made("full", "-- mine\n")
         code, answer = run(p, "-- mine\n", NEW * 20, limit=300)
-        check(f"full disk: {code} {answer}", code == 1 and "Could not write" in answer["message"] and "left as it was" in answer["message"])
+        check(f"full disk: {code} {answer}", code == 1 and "Could not write" in answer["message"] and "left as it was" in answer["message"] and str(tmp) not in answer["message"])
         check(f"full disk: the old text is not back: {text(p)!r}", text(p) == "-- mine\n" and copies(p) == ["-- mine\n"])
 
         p = made("byhand", OLD + "-- by hand\n")
