@@ -85,6 +85,8 @@ def main():
             '\n\n# about the clock\n[clock]\nx=1\n')
     becomes("replaced at the end of the file, a header without a line end",
             '[bar]\nbarHeight = 30\n\n[palette]', '[bar]\nbarHeight = 30\n\n[palette]\n' + KEYS)
+    becomes("replaced at the end of the file, a comment below the colours stays",
+            '[palette]\nsurface = "#000000"\n\n# my own note\n', '[palette]\n' + KEYS + '\n# my own note\n')
     becomes("a BOM and Windows line ends stay, and the new lines end the same way",
             '\ufeff[palette]\r\nsurface = "#000000"\r\n\r\n[bar]\r\nbarHeight = 30\r\n',
             '\ufeff[palette]\r\n' + KEYS.replace("\n", "\r\n") + '\r\n[bar]\r\nbarHeight = 30\r\n')

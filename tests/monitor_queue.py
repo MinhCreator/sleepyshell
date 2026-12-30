@@ -61,8 +61,9 @@ A = ["caps 7", "get 7 0x10", "get 7 0x12", "get 7 0x14", "get 7 0x60",
      "set 7 0x10 30", "set 7 0x12 77",
      # the end of the drag
      "set 7 0x12 90", "set 7 0x10 90", "set 7 0x60 17"]
-# two failures in a row and it counts as off: the other two readings are not sent. The last one was asked for by name
-B = ["caps 8", "get 8 0x10", "get 8 0x12", "get 8 0x10"]
+# two failures in a row and it counts as off: the other two readings are not sent.
+# What the user set meanwhile is, and the last one was asked for by name
+B = ["caps 8", "get 8 0x10", "get 8 0x12", "set 8 0x12 40", "get 8 0x10"]
 
 
 def main():

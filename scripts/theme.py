@@ -70,6 +70,7 @@ EXIT_ANIMATED = 6       # an animated WebP; this script notifies the user itself
 EXIT_MATUGEN = 7
 EXIT_TEMPLATES = 10     # a preset met a template or an output file it cannot use
 EXIT_NOT_SHOWN = 11     # the colours are made, but the wallpaper program did not take the picture
+EXIT_LOCKED = 12        # --auto while the screen is locked: nothing was tried
 EXIT_NO_ANSWER = 124    # matugen ran out of time
 # seconds the outside programs get, generous for a slow computer: the point is that a hung one does not stay for ever
 MAGICK_TIMEOUT = 120
@@ -482,9 +483,9 @@ PALETTE_NOTE = "# The theme's colours, written by sleepyshell: the next theme ru
 
 
 def with_palette(text, palette):
-    """text with `palette` ({role: "#rrggbb"}) as its [palette] section, every other byte as it was. The section starts and
-    ends where Settings.paletteText has it: a `[` at the start of a line is always a header, and the comment lines right
-    above the next one are that section's. The header line and the comment above it stay, so the note is never doubled."""
+    """text with `palette` ({role: "#rrggbb"}) as its [palette] section, every other byte as it was. A `[` at the start of
+    a line is always a header, as in Settings.paletteText. The section ends with its last colour: comments below that stay.
+    The header line and the comment above it stay, so the note is never doubled."""
     nl = "\r\n" if "\r\n" in text else "\n"
     lines = re.split(r"(?<=\n)", text)
     body = "".join(f'{role} = "{colour}"{nl}' for role, colour in palette.items())
@@ -496,12 +497,8 @@ def with_palette(text, palette):
     if not lines[header].endswith("\n"):
         lines[header] += nl
     end = next((i for i in range(header + 1, len(lines)) if re.match(r"\s*\[", lines[i])), None)
-    if end is None:
-        end = len(lines)
-    else:
-        while re.match(r"\s*#", lines[end - 1]):
-            end -= 1
-    while not lines[end - 1].strip():
+    end = len(lines) if end is None else end
+    while end > header + 1 and re.match(r"\s*(#|$)", lines[end - 1]):
         end -= 1
     return "".join(lines[:header + 1]) + body + "".join(lines[end:])
 
@@ -631,7 +628,7 @@ def run_wallpaper(argv):
         # the changer's step: never while locked (the screen is not seen, and the lock may hold the display)
         if session_locked():
             print("theme: locked, wallpaper not changed")
-            return 0
+            return EXIT_LOCKED
         folder = cfg["dir"]
         now = on_screen(cfg["main"])
         wall = next_wallpaper(folder, now) if cfg["order"] == "name" else random_wallpaper(folder, now)

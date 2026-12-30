@@ -26,6 +26,8 @@ ShellRoot {
         () => timer.tick(),
         () => timer.tick(),
         () => timer.tick(),
+        () => timer.tick(),
+        () => timer.tick(),
         () => picker.pick("/tmp/moving.webp"),
         () => picker.pick("/tmp/a.png"),
         () => {

@@ -11,6 +11,7 @@ ShellRoot {
     id: t
     property bool moved: false
     property bool asked: false
+    property bool movedB: false
 
     function check(ok, what) {
         if (!ok)
@@ -32,6 +33,11 @@ ShellRoot {
         }
         if (t.moved && MonitorCtl.val("A", 0x12))
             check(MonitorCtl.val("A", 0x12).current >= 77, "an old reading replaced the contrast: " + MonitorCtl.val("A", 0x12).current);
+        // waits behind B's readings, which all fail
+        if (!t.movedB && MonitorCtl.mon("B")?.state === "ok") {
+            t.movedB = true;
+            Qt.callLater(() => MonitorCtl.setValue("B", 0x12, 40));
+        }
         if (!t.asked && MonitorCtl.mon("B")?.state === "off") {
             t.asked = true;
             Qt.callLater(Brightness.readDdc);

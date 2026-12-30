@@ -70,11 +70,11 @@ Singleton {
         root.fetch();
     }
 
-    function ask(content) {
+    function ask(content, code) {
         const job = root.job;
         // no content to show: no question, so nothing appears or is replaced unseen
         if (content === "") {
-            const error = "The new hypridle.conf couldn't be prepared, so nothing was " + (job.create ? "created." : "replaced.");
+            const error = code === 9 ? root.failure(code, job.create) : "The new hypridle.conf couldn't be prepared, so nothing was " + (job.create ? "created." : "replaced.");
             if (job.create)
                 root.createError = error;
             else
@@ -160,8 +160,26 @@ Singleton {
 
     Process {
         id: printer
+        property var content: null
+        property int code: -1
+        // the text and the exit code come in either order
+        function ended() {
+            if (printer.content !== null && printer.code >= 0)
+                root.ask(printer.content, printer.code);
+        }
+        onStarted: {
+            printer.content = null;
+            printer.code = -1;
+        }
         stdout: StdioCollector {
-            onStreamFinished: root.ask(text.trim())
+            onStreamFinished: {
+                printer.content = text.trim();
+                printer.ended();
+            }
+        }
+        onExited: code => {
+            printer.code = code;
+            printer.ended();
         }
     }
 

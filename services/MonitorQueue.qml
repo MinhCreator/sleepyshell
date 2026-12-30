@@ -36,10 +36,10 @@ Singleton {
         return !!line && [line.current, ...line.jobs].some(j => j?.kind === kind && j.code === code);
     }
 
-    // forget what still waits for a monitor that does not answer
+    // forget the readings that still wait for a monitor that does not answer; what the user set is still sent
     function clear(bus) {
         if (root.lines[bus])
-            root.lines[bus].jobs = [];
+            root.lines[bus].jobs = root.lines[bus].jobs.filter(j => j.kind === "set");
     }
 
     function argsOf(j) {

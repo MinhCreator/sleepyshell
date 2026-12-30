@@ -20,6 +20,7 @@ CASES = [
     ("a good run", ["wall.png"], "", 0),
     ("no pictures", [], "", 3),
     ("no pictures for the changer", ["--auto"], "", 3),
+    ("the changer while the screen is locked", ["--auto"], "locked", 12),
     ("no wallpaper on screen", ["--palette"], "", 4),
     ("no such picture", ["gone.png"], "", 5),
     ("not a picture", ["text.png"], "", 5),
@@ -57,6 +58,11 @@ def main():
         for what, args, fails, want in CASES:
             (tmp / "settings.toml").write_text("[theme\n" if fails == "settings" else
                                                f'[theme]\nwallpaperDir = "{tmp}/walls"\n')
+            # a lock screen in the process list
+            shutil.rmtree(tmp / "proc" / "77", ignore_errors=True)
+            if fails == "locked":
+                (tmp / "proc" / "77").mkdir()
+                (tmp / "proc" / "77" / "cmdline").write_bytes(b"qs\0-p\0/x/sleepylock.qml\0")
             env = {"PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "HOME": str(tmp), "LANG": "C.UTF-8", "FAILS": fails,
                    "XDG_RUNTIME_DIR": str(tmp / "run"), "XDG_CACHE_HOME": str(tmp / "cache"),
                    "THEME_PROC": str(tmp / "proc"), "THEME_SETTINGS": str(tmp / "settings.toml"),

@@ -37,6 +37,9 @@ Singleton {
     }
 
     function ended(code) {
+        // a step of the timer while locked: nothing was tried, so the last failure still counts
+        if (code === 12)
+            return;
         const repeated = root.auto && code === root.lastFailure;
         root.lastFailure = code;
         // 6 and 9: the script has told the user itself, as it does for a keybind

@@ -30,6 +30,8 @@ with open(test + "/calls", "a") as f:
 if "--owned" in sys.argv:
     print(json.dumps({"path": conf, "target": conf + ".real", "owned": plan["owned"]}))
 elif "--print" in sys.argv:
+    if plan["print"] == "":
+        sys.exit(plan["exit"])
     print(plan["print"])
 else:
     sys.exit(plan["exit"])

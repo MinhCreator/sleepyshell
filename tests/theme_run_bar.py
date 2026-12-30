@@ -35,6 +35,8 @@ STEPS = [
     ("[--auto]", "124", "didn't answer"),       # another one
     ("[--auto]", "0", ""),
     ("[--auto]", "124", "didn't answer"),       # it worked in between
+    ("[--auto]", "12", ""),                     # a step while locked tries nothing
+    ("[--auto]", "124", ""),                    # so this is still the same failure
     ("[/tmp/moving.webp]", "6", ""),            # the script said it itself
     ("[/tmp/a.png]", "killed", "ended with an error"),
     ("[/tmp/a.png]", "5", "can't be read"),     # two started at once: one after the other

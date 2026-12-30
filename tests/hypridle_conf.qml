@@ -174,6 +174,19 @@ ShellRoot {
             });
         });
 
+        t.steps.push(() => {
+            t.plan(false, "", 9);
+            t.when("the reason why Create has no content to show", () => {
+                if (t.shown("hypridle.conf wasn't created: your settings file has a mistake. Fix the file, then create it again."))
+                    return true;
+                t.press(1);
+                return false;
+            }, () => {
+                t.check(!t.dialog.visible, "a damaged settings file: no question");
+                t.next();
+            });
+        });
+
         // Apply, with a file there
         t.steps.push(() => {
             confFile.setText("# mine\n");
@@ -226,6 +239,14 @@ ShellRoot {
             t.when("the word about an empty content", () => t.shown("The new hypridle.conf couldn't be prepared, so nothing was replaced.") && !win.current.busy, () => {
                 t.check(!t.dialog.visible, "empty content: no question");
                 t.same(t.calls(), "--owned | --print --ac", "empty content: calls");
+                t.next();
+            });
+        });
+        t.steps.push(() => {
+            t.plan(false, "", 9);
+            t.apply();
+            t.when("the reason why Apply has no content to show", () => t.shown("hypridle.conf wasn't changed: your settings file has a mistake. Fix the file, then Apply again.") && !win.current.busy, () => {
+                t.same(t.calls(), "--owned | --print --ac", "a damaged settings file: calls");
                 t.next();
             });
         });
