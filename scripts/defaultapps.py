@@ -31,7 +31,7 @@ import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import theme  # noqa: E402  (theme.write_atomic: the file replaced whole, through a link, its mode kept)
+import userfile  # noqa: E402
 import xdgdirs  # noqa: E402
 
 # id, label, the types a default is written to (`types` plus every cached type that starts with a
@@ -268,7 +268,7 @@ def write_webmail(service):
             # a mailto: handler, not an app to start from a launcher
             "NoDisplay=true\n")
     # a link (applications kept in a dotfiles repository) stays a link: its file is replaced, the temporary file beside it
-    theme.write_atomic(Path(path), text)
+    userfile.write_atomic(Path(path), text)
 
 
 def webmail(service, link):

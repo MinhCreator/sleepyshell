@@ -50,7 +50,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import settingsfile  # noqa: E402
 import xdgdirs  # noqa: E402
+import userfile  # noqa: E402
 from settingsfile import SettingsBroken  # noqa: E402
+# appearance.py writes through this name too
+from userfile import write_atomic  # noqa: E402
 
 SETTINGS = Path(os.environ.get("THEME_SETTINGS") or Path(__file__).resolve().parent.parent / "sleepysettings.toml")
 PRESETS = Path(__file__).resolve().parent.parent / "themes"
@@ -388,42 +391,6 @@ def render(text, roles, custom, where):
     return out, problems
 
 
-class LinkNowhere(OSError):
-    """A write refused because its path is a link to a file that does not exist."""
-
-
-def write_target(path):
-    """The file an atomic write to path replaces (appearance.py and defaultapps.py write through write_atomic). A link is followed: a
-    config kept as a link (into a dotfiles repository, say) stays a link and the file it points to gets the text, and
-    the temporary file goes beside that file, the only folder where the rename is atomic. A link that leads nowhere
-    raises LinkNowhere instead of making its file: where it points may be a repository that is not there."""
-    path = Path(path)
-    if os.path.islink(path) and not os.path.exists(path):
-        raise LinkNowhere(f"{path} is a link to {os.path.realpath(path)}, which does not exist, so it was left alone")
-    return Path(os.path.realpath(path))
-
-
-def write_atomic(path, text):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    real = write_target(path)
-    try:
-        mode = real.stat().st_mode & 0o777
-    except OSError:
-        mode = 0o644
-    fd, tmp = tempfile.mkstemp(dir=real.parent, prefix="." + real.name + ".")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-        os.chmod(tmp, mode)
-        os.replace(tmp, real)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-
-
 def palette_or_free(path):
     """True when a palette written to path costs no other content: no file yet, an empty one or a palette."""
     if path.exists() and not path.is_file():
@@ -470,11 +437,11 @@ def apply_preset(spec, cfg, dry):
             if k in custom:
                 body[k] = custom[k]
         jobs.append(("quickshell", colors_path, json.dumps(body, indent=2) + "\n"))
-    # a link that leads nowhere stops the run before any file is written, not halfway through
+    # a link that leads nowhere, or an output that is no file, stops the run before any file is written, not halfway through
     for name, dest, _ in jobs:
         try:
-            write_target(dest)
-        except LinkNowhere as exc:
+            userfile.target(dest)
+        except userfile.Refused as exc:
             problems.append(f"{name}: {exc}")
     if problems:
         print("theme: nothing written:", file=sys.stderr)

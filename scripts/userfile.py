@@ -1,8 +1,9 @@
 """The one writer of files that belong to the user, for the other scripts (imported, never run). Python standard library only.
 
-A link stays a link (the caller resolves it first), a file mode never becomes wider than it was, a dated copy never takes
+A link stays a link (target says which file is written), a file mode never becomes wider than it was, a dated copy never takes
 a name that exists, and a failed write leaves the old text or says that it could not.
 
+target(path): the file to write for a path, or Refused. write_atomic(path, text): target, then replace.
 backup(path): a dated copy beside path; copy_new(src, dest): a copy to a name that does not exist yet.
 replace(real, text): atomic, a temporary file beside real, then a rename over it.
 write_in_place(real, text): a plain modification, for a file a program watches; the old text is put back when it fails.
@@ -11,6 +12,22 @@ import os
 import shutil
 import time
 from pathlib import Path
+
+
+class Refused(OSError):
+    """A write refused because of what its path is, before anything is written."""
+
+
+def target(path):
+    """The file a write to path goes to. A link is followed: a config kept as a link (into a dotfiles repository, say)
+    stays a link and the file it points to gets the text. A link that leads nowhere is refused instead of making its
+    file: where it points may be a repository that is not there. So is anything but a file, which a rename would replace."""
+    real = Path(os.path.realpath(path))
+    if os.path.islink(path) and not os.path.exists(path):
+        raise Refused(f"{path} is a link to {real}, which does not exist, so it was left alone")
+    if real.exists() and not real.is_file():
+        raise Refused(f"{path} is not a regular file, so it was left alone")
+    return real
 
 
 def copy_new(src, dest):
@@ -59,6 +76,13 @@ def replace(real, text):
         except OSError:
             pass
         raise
+
+
+def write_atomic(path, text):
+    """replace for a path that may be a link or lie in a folder that is not there yet."""
+    real = target(path)
+    real.parent.mkdir(parents=True, exist_ok=True)
+    replace(real, text)
 
 
 def _plain_write(real, data, new):

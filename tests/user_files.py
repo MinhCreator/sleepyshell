@@ -98,10 +98,65 @@ def keybinds(home):
     check("write-binds on a full disk: the old bytes", real.read_bytes() == old.encode() and mode(real) == 0o640, real.read_bytes())
 
 
+def preset(home, out, **how):
+    """theme.py --preset with one template, whose output is out."""
+    made(home / "template", 'col = "{{colors.surface.default.hex}}"\n')
+    made(home / ".config" / "matugen" / "config.toml",
+         f'[templates.t]\ninput_path = "{home / "template"}"\noutput_path = "{out}"\n')
+    return run(home, "scripts/theme.py", "--preset", "gruvbox", env={"THEME_SETTINGS": str(home / "none.toml")}, **how)
+
+
+def theme(home):
+    """theme.py writes each output atomically."""
+    real = made(home / "dotfiles" / "colors.lua", "old\n", 0o600)
+    link = home / "colors.lua"
+    link.symlink_to(real)
+    done = preset(home, link)
+    check("preset through a link", done.returncode == 0 and link.is_symlink() and real.read_text().startswith("col = "), said(done))
+    check("preset through a link: the mode", mode(real) == 0o600, oct(mode(real)))
+
+    nowhere = home / "nowhere.lua"
+    nowhere.symlink_to(home / "gone" / "x.lua")
+    done = preset(home, nowhere)
+    check("preset on a link that leads nowhere", done.returncode == 10 and nowhere.is_symlink()
+          and not (home / "gone").exists(), said(done))
+
+    fresh = home / "fresh.lua"
+    done = preset(home, fresh, umask=0o077)
+    check("preset: a new file follows the umask", done.returncode == 0 and mode(fresh) == 0o600, said(done))
+
+    pipe = home / "pipe.lua"
+    os.mkfifo(pipe)
+    done = preset(home, pipe)
+    check("preset on a pipe", done.returncode == 10 and pipe.is_fifo(), said(done))
+
+    real = made(home / "full" / "colors.lua", "old\n", 0o640)
+    done = preset(home / "full", real, limit=10)
+    check("preset on a full disk", done.returncode != 0 and real.read_text() == "old\n" and mode(real) == 0o640, said(done))
+    check("preset on a full disk: a file left behind", sorted(p.name for p in real.parent.iterdir()
+          if p.name.startswith(".colors")) == [], list(real.parent.iterdir()))
+
+
+def folder_icons(home):
+    """appearance.py folders-setup adds lines to the matugen config, after a dated copy."""
+    old = "[config]\n"
+    real = made(home / "dotfiles" / "matugen.toml", old, 0o600)
+    link = home / "matugen.toml"
+    link.symlink_to(real)
+    # the copy is named after the link, beside it
+    taken = planted(link, "%Y-%m-%d-%H%M%S")
+    done = run(home, "scripts/appearance.py", "folders-setup", env={"THEME_MATUGEN_CONFIG": str(link)})
+    check("folders-setup through a link", done.returncode == 0 and link.is_symlink()
+          and real.read_text().startswith(old) and real.read_text() != old, said(done))
+    check("folders-setup: the mode", mode(real) == 0o600, oct(mode(real)))
+    check("folders-setup: a taken name", all(p.read_text() == "planted\n" for p in taken))
+    check("folders-setup: the copy", copies(link) == [(old, 0o600)], copies(link))
+
+
 def main():
     tmp = Path(tempfile.mkdtemp(prefix="userfiles-"))
     try:
-        for case in (keybinds,):
+        for case in (keybinds, theme, folder_icons):
             home = tmp / case.__name__
             home.mkdir(mode=0o700)
             case(home)
