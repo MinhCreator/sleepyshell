@@ -34,7 +34,7 @@ WRITTEN = {
                                                 f"{MARK}--[[\n{A}\n]]\ns = [[\n{A}\n]]\nf()\n"),
     "a keybind on two lines": (f'{MARK}hl.bind("SUPER + A",\n    f(")")) -- a\n{B}\n', [bind('hl.bind("SUPER + A",\n    f(")")) -- a')], [],
                                f"{MARK}{B}\n"),
-    "line ends of Windows": (f"{MARK}{A}\r\n{B}\r\nf()\r\n", [bind(A + "\r")], [], f"{MARK}{B}\r\nf()\n"),
+    "line ends of Windows": (f"{MARK}{A}\r\n{B}\r\nf()\r\n", [bind(A + "\r")], ["hl.bind(1, 2)"], f"{MARK}{B}\r\nf()\r\nhl.bind(1, 2)\r\n"),
 }
 # what: (the file, what goes, what is added, words of the message)
 REFUSED = {
