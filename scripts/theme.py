@@ -230,7 +230,8 @@ def seed_source(wall):
     copy takes 0.07 s and the histogram is the same in practice.
     ImageMagick picks a decoder by a file's content, whatever its name, so a downloaded "wallpaper" could reach SVG, MSL
     or an outside program: only the formats of image_format are read, with that decoder named. The file goes in on stdin,
-    so no character of its name ([, *, %, @) means anything, and the bytes checked are the bytes read."""
+    so no character of its name ([, *, %, @) means anything, and the bytes checked are the bytes read. Only the first
+    picture of the file is read ([0]): a small animated file can hold thousands, and each costs the full memory."""
     try:
         with open(wall, "rb") as f:
             fmt = image_format(f.read(12))
@@ -241,7 +242,7 @@ def seed_source(wall):
             # limits against a picture made to exhaust memory or the disk; the time limit is generous for a slow computer
             out = subprocess.run(["magick", "-limit", "width", "32KP", "-limit", "height", "32KP",
                                   "-limit", "memory", "1GiB", "-limit", "map", "2GiB", "-limit", "disk", "2GiB",
-                                  f"{fmt}:-", "-resize", "400x400", "-colors", "16", "-depth", "8",
+                                  f"{fmt}:-[0]", "-resize", "400x400", "-colors", "16", "-depth", "8",
                                   "-format", "%c", "histogram:info:"],
                                  stdin=f, capture_output=True, text=True, timeout=MAGICK_TIMEOUT).stdout
     except (OSError, subprocess.TimeoutExpired) as exc:
