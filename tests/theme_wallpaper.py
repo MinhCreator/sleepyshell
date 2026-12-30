@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A wallpaper reaches ImageMagick only as the raster picture its first bytes show, whatever its name says,
+"""A wallpaper reaches ImageMagick only as the first raster picture of the kind its first bytes show, whatever its name says,
 and an animated WebP reaches neither ImageMagick nor awww.
 
 Runs `scripts/theme.py FILE` in a throwaway copy with its own HOME; awww, magick and matugen are fakes first on PATH,
@@ -59,7 +59,8 @@ def main():
             if args is None or done.returncode != 0:
                 failures.append(f"{name}: not read, exit {done.returncode}: {done.stderr[-500:]}")
                 continue
-            source = f"{decoder}:-"
+            # [0]: of an animated file only the first picture
+            source = f"{decoder}:-[0]"
             if source not in args or any(name in a for a in args) or (tmp / "stdin").read_bytes() != content:
                 failures.append(f"{name}: wanted {source} with the file on stdin, got {args!r}")
             elif "-limit" not in args[:args.index(source)]:

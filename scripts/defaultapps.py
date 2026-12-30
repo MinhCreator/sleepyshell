@@ -147,7 +147,7 @@ def read_desktop(desktop_id):
 
 def xdg_default(mime):
     try:
-        r = subprocess.run(["xdg-mime", "query", "default", mime], capture_output=True, text=True, timeout=5)
+        r = subprocess.run(["xdg-mime", "query", "default", mime], capture_output=True, text=True, errors="replace", timeout=5)
     except (OSError, subprocess.SubprocessError):
         return ""
     return r.stdout.strip() if r.returncode == 0 else ""
@@ -204,7 +204,8 @@ def apply(pairs):
     errors = []
     for pair in pairs:
         cid, _, desktop = pair.partition("=")
-        if cid not in cats or not desktop.endswith(".desktop") or "/" in desktop:
+        # xdg-mime hands the name to awk, which turns \n in it into a new line: a second default in the file
+        if cid not in cats or not desktop.endswith(".desktop") or "/" in desktop or "\\" in desktop:
             errors.append("refused: " + pair)
             continue
         service = webmail_service(desktop)
@@ -216,20 +217,27 @@ def apply(pairs):
                 continue
         # only the types the app declares: an image viewer for PNG and JPEG is not made the default for RAW files
         mine = declared(desktop, cache)
-        types = [t for t in expand_types(cats[cid], cache) if t in mine]
+        types = [t for t in expand_types(cats[cid], cache) if t in mine and "\\" not in t]
         if not types:
             errors.append(desktop + " does not say it opens any " + cats[cid]["label"].lower() + " type")
             continue
         cmds = [["xdg-mime", "default", desktop] + types]
         if cid == "browser":
             cmds.append(["xdg-settings", "set", "default-web-browser", desktop])
+        before = len(errors)
         for cmd in cmds:
             try:
-                r = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+                r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=15)
                 if r.returncode != 0:
                     errors.append(cmd[0] + " failed for " + desktop + ": " + (r.stderr.strip() or str(r.returncode)))
             except (OSError, subprocess.SubprocessError) as e:
                 errors.append(cmd[0] + ": " + str(e))
+        # xdg-mime exits 0 also when it could not write the file, so the file itself is asked
+        held = {(k, v.split(";")[0]) for k, v in read_ini(mimeapps_path()).get("Default Applications", [])}
+        missing = [t for t in types if (t, desktop) not in held]
+        if missing and len(errors) == before:
+            errors.append(desktop + " was not set as the default for " + ", ".join(missing[:3])
+                          + (" and more" if len(missing) > 3 else "") + ": mimeapps.list does not hold it")
     return {"ok": not errors, "errors": errors}
 
 
@@ -304,4 +312,6 @@ def main():
 
 
 if __name__ == "__main__":
+    # a name that is not UTF-8 is printed with "?" instead of emptying the whole answer
+    sys.stdout.reconfigure(errors="replace")
     sys.exit(main())

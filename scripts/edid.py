@@ -34,11 +34,12 @@ def parse(data):
         while i < min(end, 127):
             tag, length = blk[i] >> 5, blk[i] & 0x1F
             body = blk[i + 1:i + 1 + length]
-            if tag == 7 and length >= 3 and body[0] == 6:  # extended tag 6: HDR static metadata
+            # the body, not the length it claims: a broken block can end before that
+            if tag == 7 and len(body) >= 3 and body[0] == 6:  # extended tag 6: HDR static metadata
                 eotf = body[1]
                 res["pq"] = bool(eotf & 0b100)
                 res["hlg"] = bool(eotf & 0b1000)
-                if length >= 4 and body[3] > 0:
+                if len(body) >= 4 and body[3] > 0:
                     # body: [extended tag 6, EOTFs, static metadata types, desired content max luminance, max frame-average, min]
                     # max luminance: 50 * 2^(code / 32) cd/m2
                     res["maxNits"] = round(50 * 2 ** (body[3] / 32))

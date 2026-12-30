@@ -34,12 +34,15 @@ timeout -s INT -k 10 "$limit" fakeroot -- pacman -Sy --dbpath "$db" --logfile /d
     >/dev/null 2>&1
 case $? in 0) ;; 124 | 137) exit 124 ;; *) exit 1 ;; esac
 # $1: the exit code of a query whose stderr is in $db/err
+# In a full folder the "error:" would be lost and the check would say 0. This line takes the file's first block, so a
+# message after it has room; both queries add to the file.
+echo "stderr of the queries:" 2>/dev/null >"$db/err" || exit 1
 failed() { [ "$1" -gt 1 ] || grep -q '^error:' "$db/err"; }
-repo=$(pacman -Qu --dbpath "$db" 2>"$db/err")
+repo=$(pacman -Qu --dbpath "$db" 2>>"$db/err")
 failed $? && exit 1
 repo=$(printf '%s\n' "$repo" | grep -v '\[ignored\]')
 # 9>&-: paru does not use the copy, and nothing it leaves running may hold the lock
-aur=$(timeout -s INT -k 10 "$limit" paru -Qua 2>"$db/err" 9>&-)
+aur=$(timeout -s INT -k 10 "$limit" paru -Qua 2>>"$db/err" 9>&-)
 status=$?
 case $status in
     124 | 137) status=124 ;;

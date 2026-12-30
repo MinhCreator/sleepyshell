@@ -77,6 +77,8 @@ MAGICK_TIMEOUT = 120
 QUERY_TIMEOUT = 15      # awww query
 IMG_TIMEOUT = 60        # awww img
 MATUGEN_TIMEOUT = 300   # matugen runs the user's post hooks too
+# pictures in a row that awww may refuse before the changer's step gives up
+SKIP_MAX = 10
 # Hyprland's own wallpapers, used when the wallpaper folder has no images;
 # installed with Hyprland, so they are there without shipping any here
 FALLBACK = Path("/usr/share/hypr")
@@ -131,7 +133,8 @@ def on_screen(main=""):
     if not daemon:
         return None
     try:
-        out = subprocess.run([daemon, "query"], capture_output=True, text=True, timeout=QUERY_TIMEOUT).stdout
+        out = subprocess.run([daemon, "query"], capture_output=True, text=True, errors="surrogateescape",
+                             timeout=QUERY_TIMEOUT).stdout
     except subprocess.TimeoutExpired:
         print(f"theme: the wallpaper daemon gave no answer in {QUERY_TIMEOUT} s", file=sys.stderr)
         return None
@@ -161,7 +164,8 @@ def wallpaper_files(folder):
 def random_wallpaper(folder, avoid=None):
     """A random image of the folder, never the one on screen (`avoid`) unless it is the only one."""
     found = wallpaper_files(folder)
-    others = [p for p in found if avoid is None or str(p) != str(avoid)]
+    # links resolved: awww names the picture itself, also when the folder of the settings is a link
+    others = [p for p in found if avoid is None or os.path.realpath(p) != os.path.realpath(avoid)]
     pool = others or found
     return str(random.choice(pool)) if pool else None
 
@@ -171,15 +175,29 @@ def next_wallpaper(folder, current):
     found = wallpaper_files(folder)
     if not found:
         return None
-    names = [str(p) for p in found]
+    # links resolved, as in random_wallpaper, and each picture once: two names of one picture would keep the order there
+    names = list(dict.fromkeys(os.path.realpath(p) for p in found))
     try:
-        return names[(names.index(str(current)) + 1) % len(names)]
+        return names[(names.index(os.path.realpath(current or "")) + 1) % len(names)]
     except ValueError:
         return names[0]
 
 
+def set_wallpaper(daemon, wall):
+    """Has awww show wall: True when it does, False when it refuses the picture, None when it gives no answer."""
+    try:
+        code = subprocess.run([daemon, "img", wall, "-t", "fade", "--transition-duration", "0.6",
+                               "--transition-fps", "60"], timeout=IMG_TIMEOUT).returncode
+    except subprocess.TimeoutExpired:
+        print(f"theme: the wallpaper was not set: no answer in {IMG_TIMEOUT} s", file=sys.stderr)
+        return None
+    if code:
+        print(f"theme: the wallpaper was not set: {os.path.basename(daemon)} failed ({code}) for {wall}", file=sys.stderr)
+    return code == 0
+
+
 def session_locked():
-    """True while a lock screen (sleepylock: `qs ... sleepylock.qml`) runs. Looks at the process list itself (no pgrep);
+    """True while this user's lock screen (sleepylock: `qs ... sleepylock.qml`) runs. Looks at the process list itself (no pgrep);
     THEME_PROC points it at another /proc (tests)."""
     root = Path(os.environ.get("THEME_PROC") or "/proc")
     me = str(os.getpid())
@@ -191,6 +209,8 @@ def session_locked():
         if not e.name.isdigit() or e.name == me:
             continue
         try:
+            if e.stat().st_uid != os.getuid():
+                continue
             argv = (e / "cmdline").read_bytes().split(b"\0")
         except OSError:
             continue
@@ -230,7 +250,8 @@ def seed_source(wall):
     copy takes 0.07 s and the histogram is the same in practice.
     ImageMagick picks a decoder by a file's content, whatever its name, so a downloaded "wallpaper" could reach SVG, MSL
     or an outside program: only the formats of image_format are read, with that decoder named. The file goes in on stdin,
-    so no character of its name ([, *, %, @) means anything, and the bytes checked are the bytes read."""
+    so no character of its name ([, *, %, @) means anything, and the bytes checked are the bytes read. Only the first
+    picture of the file is read ([0]): a small animated file can hold thousands, and each costs the full memory."""
     try:
         with open(wall, "rb") as f:
             fmt = image_format(f.read(12))
@@ -241,9 +262,10 @@ def seed_source(wall):
             # limits against a picture made to exhaust memory or the disk; the time limit is generous for a slow computer
             out = subprocess.run(["magick", "-limit", "width", "32KP", "-limit", "height", "32KP",
                                   "-limit", "memory", "1GiB", "-limit", "map", "2GiB", "-limit", "disk", "2GiB",
-                                  f"{fmt}:-", "-resize", "400x400", "-colors", "16", "-depth", "8",
+                                  f"{fmt}:-[0]", "-resize", "400x400", "-colors", "16", "-depth", "8",
                                   "-format", "%c", "histogram:info:"],
-                                 stdin=f, capture_output=True, text=True, timeout=MAGICK_TIMEOUT).stdout
+                                 stdin=f, capture_output=True, text=True, errors="replace",
+                                 timeout=MAGICK_TIMEOUT).stdout
     except (OSError, subprocess.TimeoutExpired) as exc:
         print(f"theme: cannot read {wall}: {exc}", file=sys.stderr)
         return None
@@ -276,11 +298,15 @@ HEX_COLOUR = re.compile(r"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?")
 
 
 def load_presets():
-    """{family: toml dict}, files that do not parse are skipped."""
+    """{family: toml dict}, files that do not parse or whose variants are not tables are skipped."""
     found = {}
     for p in sorted(PRESETS.glob("*.toml")):
         try:
-            found[p.stem] = tomllib.loads(p.read_text())
+            d = tomllib.loads(p.read_text())
+            variants = d.get("variants", {})
+            if not isinstance(variants, dict) or not all(isinstance(v, dict) for v in variants.values()):
+                raise ValueError("variants are not tables")
+            found[p.stem] = d
         except (OSError, ValueError):
             print(f"theme: skipping unreadable preset {p.name}", file=sys.stderr)
     return found
@@ -291,9 +317,10 @@ def list_presets():
     out = []
     for fam, d in load_presets().items():
         out.append({
-            "id": fam, "name": d.get("name", fam), "source": d.get("source", ""),
-            "license": d.get("license", ""),
-            "variants": [{"id": vk, "mode": v.get("mode", "dark"), "colors": {k: v.get(k, "") for k in keys}}
+            # str: TOML also has dates, which JSON does not
+            "id": fam, "name": str(d.get("name", fam)), "source": str(d.get("source", "")),
+            "license": str(d.get("license", "")),
+            "variants": [{"id": vk, "mode": str(v.get("mode", "dark")), "colors": {k: str(v.get(k, "")) for k in keys}}
                          for vk, v in d.get("variants", {}).items()],
         })
     return out
@@ -467,8 +494,9 @@ def apply_preset(spec, cfg, dry):
     print(f"preset: {fam}:{var} ({len(roles)} colours, {len(templates)} templates)")
     if dry:
         tmp = Path(tempfile.mkdtemp(prefix="theme-dry-"))
-        for name, dest, out in jobs:
-            p = tmp / name / dest.name
+        for i, (name, dest, out) in enumerate(jobs):
+            # a template's name may hold "/" or "..": numbered, and without "/", its folder stays inside tmp
+            p = tmp / f"{i}-{name.replace('/', '-')}" / dest.name
             write_atomic(p, out)
             print(f"{name}\t{p}\t{dest}")
         return 0
@@ -663,14 +691,16 @@ def run_wallpaper(argv):
     daemon = wallpaper_daemon()
     shown = 0
     if not keep and daemon:
-        try:
-            done = subprocess.run([daemon, "img", wall, "-t", "fade", "--transition-duration", "0.6",
-                            "--transition-fps", "60"], timeout=IMG_TIMEOUT)
-            shown = EXIT_NOT_SHOWN if done.returncode else 0
-        except subprocess.TimeoutExpired:
-            # the colours do not need the daemon
-            shown = EXIT_NOT_SHOWN
-            print(f"theme: the wallpaper was not set: no answer in {IMG_TIMEOUT} s", file=sys.stderr)
+        done = set_wallpaper(daemon, wall)
+        if auto and cfg["order"] == "name" and now:
+            # a picture awww refuses would be the next one again at every step, so the ones after it get their turn
+            for _ in range(SKIP_MAX):
+                if done is not False:
+                    break
+                wall = next_wallpaper(folder, wall)
+                done = set_wallpaper(daemon, wall)
+        # the colours do not need the daemon: they follow also when it failed, and the exit code tells
+        shown = 0 if done else EXIT_NOT_SHOWN
 
     # a community theme keeps its colours when the wallpaper changes: render it again (the templates may
     # have changed) and leave matugen alone; --palette is the way back to matugen's colours
@@ -696,4 +726,6 @@ def run_wallpaper(argv):
 
 
 if __name__ == "__main__":
+    # a file name that is not UTF-8 is printed with "?" instead of ending the run
+    sys.stdout.reconfigure(errors="replace")
     sys.exit(main(sys.argv[1:]))
