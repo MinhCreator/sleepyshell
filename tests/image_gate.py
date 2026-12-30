@@ -12,15 +12,15 @@ import gzip
 import json
 import os
 import select
-import shutil
 import struct
 import subprocess
 import sys
-import tempfile
 import zlib
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _headless import PRIVATE_BUS, ROOT, Shell
 
 
 def chunk(kind, data):
@@ -232,25 +232,14 @@ def script(files, env):
     os.close(write_end)
 
 
-def harness(tmp, files, env):
-    shell = tmp / "shell"
-    shell.mkdir()
-    for name in ("services", "components", "themes", "scripts", "sleepybar"):
-        shutil.copytree(ROOT / name, shell / name)
-    shutil.copy(ROOT / "Theme.qml", shell / "Theme.qml")
-    shutil.copy(ROOT / "tests" / "image_gate.qml", shell / "shell.qml")
+def harness(shell, files, extra):
     (files / "ref.svg").write_bytes(svg(f'<image width="8" height="8" xlink:href="{files}/fifo.png"/>'))
     (files / "good #.png").write_bytes(png(8))
     cases = ("card-fifo", "toast-fifo", "card-svg", "card-traversal", "card-preview", "card-good", "toast-good", "tray-fifo",
              "tray-file", "tray-good", "many")
     for case in cases:
-        try:
-            # the timeout only fails the test: the harness reports on a signal
-            out = subprocess.run(["dbus-run-session", "--", "timeout", "20", "qs", "--no-color", "-p", str(shell / "shell.qml")],
-                                 env=env | {"GATETEST_CASE": case}, timeout=30, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT, text=True).stdout
-        except subprocess.TimeoutExpired:
-            out = ""
+        # the timeout only fails the test: the harness reports on a signal
+        out = shell.run(env=extra | {"GATETEST_CASE": case}, wrap=PRIVATE_BUS, timeout=20)
         shown = [line.split("GATETEST ", 1)[1] for line in out.splitlines() if "GATETEST " in line]
         if not shown:
             check(False, f"{case}: the shell froze or said nothing\n{out}")
@@ -267,26 +256,17 @@ def harness(tmp, files, env):
 
 
 def main():
-    tmp = Path(tempfile.mkdtemp(prefix="gatetest-"))
-    try:
-        files = tmp / "files"
+    with Shell("image_gate.qml", "sleepybar") as shell:
+        files = shell.dir / "files"
         files.mkdir()
         os.mkfifo(files / "fifo.png")
-        # nothing of the running session: no display, its own bus, home and runtime folder
-        env = {"PATH": os.environ["PATH"], "LANG": "C.UTF-8", "QT_QPA_PLATFORM": "offscreen", "GATETEST_DIR": str(files)}
-        for var, name in (("HOME", "home"), ("XDG_RUNTIME_DIR", "run"), ("XDG_CONFIG_HOME", "home/config"),
-                          ("XDG_CACHE_HOME", "home/cache"), ("XDG_STATE_HOME", "home/state"),
-                          ("XDG_DATA_HOME", "home/data")):
-            (tmp / name).mkdir(mode=0o700, parents=True, exist_ok=True)
-            env[var] = str(tmp / name)
-        script(files, env)
+        extra = {"GATETEST_DIR": str(files)}
+        script(files, shell.env(extra))
         for name in ("ref.svg", "good #.png"):
             (files / name).unlink(missing_ok=True)
-        harness(tmp, files, env)
+        harness(shell, files, extra)
         print(f"image_gate: {len(failures)} failures")
         return 1 if failures else 0
-    finally:
-        shutil.rmtree(tmp)
 
 
 if __name__ == "__main__":
