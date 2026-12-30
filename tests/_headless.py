@@ -12,6 +12,8 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# what the Sleepysettings window needs beyond what comes always
+SETTINGS_WINDOW = ("sleepysettings", "assets", "data", "templates")
 
 # a test that is told to stop must still clean up
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
@@ -20,6 +22,11 @@ signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
 def tagged(out, tag):
     """The harness's own lines: each from its tag on."""
     return [line[line.index(tag):] for line in out.splitlines() if tag in line]
+
+
+def script_errors(out, *more):
+    """The lines where a script broke, which ends the harness's checks early. `more`: other words that fail a test."""
+    return [line for line in out.splitlines() if any(w in line for w in ("TypeError", "ReferenceError", *more))]
 
 
 class Shell:

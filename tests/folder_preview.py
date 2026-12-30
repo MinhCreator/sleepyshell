@@ -5,42 +5,18 @@ Runs tests/folder_preview.qml headless in a throwaway copy of the shell. Needs q
 
     python3 tests/folder_preview.py
 """
-import os
-import shutil
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _headless import SETTINGS_WINDOW, Shell
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix="folderpreview-") as tmp:
-        tmp = Path(tmp)
-        shell = tmp / "shell"
-        shell.mkdir()
-        for name in ("services", "components", "themes", "scripts", "sleepysettings", "assets", "data", "templates"):
-            shutil.copytree(ROOT / name, shell / name)
-        shutil.copy(ROOT / "Theme.qml", shell / "Theme.qml")
-        shutil.copy(ROOT / "tests" / "folder_preview.qml", shell / "shell.qml")
-        (shell / "sleepysettings.toml").write_text('[palette]\nsurface = "#a00001"\nprimary = "#a10001"\non_primary = "#a20002"\n')
-
-        # nothing of the running session: no display, no bus, its own home and runtime folder
-        env = {"PATH": os.environ["PATH"], "LANG": "C.UTF-8", "QT_QPA_PLATFORM": "offscreen",
-               "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={tmp}/no-bus"}
-        for var, name in (("HOME", "home"), ("XDG_RUNTIME_DIR", "run"), ("XDG_CONFIG_HOME", "home/config"),
-                          ("XDG_CACHE_HOME", "home/cache"), ("XDG_STATE_HOME", "home/state"),
-                          ("XDG_DATA_HOME", "home/data")):
-            (tmp / name).mkdir(mode=0o700, parents=True, exist_ok=True)
-            env[var] = str(tmp / name)
-
-        try:
-            # the timeout only fails the test
-            out = subprocess.run(["qs", "--no-color", "-p", str(shell / "shell.qml")], env=env, timeout=30,
-                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
-        except subprocess.TimeoutExpired as e:
-            out = (e.stdout or b"").decode(errors="replace") + "\ntimed out: the preview never showed\n"
+    with Shell("folder_preview.qml", *SETTINGS_WINDOW) as shell:
+        (shell.root / "sleepysettings.toml").write_text('[palette]\nsurface = "#a00001"\nprimary = "#a10001"\non_primary = "#a20002"\n')
+        out = shell.run(late="timed out: the preview never showed")
 
         shown = [url.removeprefix("file://") for line in out.splitlines() if "PREVIEW " in line
                  for url in line.split("PREVIEW ", 1)[1].split()]
