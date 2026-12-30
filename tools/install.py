@@ -38,6 +38,7 @@ sys.dont_write_bytecode = True
 
 SHELL = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SHELL / "scripts"))
+import settingsfile  # noqa: E402
 import xdgdirs  # noqa: E402
 
 HOME = Path.home()
@@ -51,8 +52,6 @@ MATUGEN = CONFIG / "matugen" / "config.toml"
 MARK = "-- Sleepy Shell: written by its installer"
 # the module's second line: the sha256 of everything after it, so an edit by hand is noticed
 SUM = "-- sha256 of the rest: "
-COLORS_DEFAULT = "~/.local/state/quickshell/colors.json"
-BINDS_DEFAULT = "~/.config/hypr/modules/sleepybinds.lua"
 
 # programs that do a job the shell does itself: two of them fight over it (only reported, never stopped or removed)
 CONFLICTS = {
@@ -116,15 +115,11 @@ def discover():
 
 
 def settings():
-    """The colours and keybinds paths of the settings file ({} when there is none or it does not parse)."""
+    """The settings file's values (the defaults when it does not parse: the theme and idle scripts then refuse to run)."""
     try:
-        flat = {}
-        for k, v in tomllib.loads((SHELL / "sleepysettings.toml").read_text()).items():
-            if isinstance(v, dict):
-                flat.update(v)
-        return flat
-    except (OSError, ValueError):
-        return {}
+        return settingsfile.read(SHELL / "sleepysettings.toml")
+    except settingsfile.SettingsBroken:
+        return settingsfile.DEFAULTS
 
 
 def combo(mods, key):
@@ -134,8 +129,8 @@ def combo(mods, key):
 def plan(theming, screenshots=False):
     d = discover()
     st = settings()
-    colors = expand(st.get("pathColors") or COLORS_DEFAULT)
-    binds_path = expand(st.get("pathCustombinds") or BINDS_DEFAULT)
+    colors = expand(st["pathColors"] or settingsfile.DEFAULTS["pathColors"])
+    binds_path = expand(st["pathCustombinds"] or settingsfile.DEFAULTS["pathCustombinds"])
     own = {str(MODULE.resolve()) if MODULE.exists() else str(MODULE)}
     files = [f for f in d.get("files", []) if not f.get("missing")]
     loaded = {str(Path(f["path"]).resolve()) for f in files}
@@ -222,7 +217,7 @@ def plan(theming, screenshots=False):
             "shellStartedBy": [{"file": e["file"], "line": e["line"]} for e in shell_started]}
 
     return {"shell": str(SHELL), "link": str(LINK), "colors": str(colors), "hypr": hypr, "module": module,
-            "binds": binds, "matugen": matugen_plan(colors, str(st.get("themePreset") or "")), "settings": settings_plan(),
+            "binds": binds, "matugen": matugen_plan(colors, st["themePreset"]), "settings": settings_plan(),
             "themeCache": str(Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "theme-last-source")}
 
 
