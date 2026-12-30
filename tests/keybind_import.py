@@ -46,14 +46,19 @@ def main():
         check(got is not None, "variables that multiply each other are read to the end")
         check(got is not None and [b["run"] for b in got["binds"]] == ["kitty"] and len(got["errors"]) == 1,
               "the huge line is refused, the next one is imported")
+        got = parse(folder, "long.conf", "$a = " + "x" * 1000 + "\nbind = SUPER, T, exec, " + "$a" * 8 + "\nbind = SUPER, Y, exec, kitty\n")
+        check(got is not None and [b["run"] for b in got["binds"]] == ["kitty"] and "too long" in got["errors"][0]["reason"],
+              "a line past 8000 characters is refused")
 
     with tempfile.TemporaryDirectory() as folder:
-        # right-to-left override, isolate, zero width space, byte order mark, line separator, a C1 control
-        hidden = ["\u202e", "\u2066", "\u200b", "\ufeff", "\u2028", "\u0085"]
-        lines = ['hl.bind("SUPER + F%d", hl.dsp.exec_cmd("echo %s hi"))' % (i + 1, c) for i, c in enumerate(hidden)]
-        lines.append('hl.bind("SUPER + T", hl.dsp.exec_cmd("echo café 日本 🎵"))')
+        # right-to-left override, isolate, zero width space, byte order mark, line separator, a C1 control; then what looks
+        # blank: Hangul and Braille fillers, a no-break and an em space, a joiner, a selector after a letter, one unassigned
+        hidden = ["\u202e", "\u2066", "\u200b", "\ufeff", "\u2028", "\u0085", "\u3164", "\uffa0", "\u115f", "\u2800", "\u00a0", "\u2003",
+                  "\u034f", "\ufe0f", "\u2065"]
+        lines = ['hl.bind("SUPER + F%d", hl.dsp.exec_cmd("echo a%s hi"))' % (i + 1, c) for i, c in enumerate(hidden)]
+        lines.append('hl.bind("SUPER + T", hl.dsp.exec_cmd("echo café 日本 🎵 ❤\ufe0f ©\ufe0f ‼\ufe0f 1\ufe0f\u20e3"))')
         got = parse(folder, "hidden.lua", "\n".join(lines) + "\n")
-        check(got is not None and [b["run"] for b in got["binds"]] == ["echo café 日本 🎵"],
+        check(got is not None and [b["run"] for b in got["binds"]] == ["echo café 日本 🎵 ❤\ufe0f ©\ufe0f ‼\ufe0f 1\ufe0f\u20e3"],
               "a command with a character that hides or reorders text is refused, ordinary letters are not")
         check(got is not None and len(got["errors"]) == len(hidden), "each refused line is listed")
 

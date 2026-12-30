@@ -34,7 +34,10 @@ Item {
     readonly property string shotPath: Notifs.screenshotPath(notif)
     readonly property string previewPath: Settings.shotPreview ? shotPath : ""
     // the checked copy (ImageGate): null while checked, "" when there is none to show
-    readonly property var previewSource: previewPath !== "" ? ImageGate.url(Notifs.fileUrl(previewPath)) : "" // qmllint disable unqualified
+    readonly property var previewCopy: previewPath !== "" ? ImageGate.url(Notifs.fileUrl(previewPath)) : "" // qmllint disable unqualified
+    // a drawing is no screenshot: the check allows it as much work as an icon may take, and as large as a preview
+    // that takes Qt half a minute. The copy is named by what the file is, not by what the sender called it
+    readonly property var previewSource: /\.svgz?$/.test(previewCopy ?? "") ? "" : previewCopy
     // "Copied to clipboard" for a moment after a click on a screenshot, then the card goes
     property bool copied: false
     readonly property var extraActions: Notifs.buttonsOf(notif) // qmllint disable unqualified
@@ -309,6 +312,8 @@ Item {
                     visible: root.previewSource !== "" && status !== Image.Error
                     source: root.previewSource ?? ""
                     sourceSize.width: 400
+                    // a narrow picture would be decoded at any height: twice the tallest preview, for a screen at 200%
+                    sourceSize.height: 720
                     // drawn smaller than decoded in the dropdown: averaged, not skipped
                     mipmap: true
                     // never paints past its own box onto the next card

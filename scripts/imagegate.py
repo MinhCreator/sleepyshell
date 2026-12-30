@@ -11,7 +11,8 @@ for something else after the check.
 
 Passes: a regular file of at most MAX_BYTES that starts as a PNG, JPEG, GIF, WebP, BMP, ICO, XPM or AVIF, or
 is an SVG that refers to nothing outside itself and does not ask for more drawing work than MAX_WORK (a few
-hundred bytes of <use> inside <use>, or of a line in very short dashes, kept Qt busy for minutes). A JPEG has at most
+hundred bytes of <use> inside <use>, or of a line in very short dashes, kept Qt busy for minutes) nor for buffers
+larger than MAX_AREA. That is measured for an icon: nothing may show an SVG much larger. A JPEG has at most
 MAX_SCANS scans, a PNG at most MAX_TEXT of text, and the pictures inside an SVG at most MAX_PIXELS. The size of any other
 picture is left to Qt, which refuses to decode
 more than 256 MB.
@@ -42,7 +43,12 @@ MAX_TEXT = 8 * 1024 * 1024
 # of all pictures inside one SVG: Qt keeps each of them unpacked, in 4 to 8 bytes a pixel. Two 4K screens are 17
 # million; nine flat ones of 64 million fit in 2 MB and took 2.3 GB
 MAX_PIXELS = 32_000_000
-MAX_WORK = 50_000                 # about one per element drawn; Qt takes some 25 ms for this many
+# one is about 60 microseconds of Qt's time for an icon 80 pixels wide, the 40 of a card on a screen at 200%: some 3 s
+# in all. The icon with the most points among 135,000 of the common themes has 16,000 numbers in its paths
+MAX_WORK = 50_000
+# how much larger than the picture the things in it may be, in area, once Qt needs a buffer as large as they are: icons
+# hold shapes that stick out, or leftovers beside the picture. At 100 times a buffer takes some 3 MB
+MAX_AREA = 100
 CACHE_BYTES = 256 * 1024 * 1024   # the folder is in memory (XDG_RUNTIME_DIR): the oldest copies go
 CACHE_FILES = 600                 # more than the answers ImageGate.qml keeps (500): what it names is still there
 MAX_SECONDS = 5                   # for one image: the next ones wait for it
@@ -56,11 +62,20 @@ EXTRA = {"filter": 2500, "mask": 200, "pattern": 200}
 BLUR, STEP = 2500, 800
 # one dash of a dashed line is a shape of its own; wide ones that overlap are far slower than this
 DASH = 20
+# a group with an opacity of its own is drawn beside the picture first, and letters are far slower than a shape
+LAYER, LETTERS = 5, 3
+# pixels of a picture inside the file that Qt goes through in the time of one, each time it draws it
+PIXELS = 1_500_000
 SHAPES = {"path", "line", "polyline", "polygon", "rect", "circle", "ellipse"}
 NUMBER = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 COMMAND = re.compile(r"([MmLlHhVvCcSsQqTtAaZz])([^MmLlHhVvCcSsQqTtAaZz]*)")
 # how often each measure of a box, a circle or an ellipse goes into the line around it, at most
 AROUND = {"width": 2, "height": 2, "r": 8, "rx": 4, "ry": 4}
+# what these hold is drawn only where something refers to it
+ASIDE = {"defs", "clipPath", "symbol", "pattern", "mask", "marker", "filter"}
+BUFFERS = ("filter", "mask", "pattern")
+TRANSFORM = re.compile(r"[\s,]*(matrix|translate|scale|rotate|skewX|skewY)\s*\(([^()]*)\)")
+SAME = (1, 0, 0, 1, 0, 0)
 TAKES = {"m": 2, "l": 2, "h": 1, "v": 1, "c": 6, "s": 4, "q": 4, "t": 2, "a": 7}
 PNG, JPEG = b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff"
 # what follows a byte FF in a JPEG, unless it is a 0 (then the FF is part of the picture)
@@ -91,8 +106,9 @@ def style_dashes(text):
     return [size for size in map(dash_size, found) if size is not None]
 
 
-def path_length(d):
-    """No less than the length of a path: a curve is never longer than the line through its control points."""
+def path_length(d, corners=None):
+    """No less than the length of a path: a curve is never longer than the line through its control points. Fills corners,
+    when given, with points that the path stays between."""
     at = first = control = 0j
     length, before = 0, ""
     for command, rest in COMMAND.findall(d):
@@ -117,6 +133,11 @@ def path_length(d):
             if letter == "a":
                 points = points[-1:]
                 length += 7 * (abs(n[0]) + abs(n[1]) + abs(points[0] - at))
+                if corners is not None:
+                    far = abs(points[0] - at)
+                    # the longer way round leaves its two ends by more than their distance
+                    far = 2 * max(far, abs(n[0]), abs(n[1])) if n[4] else far
+                    corners += [at - complex(far, far), at + complex(far, far)]
             elif letter in ("s", "t"):
                 # its first control point is the last one mirrored
                 points.insert(0, 2 * at - control if before in (("c", "s") if letter == "s" else ("q", "t")) else at)
@@ -125,6 +146,8 @@ def path_length(d):
             for point in points:
                 length += abs(point - at)
                 at = point
+            if corners is not None:
+                corners += points
             control = points[-2] if len(points) > 1 else at
             before = letter
     return length
@@ -152,6 +175,207 @@ def outline(tag, attrs):
     return length
 
 
+def prop(attrs, name):
+    """What an element sets for a property, as an attribute or in its style."""
+    found = [v for k, v in attrs if k == name]
+    for style in (v for k, v in attrs if k == "style"):
+        found += re.findall(rf"(?<![-\w]){name}\s*:([^;]*)", style, re.I)
+    return [v.strip() for v in found]
+
+
+def then(m, n):
+    """The matrix that does n and after it m."""
+    a, b, c, d, e, f = m
+    return (a * n[0] + c * n[1], b * n[0] + d * n[1], a * n[2] + c * n[3], b * n[2] + d * n[3],
+            a * n[4] + c * n[5] + e, b * n[4] + d * n[5] + f)
+
+
+def matrix_of(text):
+    """The matrix of a transform attribute. A ValueError when this cannot read it."""
+    m, at = SAME, 0
+    while found := TRANSFORM.match(text, at):
+        n, at = [float(w) for w in NUMBER.findall(found[2])], found.end()
+        name = found[1]
+        if len(n) not in {"matrix": (6,), "translate": (1, 2), "scale": (1, 2), "rotate": (1, 3)}.get(name, (1,)):
+            raise ValueError("a transform")
+        if name == "translate":
+            n = [1, 0, 0, 1, *n, 0][:6]
+        elif name == "scale":
+            n = [n[0], 0, 0, n[-1], 0, 0]
+        elif name == "rotate":
+            turn, x, y = math.radians(n[0]), *(n[1:] or (0, 0))
+            c, s = math.cos(turn), math.sin(turn)
+            n = [c, s, -s, c, x - c * x + s * y, y - s * x - c * y]
+        elif name != "matrix":
+            slope = math.tan(math.radians(n[0]))
+            n = [1, 0, slope, 1, 0, 0] if name == "skewX" else [1, slope, 0, 1, 0, 0]
+        m = then(m, n)
+    if text[at:].strip(" ,\t\r\n") not in ("", "none"):
+        raise ValueError("a transform")
+    return m
+
+
+class Area:
+    """How large the things in an SVG are beside the picture. Qt draws a filter, a mask, a pattern and a group with an
+    opacity in a buffer as large as they are, also where that is outside the picture: a few of them took gigabytes and
+    minutes. Read only when a file has one of them; what this cannot read is refused then."""
+
+    def __init__(self):
+        self.buffers = False       # is there a group with an opacity?
+        self.unread = False        # is there something this cannot measure?
+        self.picture = None        # the attributes of the outermost element
+        self.open = [SAME]         # from each open element to the part it is in
+        self.pens = [("1", "12")]  # the line width and the letter size of each open element
+        self.things = []           # [part, matrix, tag, attributes, line width, letter size, number of letters]
+        self.placed = {}           # part -> (part or name, matrix) of what is drawn in it
+        self.region = 1            # the largest filter, mask or pattern, beside the shape it is for
+        self.stroked = False
+        self.miter = 4
+
+    def start(self, tag, attrs, outer, part):
+        """part is a new one when it is not outer."""
+        if self.picture is None:
+            self.picture = attrs
+        elif tag in ("svg", "symbol", "marker", "pattern") and prop(attrs, "viewBox") or tag == "set" or tag.startswith("animate"):
+            self.unread = True
+        # a comment may stand between a name and its value
+        if any(k == "style" and "/*" in v for k, v in attrs):
+            self.buffers = self.unread = True
+        self.unread |= bool(prop(attrs, "font"))
+        opacity = prop(attrs, "opacity")
+        if tag not in SHAPES and tag != "stop" and any(v not in ("1", "1.0") for v in opacity):
+            self.buffers = True
+        own = SAME
+        try:
+            for text in prop(attrs, "transform") + prop(attrs, "patternTransform"):
+                own = then(own, matrix_of(text))
+        except ValueError:
+            self.unread = True
+        here = then(self.open[-1], own)
+        if part != outer:
+            if tag not in ASIDE:
+                self.placed.setdefault(outer, []).append((part, self.open[-1]))
+            here = own
+        self.open.append(here)
+        self.pens.append(((prop(attrs, "stroke-width") or self.pens[-1][:1])[-1], (prop(attrs, "font-size") or self.pens[-1][1:])[-1]))
+        self.stroked |= any(v != "none" for v in prop(attrs, "stroke"))
+        for v in prop(attrs, "stroke-miterlimit"):
+            self.miter = max(self.miter, self.size(v))
+        if tag in SHAPES or tag in BUFFERS or tag in ("image", "text", "tspan", "textArea"):
+            self.things.append([part, here, tag, attrs, *self.pens[-1], 0])
+
+    def refer(self, part, target, attrs=None):
+        here = self.open[-1]
+        if attrs is not None:      # a <use> moves what it shows
+            x, y = (sum(self.size(v) for v in prop(attrs, k)) for k in ("x", "y"))
+            here = then(here, (1, 0, 0, 1, x, y))
+        self.placed.setdefault(part, []).append((target, here))
+
+    def letters(self, count):
+        if self.things and self.things[-1][2] in ("text", "tspan", "textArea"):
+            self.things[-1][6] += count
+
+    def end(self):
+        self.open.pop()
+        self.pens.pop()
+
+    def size(self, text, whole=None):
+        number = text.strip().removesuffix("px")
+        if whole and number.endswith("%") and NUMBER.fullmatch(number[:-1]):
+            return float(number[:-1]) / 100 * whole
+        if not NUMBER.fullmatch(number) or not math.isfinite(float(number)):
+            self.unread = True
+            return 0
+        return float(number)
+
+    def corners(self, tag, attrs, pen, font, letters, whole):
+        """Points in its own measure that a thing stays between."""
+        def get(name, default=0.0):
+            return max((self.size(v, whole) for v in prop(attrs, name)), key=abs, default=default)
+
+        points = []
+        if tag in BUFFERS:
+            if any(v != "userSpaceOnUse" for v in prop(attrs, tag + "Units")) or not prop(attrs, tag + "Units"):
+                sides = [max((self.size(v, 1) for v in prop(attrs, k)), default=1.2) for k in ("width", "height")]
+                self.region = max(self.region, sides[0] * sides[1])
+                return []
+        if tag in ("circle", "ellipse"):
+            x, y = get("cx"), get("cy")
+            rx, ry = abs(get("r")) + abs(get("rx")), abs(get("r")) + abs(get("ry"))
+            points = [complex(x - rx, y - ry), complex(x + rx, y + ry)]
+        elif tag == "line":
+            points = [complex(get("x1"), get("y1")), complex(get("x2"), get("y2"))]
+        elif tag in ("path", "polyline", "polygon"):
+            for key, value in attrs:
+                if key in ("d", "points") and not path_length(value if key == "d" else f"M{value}z", points) < math.inf:
+                    self.unread = True
+        else:
+            x, y = get("x"), get("y")
+            points = [complex(x, y), complex(x + get("width"), y + get("height"))]
+        pad = abs(self.size(pen, whole)) * self.miter / 2 if self.stroked and tag not in BUFFERS else 0
+        wide = high = pad
+        if letters:
+            high += 2 * abs(self.size(font))
+            wide += letters * abs(self.size(font))
+        return [p + complex(i * wide, i * high) for p in points for i in (-1, 1)]
+
+    def check(self, sheet, named, kinds):
+        """A ValueError when something that needs a buffer may be too large."""
+        sheet = re.sub(r"/\*.*?\*/", "", sheet, flags=re.S)
+        found = set().union(*kinds.values())
+        if not (self.buffers or found & set(BUFFERS) or re.search(r"(?<![-\w])opacity", sheet)):
+            return
+        if re.search(r"transform|miterlimit|\bfont\s*:", sheet):
+            self.unread = True
+        pens, fonts = (max((abs(self.size(v)) for v in re.findall(name + r"\s*:([^;}]*)", sheet)), default=0)
+                       for name in ("stroke-width", "font-size"))
+        self.stroked |= "stroke" in sheet
+        box = [n for v in prop(self.picture, "viewBox") for n in map(float, NUMBER.findall(v))]
+        if not box:
+            box = [0, 0, *(self.size(v) for k in ("width", "height") for v in prop(self.picture, k))]
+        # with no size at all the picture is as large as what is in it
+        whole = max(box[2:], default=0)
+        if len(box) not in (2, 4) or len(box) == 4 and min(box[2:]) <= 0:
+            raise ValueError("a picture of no size")
+        boxes = {}
+        for part, matrix, tag, attrs, pen, font, letters in self.things:
+            points = self.corners(tag, attrs, pen, font, letters, whole)
+            if pens and points:
+                points = [p + i * complex(pens, pens) * self.miter / 2 for p in points for i in (-1, 1)]
+            if fonts and letters:
+                points = [p + i * complex(letters * fonts, 2 * fonts) for p in points for i in (-1, 1)]
+            self.join(boxes, part, matrix, points)
+        done = set()
+
+        # references in a circle were refused before this
+        def box_of(part):
+            if part not in done:
+                done.add(part)
+                for target, matrix in self.placed.get(part, ()):
+                    for p in [target] if isinstance(target, int) else named.get(target, ()):
+                        self.join(boxes, part, matrix, box_of(p))
+            return boxes.get(part, [])
+
+        ends = box_of(0)
+        if ends and len(box) == 4:
+            size = ends[1] - ends[0]
+            if not size.real * size.imag * self.region <= MAX_AREA * box[2] * box[3]:
+                raise ValueError("larger than the picture")
+        if self.unread:
+            raise ValueError("a size this cannot read")
+
+    def join(self, boxes, part, m, points):
+        """Make the box of a part, two opposite corners, large enough for these points."""
+        if points:
+            x0, x1 = min(p.real for p in points), max(p.real for p in points)
+            y0, y1 = min(p.imag for p in points), max(p.imag for p in points)
+            all_ = [complex(m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]) for x in (x0, x1) for y in (y0, y1)]
+            all_ += boxes.get(part, [])
+            self.unread |= not all(math.isfinite(n) for p in all_ for n in (p.real, p.imag))
+            boxes[part] = [complex(min(p.real for p in all_), min(p.imag for p in all_)),
+                           complex(max(p.real for p in all_), max(p.imag for p in all_))]
+
+
 class Work:
     """How much an SVG draws once its references are followed: <use>, patterns, masks and markers draw their target again,
     and a target can hold references itself, so a small file can ask for billions of elements."""
@@ -167,6 +391,7 @@ class Work:
         self.shapes = []           # (part, tag, dash pattern, attributes) of each shape
         self.anywhere = []         # dash patterns that any shape may get
         self.words = False         # is there text?
+        self.area = Area()
         self.sheet = []            # the text of <style> elements
         self.seen = 0              # everything so far, drawn or not
 
@@ -182,7 +407,8 @@ class Work:
         plain = [(k.rsplit(" ", 1)[-1], v) for k, v in attrs.items()]
         at = self.open[-1]
         names = [v.strip() for k, v in plain if k == "id"]
-        if names:
+        outer = at
+        if names or tag in ASIDE:
             self.parts.append([0, []])
             self.parts[at][1].append((len(self.parts) - 1, 1))
             at = len(self.parts) - 1
@@ -195,17 +421,27 @@ class Work:
             step = BLUR if tag == "feGaussianBlur" else STEP
             self.steps[self.filters[-1]] = self.steps.get(self.filters[-1], 0) + step
         self.dash(tag, plain, at)
-        # a long path or text is work as well
-        self.add(1 + sum(len(v) for _, v in plain) // 50)
+        self.area.start(tag, plain, outer, at)
+        # a long text is work as well, and each point of a path far more: a line right across the picture for each
+        self.add(1 + sum(len(v) for _, v in plain) // 50
+                 + sum(len(NUMBER.findall(v)) for k, v in plain if k in ("d", "points"))
+                 + (LETTERS if tag in ("text", "tspan", "textArea") else 0)
+                 + (LAYER if tag not in SHAPES and prop(plain, "opacity") else 0))
         # one marker is drawn at each point of the line
         points = 1 + sum(len(v) for k, v in plain if k in ("d", "points")) // 2
         for key, value in plain:
             if key == "href" and value.startswith("#"):
                 self.parts[at][1].append((value[1:].strip(), 1))
+                if tag == "use":
+                    self.area.refer(at, value[1:].strip(), plain)
             if "\\" in value and key == "style":
                 raise ValueError("an escape in a style can hide a reference")
             times = points if "marker" in key or "marker" in value else 1
-            self.parts[at][1] += [(target.strip(), times) for target in URL.findall(value)]
+            for target in URL.findall(value):
+                self.parts[at][1].append((target.strip(), times))
+                self.area.refer(at, target.strip())
+                # a marker is drawn in the width of the line and turned along it
+                self.area.unread |= "marker" in key or bool(re.search(r"marker[\w-]*\s*:[^;]*url", value, re.I))
 
     def dash(self, tag, plain, at):
         own = []
@@ -243,6 +479,7 @@ class Work:
         self.open.pop()
         self.filters.pop()
         self.dashes.pop()
+        self.area.end()
 
     def total(self):
         sheet = "".join(self.sheet)
@@ -273,7 +510,9 @@ class Work:
             done[part] = own
             return own
 
-        return cost(0)
+        work = cost(0)
+        self.area.check(sheet, self.named, self.kinds)
+        return work
 
 
 def jpeg_parts(data):
@@ -361,13 +600,15 @@ def svg_is_safe(data):
 
     def start(name, attrs):
         nonlocal pixels
+        size = 0
         tag = name.rsplit(" ", 1)[-1]
         if not seen_root:
             seen_root.append(tag)
         for key, value in attrs.items():
             if key.rsplit(" ", 1)[-1] != "href" or tag == "a" or value.startswith("#"):
                 continue
-            pixels += inline_pixels(value)
+            size += inline_pixels(value)
+            pixels += size
             if pixels > MAX_PIXELS:
                 raise ValueError("pictures too large")
         if tag in ("image", "feImage") and not any(k.rsplit(" ", 1)[-1] == "href" for k in attrs):
@@ -376,6 +617,7 @@ def svg_is_safe(data):
         if tag in ("font", "font-face"):
             raise ValueError("a font of its own")
         work.start(tag, attrs)
+        work.add(size // PIXELS)
         if tag == "style":
             in_style.append(tag)
 
@@ -387,6 +629,7 @@ def svg_is_safe(data):
     def text(chars):
         if in_style:
             work.sheet.append(chars)
+        work.area.letters(len(chars))
         work.add(len(chars.strip()) // 50 + len(chars) // 1000)
 
     # drawing programs declare their own short names (expat expands them, so what they hold is checked too);
