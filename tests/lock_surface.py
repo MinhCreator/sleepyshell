@@ -25,6 +25,8 @@ def main():
             shutil.copytree(ROOT / name, shell / name)
         shutil.copy(ROOT / "Theme.qml", shell / "Theme.qml")
         shutil.copy(ROOT / "tests" / "lock_surface.qml", shell / "shell.qml")
+        # the lock must show whatever [palette] holds
+        (shell / "sleepysettings.toml").write_text('[palette]\nsurface = 5\nprimary = "red"\non_surface = [1]\n')
         # nothing of the running session: no display, no bus, its own home and runtime folder
         env = {"PATH": os.environ["PATH"], "LANG": "C.UTF-8", "QT_QPA_PLATFORM": "offscreen",
                "DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/nonexistent", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent"}
@@ -43,6 +45,9 @@ def main():
             out = (e.stdout or b"").decode(errors="replace") + "\ntimed out\n"
         results = [line[line.index("LOCKTEST"):] for line in out.splitlines() if "LOCKTEST" in line]
         passed = "LOCKTEST done" in results and not any("FAIL" in r for r in results)
+        if "Theme: [palette]" not in out:
+            passed = False
+            results.append("FAIL the bad [palette] was not read")
         print("\n".join(results))
         print(f"lock_surface: {'PASS' if passed else 'FAIL'}")
         if not passed:

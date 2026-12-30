@@ -1085,7 +1085,7 @@ Singleton {
     // regenerates the whole file from the schema and the adapter, so the comments survive any edit; a value edited by hand is read back
     // (the file is watched); a key the schema does not know is kept at the end of its section. A value that is an object, or a list that
     // holds anything but plain values (customTools, toolOverrides), is written as a JSON text in a string.
-    // [palette] holds the theme's colours, not settings: a save copies it from the file as it is (paletteText).
+    // [palette] holds the theme's colours, not settings: Theme.qml draws with them (`palette`), and a save copies it from the file as it is (paletteText).
     // A file that does not parse is never overwritten (`broken`): the last good values stay in use (the defaults at start), the window
     // shows the banner with the failing line, and a copy of the text is kept beside the file (sleepysettings.toml.broken). A missing or empty
     // file is not damage: the defaults apply and the first Apply creates it.
@@ -1103,6 +1103,8 @@ Singleton {
     property string brokenLineText: ""
     // keys the file has that the schema does not know (kept when writing): [{ section, key, value, comments }]
     property var extras: []
+    // the keys of [palette] as they are in the file, not checked (Theme.qml does that); null without the section
+    property var palette: null
     // settings the shell dropped on purpose (the night-light schedule went, the tile is a toggle): an old file or a migrated
     // settings.json may still carry them; they are left out silently (not kept, not listed as unknown). settings.json.bak keeps them.
     readonly property var retiredKeys: ["nightSchedule", "nightOn", "nightOff", "nightFade", "nightLat", "nightLon"]
@@ -1221,6 +1223,7 @@ Singleton {
             root.clearBroken();
             root.reloaded();
             root.applyFound({}, []);
+            root.palette = null;
             return;
         }
         const r = Toml.parse(t);
@@ -1230,9 +1233,14 @@ Singleton {
         }
         const found = {};
         const extra = [];
+        let colours = null;
         for (const sec of r.sections) {
-            if (sec.name === "palette")
+            if (sec.name === "palette") {
+                colours = {};
+                for (const e of sec.entries)
+                    colours[e.key] = e.value;
                 continue;
+            }
             for (const e of sec.entries) {
                 if (schema[e.key] !== undefined || e.key === "pathBinds") {
                     // a key counts wherever it sits (moved to another section by hand); the first one wins
@@ -1246,6 +1254,7 @@ Singleton {
         root.clearBroken();
         root.reloaded();
         root.applyFound(found, extra);
+        root.palette = colours;
     }
 
     // the values are about to be the file's again
