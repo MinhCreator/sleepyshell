@@ -357,9 +357,9 @@ PanelWindow {
             Popouts.toggle("settings");
         else if (k === "w")
             Popouts.toggle("wallpaper");
-        else if (Settings.okToRun("The wallpaper wasn't changed"))
+        else
             // scripts/theme.py as the control centre's Palette and Shuffle tools run it
-            Quickshell.execDetached([Quickshell.shellPath("scripts/theme.py")].concat(k === "p" ? ["--palette"] : []));
+            ThemeRun.start(k === "p" ? ["--palette"] : [], false);
     }
 
     function setSize(i) {
