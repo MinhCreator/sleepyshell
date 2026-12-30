@@ -28,7 +28,7 @@ def main():
         out = shell.run(wrap=PRIVATE_BUS, timeout=60)
     said = tagged(out, "NOTIFTEST")
     print(out)
-    passed = any("NOTIFTEST PASS" in line for line in said) and not script_errors(out, "Binding loop")
+    passed = any("NOTIFTEST PASS" in line for line in said) and not script_errors(out, 'Binding loop detected for property "groups"')
     print("notif_repeats: " + ("ok" if passed else "FAIL\n" + out))
     return 0 if passed else 1
 

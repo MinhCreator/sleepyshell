@@ -16,6 +16,7 @@ ShellRoot {
     property var run: null
     property int restarts: 0
     property string lastId: ""
+    property bool sweeping: false
 
     function check(ok, what) {
         if (!ok)
@@ -65,6 +66,18 @@ ShellRoot {
         return null;
     }
 
+    // a Clear all ends by itself, on the bell's beat
+    Connections {
+        target: Notifs
+        enabled: t.sweeping
+        function onClearingChanged() {
+            if (!Notifs.clearing) {
+                t.sweeping = false;
+                Qt.callLater(t.next);
+            }
+        }
+    }
+
     Process {
         id: caller
         stdout: StdioCollector {
@@ -84,6 +97,15 @@ ShellRoot {
     }
 
     FloatingWindow {
+        // the bell, whose Dropdown holds the list. Made only for its own steps: its Clear all runs by itself
+        Loader {
+            id: bell
+            active: false
+            sourceComponent: Notifications {
+                bar: ({ dropHidden: () => {} })
+            }
+        }
+
         Loader {
             id: card
             property var notif: null
@@ -255,6 +277,28 @@ ShellRoot {
         check(!Notifs.canMute(Notifs.list[0]), "a sender of spaces can be muted: '" + Notifs.programName(Notifs.list[0]) + "'");
         yield send(" \u200b ", "blank", "y", { entry: "org.example.quiet" });
         check(Notifs.programName(Notifs.list[0]) === "org.example.quiet", "muted as '" + Notifs.programName(Notifs.list[0]) + "'");
+
+        // ---- the Dropdown's list groups the same way ----
+        Notifs.clearAll();
+        yield send("Chat", "Ann", "hello");
+        yield send("Chat", "Ann", "hello");
+        bell.active = true;
+        check(bell.item.listOrder.length === 1, "the list shows " + bell.item.listOrder.length + " cards for one group");
+        // its Clear all takes the whole group at once (the list is closed)
+        Notifs.startClear();
+        check(Notifs.count === 0, "Clear all left " + Notifs.count);
+        bell.active = false;
+        // a repeat that comes after the click, before the group's turn: it stays, the older ones go
+        yield send("Chat", "Ann", "hello");
+        yield send("Chat", "Ann", "hello");
+        Notifs.startClear();
+        yield send("Chat", "Ann", "hello");
+        bell.active = true;
+        while (Notifs.clearing) {
+            sweeping = true;
+            yield true;
+        }
+        check(Notifs.count === 1 && bell.item.listOrder.length === 1, "Clear all left " + Notifs.count + " of 1");
     }
 
     Component.onCompleted: {

@@ -135,8 +135,8 @@ Reorder and hide them in the Right island tab. Default order:
   you allowed to notify.
 - A card shows the icon, summary, app and age, the body as plain text, the app's action buttons and a close
   button. Clicking a card runs the app's default action, else focuses the app's window, then dismisses it.
-- Repeats (same program, same summary, body and picture) show as one with a count, in the toasts. Its close button
-  dismisses them all; a click uses the newest. A notification with buttons is never grouped. Only the first repeat
+- Repeats (same program, same summary, body and picture) show as one with a count, in the toasts and the list. Its close
+  button dismisses them all; a click uses the newest. A notification with buttons is never grouped. Only the first repeat
   restarts a toast's time.
 - A card with repeats offers to mute that program for 10 minutes: no toast, still in the list, which names what is
   muted and can end it early. Urgent ones still show; a restart or reload of the bar ends a mute. A program is known

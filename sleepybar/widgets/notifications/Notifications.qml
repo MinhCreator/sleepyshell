@@ -46,7 +46,7 @@ BarButton {
     // already on screen left as a group before the list moved up, and only the later ones went one
     // by one
     property real lastStart: 0
-    readonly property var listOrder: Settings.notifOrder === "oldest" ? Notifs.list.slice().reverse() : Notifs.list
+    readonly property var listOrder: Settings.notifOrder === "oldest" ? Notifs.groupedList.slice().reverse() : Notifs.groupedList
     // with the list scrolled down, the cards above the view go at once before the sweep starts: swiped
     // in turn they slid out unseen while the visible cards waited, so Clear all looked dead
     function dropAbove() {
@@ -60,7 +60,7 @@ BarButton {
         }
         root.swept = gone;
         for (const n of gone)
-            n.dismiss();
+            Notifs.dismissSwiped(n); // qmllint disable unqualified
     }
     Timer {
         id: sweep
@@ -80,8 +80,12 @@ BarButton {
                 return;
             // only what was listed at the click (Notifs.clearSet): a newer arrival stays
             const next = root.listOrder.find(n => !root.swept.includes(n) && Notifs.inClear(n));
-            if (!next)
+            if (!next) {
+                // no card of it left: what remains is older repeats under one that came after the click
+                if (Notifs.clearing && !root.listOrder.some(n => Notifs.inClear(n))) // qmllint disable unqualified
+                    Notifs.clearAll(); // qmllint disable unqualified
                 return;
+            }
             Notifs.swipeOne(next);
             if (Notifs.swipeWasTaken(next.id)) {
                 root.swept = root.swept.concat([next]);
