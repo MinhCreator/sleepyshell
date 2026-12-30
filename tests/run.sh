@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Runs every test in tests/: the tst_*.qml files, then each *.py file. A new test needs no line anywhere.
+# A *.py file whose name starts with "_" is a module that tests import, not a test.
 #
 #     tests/run.sh
 #     tests/run.sh --repeat 40 tests/save_failure.py ...
@@ -32,7 +33,7 @@ if [[ ${1:-} == --repeat ]]; then
     declare -A picked=()
     for f in "$@"; do
         [[ $f == tests/tst_*.qml || $f != *.qml ]] || f=${f%.qml}.py
-        [[ -f $f && ($f == tests/tst_*.qml || $f == tests/*.py) ]] && picked[$f]=1
+        [[ -f $f && ${f##*/} != _* && ($f == tests/tst_*.qml || $f == tests/*.py) ]] && picked[$f]=1
     done
     logs=$(mktemp -d)
     trap 'rm -rf -- "$logs"' EXIT
@@ -57,7 +58,7 @@ if [[ ${1:-} == --repeat ]]; then
 fi
 
 qml=(tests/tst_*.qml)
-py=(tests/*.py)
+py=(tests/[!_]*.py)
 if ((${#qml[@]} == 0 || ${#py[@]} == 0)); then
     echo "tests/run.sh: no tst_*.qml or no *.py found in tests/" >&2
     exit 1
