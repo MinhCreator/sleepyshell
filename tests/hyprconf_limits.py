@@ -48,6 +48,8 @@ IMPORTS = {
     "doubling variables": ("x.conf", DOUBLING + "bind = SUPER, a, exec, $v00\nbind = SUPER, b, exec, x\n", 1),
     "deep tables": ("x.lua", "hl.bind('a'," + "{" * 100000, 0),
     "a long number": ("x.lua", "hl.bind(" + "1" * 200000, 0),
+    "a long key in many lines": ("x.conf", "$a = " + "z" * 7000 + "\n" + "bind=SUPER,$a,exec,x\n" * 11000, 0),
+    "a long modifier in many lines": ("x.conf", "$a = " + "z" * 7000 + "\n" + "bind=$a,x,exec,x\n" * 13000, 0),
     "functions that do not end": ("x.lua", "hl.bind(function \n" * 8000, 0),
     "many bad lines": ("x.lua", "x\n" * 100000, 0),
 }
@@ -89,7 +91,7 @@ def main():
         for name, (file, text, binds) in IMPORTS.items():
             (tmp / file).write_text(text)
             got = answer("parse-binds", str(tmp / file))
-            if "crash" in got or len(got["binds"]) != binds or not 0 < len(got["errors"]) <= 501:
+            if "crash" in got or len(got["binds"]) != binds or max(len(e["reason"]) for e in got["errors"]) > 300 or not 0 < len(got["errors"]) <= 501:
                 failures.append(f"import with {name}: " + got.get("crash", f"{len(got.get('binds', []))} binds, "
                                 f"{len(got.get('errors', []))} errors"))
     finally:

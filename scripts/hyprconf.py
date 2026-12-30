@@ -1274,13 +1274,15 @@ def strip_conf_comment(line):
     return (s[:k] if k >= 0 else s).replace("\0", "#")
 
 
-def expand_vars(s, variables):
-    """s with every $name replaced, the longest names first; Unresolved when it grows past MAX_STRING (variables that
-    name each other double in size at every step)."""
+def expand_vars(s, variables, limit=MAX_STRING):
+    """s with every $name replaced, the longest names first; Unresolved when it is or grows longer than limit (variables
+    that name each other double in size at every step)."""
+    if len(s) > limit:
+        raise Unresolved("this line is too long")
     for name in sorted(variables, key=len, reverse=True):
         count = s.count("$" + name)
         if count:
-            if len(s) + count * len(variables[name]) > MAX_STRING:
+            if len(s) + count * len(variables[name]) > limit:
                 raise Unresolved("the variables in this line make it too long")
             s = s.replace("$" + name, variables[name])
     return s
@@ -2076,9 +2078,17 @@ def set_programs(pairs, root_arg=None, dry=False):
 
 IMPORT_MAX_BYTES = 256 * 1024
 IMPORT_MAX_COMMAND = 2000
+IMPORT_MAX_LINE = 8000      # a bind line of a .conf file, its $variables filled in
+IMPORT_MAX_TEXT = 2_000_000  # all bind lines of a .conf file together, their $variables filled in
+IMPORT_MAX_REASON = 300     # why a line is refused: the reason can quote it
 IMPORT_MODS = {"SUPER": "SUPER", "CTRL": "CTRL", "CONTROL": "CTRL", "ALT": "ALT", "SHIFT": "SHIFT"}
 IMPORT_FLAGS = ("locked", "repeating", "release", "mouse")  # the options an imported keybind may carry
-IMPORT_KEY = re.compile(r"[A-Za-z0-9_:]+")
+IMPORT_KEY = re.compile(r"[A-Za-z0-9_:]{1,64}")
+# These look like nothing at all, or like a space that does not end a word. A variation selector is left alone after a
+# symbol and in a keycap: many emoji are written with one.
+BLANK = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u2800\u3164\uffa0\ufff0-\ufff8"
+                   "\U0001d159\U000e0000-\U000e0fff]|(?<![\u00a9\u00ae\u203c\u2049\u2122\u2139\u2190-\u2bff\u3030\u303d\u3297\u3299"
+                   "\U0001f000-\U0001faff])(?!(?<=[0-9#*])\ufe0f\u20e3)[\ufe00-\ufe0f]")
 NO_MOD_OK = re.compile(r"(F\d+|Print|XF86\w+)", re.I)
 # the only actions an import writes, each in a fixed shape (name -> (arguments, allowed table keys)); anything else is refused. The line written
 # is built from the parsed values, never copied from the file.
@@ -2143,8 +2153,8 @@ def import_bind(keys, name, args, flags, line, raw):
         if any(ord(c) < 32 or ord(c) == 127 for c in run):
             return None, "the command has a line break or another control character in it"
         # direction overrides, zero width characters, line separators: the window would not show what runs
-        if any(unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") for c in run):
-            return None, "the command has an invisible or direction-changing character in it, so it may not run as it reads"
+        if any(unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") or (unicodedata.category(c) == "Zs" and c != " ") for c in run) or BLANK.search(run):
+            return None, "the command has an invisible, blank or direction-changing character in it, so it may not run as it reads"
         argtext = lua_quote(run)
         args = [run]
     elif shape == "none":
@@ -2214,7 +2224,7 @@ def parse_lua_binds(text, resolve):
 
     def err(pos, reason):
         n = line_of(pos)
-        errors.append({"line": n, "raw": clip(lines[n - 1] if n <= len(lines) else ""), "reason": reason})
+        errors.append({"line": n, "raw": clip(lines[n - 1] if n <= len(lines) else ""), "reason": clip(reason, IMPORT_MAX_REASON)})
 
     def skip_line(pos):
         k = clean.find("\n", pos)
@@ -2342,6 +2352,11 @@ def conf_import_action(disp, arg, mouse):
 def parse_conf_binds(text, resolve):
     binds, errors, ignored = [], [], 0
     variables = {}
+    room = IMPORT_MAX_TEXT
+
+    def err(line, raw, reason):
+        errors.append({"line": line, "raw": raw, "reason": clip(reason, IMPORT_MAX_REASON)})
+
     for no, orig in enumerate(text.split("\n"), 1):
         line = strip_conf_comment(orig).strip()
         if not line or "=" not in line:
@@ -2358,18 +2373,21 @@ def parse_conf_binds(text, resolve):
             continue
         raw = clip(orig)
         try:
-            v = expand_vars(v, variables)
+            v = expand_vars(v, variables, IMPORT_MAX_LINE)
+            room -= len(v)
+            if room < 0:
+                raise Unresolved("the variables make this file too big")
         except Unresolved as e:
-            errors.append({"line": no, "raw": raw, "reason": str(e)})
+            err(no, raw, str(e))
             continue
         letters = k[4:]
         if any(ch not in CONF_FLAGS and ch != "d" for ch in letters):
-            errors.append({"line": no, "raw": raw, "reason": "unknown option letters in %s" % k})
+            err(no, raw, "unknown option letters in %s" % k)
             continue
         size = 5 if "d" in letters else 4
         fields = [x.strip() for x in v.split(",", size - 1)]
         if len(fields) < size - 1:
-            errors.append({"line": no, "raw": raw, "reason": "the bind line has too few fields (MODS, KEY, dispatcher, argument)"})
+            err(no, raw, "the bind line has too few fields (MODS, KEY, dispatcher, argument)")
             continue
         fields += [""] * (size - len(fields))  # a dispatcher without an argument
         disp, arg = fields[size - 2], fields[size - 1]
@@ -2383,22 +2401,22 @@ def parse_conf_binds(text, resolve):
             else:
                 bad = "the bind option %s (%s) cannot be imported" % (ch, f)
         if bad:
-            errors.append({"line": no, "raw": raw, "reason": bad})
+            err(no, raw, bad)
             continue
         got = conf_import_action(disp, arg, "mouse" in flags)
         if got is None:
-            errors.append({"line": no, "raw": raw, "reason": "this keybind does something an import cannot add (%s). Imports take command keybinds and a few window and workspace actions" % disp})
+            err(no, raw, "this keybind does something an import cannot add (%s). Imports take command keybinds and a few window and workspace actions" % disp)
             continue
         name, vals = got
         if name == "exec_cmd":
             vals[0], why = resolve(vals[0])
             if why:
-                errors.append({"line": no, "raw": raw, "reason": why})
+                err(no, raw, why)
                 continue
         mods = [x for x in re.split(r"[\s_+]+", fields[0]) if x]
         b, why = import_bind(" + ".join(mods + [fields[1]]), name, vals, flags, no, raw)
         if why:
-            errors.append({"line": no, "raw": raw, "reason": why})
+            err(no, raw, why)
         else:
             binds.append(b)
     return binds, errors, ignored
