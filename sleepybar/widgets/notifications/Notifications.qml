@@ -8,11 +8,12 @@ import qs.sleepybar.components
 
 // Bell with the number of waiting notifications; click: dropdown with the list (the bar is the
 // notification daemon, see services/Notifs.qml). Only on the bar while something is waiting
-// (the rule for right-island widgets that matter sometimes, like the updater).
+// (the rule for right-island widgets that matter sometimes, like the updater), or while a program is muted, so
+// that the mute can be seen and ended.
 BarButton {
     id: root
     required property var bar
-    readonly property bool shown: Notifs.count > 0
+    readonly property bool shown: Notifs.count > 0 || Notifs.mutedList.length > 0 // qmllint disable unqualified
     inset: true
 
     glyph: Notifs.dnd ? 0xF009B : 0xF009A
@@ -25,8 +26,12 @@ BarButton {
     Connections {
         target: Notifs
         function onCountChanged() {
-            if (Notifs.count === 0)
-                pop.open = false;
+            if (!root.shown)
+                pop.open = false; // qmllint disable missing-property
+        }
+        function onMutedListChanged() {
+            if (!root.shown)
+                pop.open = false; // qmllint disable missing-property
         }
     }
 
@@ -41,7 +46,7 @@ BarButton {
     // already on screen left as a group before the list moved up, and only the later ones went one
     // by one
     property real lastStart: 0
-    readonly property var listOrder: Settings.notifOrder === "oldest" ? Notifs.list.slice().reverse() : Notifs.list
+    readonly property var listOrder: Settings.notifOrder === "oldest" ? Notifs.groupedList.slice().reverse() : Notifs.groupedList
     // with the list scrolled down, the cards above the view go at once before the sweep starts: swiped
     // in turn they slid out unseen while the visible cards waited, so Clear all looked dead
     function dropAbove() {
@@ -55,7 +60,7 @@ BarButton {
         }
         root.swept = gone;
         for (const n of gone)
-            n.dismiss();
+            Notifs.dismissSwiped(n); // qmllint disable unqualified
     }
     Timer {
         id: sweep
@@ -75,8 +80,12 @@ BarButton {
                 return;
             // only what was listed at the click (Notifs.clearSet): a newer arrival stays
             const next = root.listOrder.find(n => !root.swept.includes(n) && Notifs.inClear(n));
-            if (!next)
+            if (!next) {
+                // no card of it left: what remains is older repeats under one that came after the click
+                if (Notifs.clearing && !root.listOrder.some(n => Notifs.inClear(n))) // qmllint disable unqualified
+                    Notifs.clearAll(); // qmllint disable unqualified
                 return;
+            }
             Notifs.swipeOne(next);
             if (Notifs.swipeWasTaken(next.id)) {
                 root.swept = root.swept.concat([next]);
@@ -145,6 +154,38 @@ BarButton {
             Layout.margins: 4
             implicitHeight: 1
             color: Theme.containerHighest
+        }
+
+        // the muted programs (Notifs.mute)
+        Repeater {
+            model: Notifs.mutedList // qmllint disable unqualified
+
+            RowLayout {
+                id: mutedRow
+                required property var modelData
+                Layout.fillWidth: true
+                Layout.leftMargin: 8
+                Layout.rightMargin: 4
+                spacing: 8
+
+                Text {
+                    Layout.fillWidth: true
+                    text: mutedRow.modelData.name + " muted until " + Qt.formatTime(new Date(mutedRow.modelData.until), "HH:mm")
+                    // app text, never markup
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    font.family: Theme.font // qmllint disable unqualified
+                    font.pixelSize: Theme.fontSize - 1 // qmllint disable unqualified
+                    color: Theme.fgMuted // qmllint disable unqualified
+                }
+
+                BarButton {
+                    text: "Unmute"
+                    hpad: 8
+                    glued: false
+                    onClicked: Notifs.unmute(mutedRow.modelData.program) // qmllint disable unqualified
+                }
+            }
         }
 
         // room around the cards for their hover lift and tilt: the list clips, and a card scaled to
