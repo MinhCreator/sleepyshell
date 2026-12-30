@@ -67,7 +67,9 @@ workspace =, monitor =, source =, $variables, `submap =` (a bind inside a submap
 
 `add-require FILE` is one of the commands that write (Sleepysettings asks first): when the
 config does not load FILE yet it adds the line that does, `require("modules.x")` for Lua (the module name is FILE's place under the config
-folder) or `source = path` for .conf, after the last such line of the main file, else at the end. Prints one JSON object
+folder) or `source = path` for .conf. In Lua the line goes between two statements of the file itself: after the last one that
+loads something with require, else before its `return`, else at the end; a file where no such place is certain is refused. In
+.conf it goes after the last `source` line, else at the end. Prints one JSON object
 {ok, changed, line, main, backup, message}; exit 0 when the config loads FILE afterwards (also when it already did, nothing written),
 1 when it was refused: no main file, FILE outside the config folder (a Lua module is named by its place there), a main file that cannot be read
 or written, or a change that did not make FILE load (the main file is put back). Before writing, the main file is copied to
@@ -134,6 +136,7 @@ Python standard library only. `discover` reads files, writes nothing, starts not
 import argparse
 import bisect
 import difflib
+import functools
 import glob
 import hashlib
 import json
@@ -153,7 +156,10 @@ import xdgdirs  # noqa: E402
 MAX_LOOP = 10000  # iterations of one numeric for loop that are expanded
 # what a file may cost to read, far above any real config: nothing of it is run, but it could still hang or fill the memory
 MAX_LOOP_WORK = 1_000_000  # characters scanned in expanded loops, all loops together
-MAX_STRING = 100_000       # a value made by .. or $variables
+MAX_STRING = 100_000       # a value made by .. or $variables, or a table with all that is in it
+MAX_TABLES = 20            # tables inside tables
+MAX_ANSWER = 10_000_000    # the whole answer, and all the text that .. and $variables make
+ENTRY_SIZE = 40            # what one entry of a table or list adds to the answer at most, besides its text
 MAX_DEPTH = 100            # expressions inside expressions
 MAX_NESTING = 50           # loops, functions and files inside each other
 MAX_ERRORS = 500           # lines of an imported file that are reported one by one
@@ -177,6 +183,37 @@ class Action:
     def __init__(self, name, args):
         self.name = name
         self.args = args
+
+
+def size_of(v):
+    """About how many characters v takes in the answer."""
+    if isinstance(v, str):
+        return len(v)
+    if isinstance(v, Table):
+        return v.size
+    if isinstance(v, dict):
+        return sum(ENTRY_SIZE + size_of(k) + size_of(x) for k, x in v.items())
+    if isinstance(v, list):
+        return sum(ENTRY_SIZE + size_of(x) for x in v)
+    return ENTRY_SIZE
+
+
+class Table(dict):
+    """A Lua table value. It keeps its size, with every table inside it counted as often as it appears: a = { a, a } a few
+    times over is one small table here, but endless text in the answer."""
+
+    def __init__(self, entries):
+        super().__init__(entries)
+        self.size = sum(ENTRY_SIZE + size_of(k) + size_of(x) for k, x in entries.items())
+        self.depth = 1 + max((x.depth for x in entries.values() if isinstance(x, Table)), default=0)
+        if self.size > MAX_STRING or self.depth > MAX_TABLES:
+            raise Unresolved("the table is too big")
+
+
+def table_key(v):
+    if not isinstance(v, (str, int, float)):
+        raise Unresolved("a table key that is not a plain value")
+    return v
 
 
 # ---- Lua text helpers ---------------------------------------------------------------------------
@@ -252,11 +289,12 @@ def is_field_name(text, start):
     return (prev == "." and two != "..") or (prev == ":" and two != "::")
 
 
-def find_block_end(text, i, pending_do=0):
-    """text[i] is just after a block opener (function, for, while, if, do); the index of its `end`.
-    pending_do is 1 after `for`/`while`, whose `do` belongs to the header. -1 if there is no end."""
-    depth, pend = 1, pending_do
-    n = len(text)
+@functools.lru_cache(maxsize=4)
+def block_ends(text):
+    """{index just after a block opener (function, if, repeat, for, while, do): index of its `end` or `until`}. The whole
+    text is read once: a search for each opener on its own takes far too long in a file full of openers that never end."""
+    ends, blocks = {}, []  # blocks: [index after the opener, whether its own `do` is still to come]
+    i, n = 0, len(text)
     while i < n:
         c = text[i]
         if c in "\"'" or (c == "[" and long_bracket(text, i)):
@@ -270,20 +308,13 @@ def find_block_end(text, i, pending_do=0):
         i = m.end()
         if is_field_name(text, start):
             continue
-        if w in ("function", "if", "repeat"):
-            depth += 1
-        elif w in ("for", "while"):
-            pend += 1
-        elif w == "do":
-            if pend:
-                pend -= 1
-            else:
-                depth += 1
-        elif w in ("end", "until"):
-            depth -= 1
-            if depth == 0:
-                return start
-    return -1
+        if w == "do" and blocks and blocks[-1][1]:
+            blocks[-1][1] = False
+        elif w in ("function", "if", "repeat", "for", "while", "do"):
+            blocks.append([i, w in ("for", "while")])
+        elif w in ("end", "until") and blocks:
+            ends[blocks.pop()[0]] = start
+    return ends
 
 
 def fmt_number(v):
@@ -295,7 +326,7 @@ def fmt_number(v):
 # ---- Lua expression parser ----------------------------------------------------------------------
 
 TOKEN_OPS = ["...", "..", "==", "~=", "<=", ">=", "//", "<<", ">>", "::"]
-NUMBER = re.compile(r"0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
+NUMBER = re.compile(r"0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", re.ASCII)
 KEYWORDS = {"end", "then", "do", "else", "elseif", "until", "local", "return", "if", "for", "while", "repeat", "break", "goto", "in"}
 # (left, right) binding power, as in Lua's own parser
 BIN_PRIO = {
@@ -327,8 +358,8 @@ def unescape(s):
         elif d == "x" and re.match(r"[0-9a-fA-F]{2}", s[i + 2:i + 4]):
             out.append(chr(int(s[i + 2:i + 4], 16)))
             i += 4
-        elif d.isdigit():
-            digits = re.match(r"\d{1,3}", s[i + 1:]).group()
+        elif d in "0123456789":
+            digits = re.match(r"[0-9]{1,3}", s[i + 1:i + 4]).group()
             out.append(chr(min(int(digits), 255)))
             i += 1 + len(digits)
         elif d == "z":
@@ -371,8 +402,8 @@ class Parser:
         m = IDENT.match(t, i)
         if m:
             return ("name", m.group(), m.end())
-        if c.isdigit() or (c == "." and i + 1 < n and t[i + 1].isdigit()):
-            m = NUMBER.match(t, i)
+        m = NUMBER.match(t, i)
+        if m:
             s = m.group()
             try:
                 if s[:2].lower() == "0x":
@@ -441,7 +472,7 @@ class Parser:
             self.pos = end
             return ("lit", {"true": True, "false": False, "nil": None}[val])
         if kind == "name" and val == "function":
-            stop = find_block_end(self.t, end)
+            stop = block_ends(self.t).get(end, -1)
             if stop < 0:
                 raise ParseError("function without end")
             self.pos = stop + 3
@@ -593,10 +624,22 @@ def arith(op, a, b):
 class Evaluator:
     def __init__(self, loader):
         self.loader = loader  # callable(module name) -> the table the module returns, or None
+        self.made = 0
+
+    def spend(self, size):
+        """Counts text that a value is made of; Unresolved when a config makes too much of it."""
+        self.made += size
+        if self.made > MAX_ANSWER:
+            raise Unresolved("the config makes too much text")
 
     def ev(self, node, env):
         try:
-            return self.value(node, env)
+            v = self.value(node, env)
+            # past 64 bits, infinite or not real: Lua counts on in its own way, and JSON has no word for some of them
+            if isinstance(v, complex) or (isinstance(v, int) and not -2**63 <= v < 2**63) or \
+                    (isinstance(v, float) and not math.isfinite(v)):
+                raise Unresolved("a number out of range")
+            return v
         except (TypeError, ValueError, OverflowError, RecursionError):
             raise Unresolved("a value this parser cannot work out")
 
@@ -621,7 +664,7 @@ class Evaluator:
                 return base[key]
             raise Unresolved("unknown table entry")
         if k == "table":
-            return {self.ev(key, env): self.ev(val, env) for key, val in node[1]}
+            return Table({table_key(self.ev(key, env)): self.ev(val, env) for key, val in node[1]})
         if k == "func":
             return LuaFunction()
         if k == "un":
@@ -647,7 +690,7 @@ class Evaluator:
         out, bad = {}, []
         for key, val in node[1]:
             try:
-                kv = self.ev(key, env)
+                kv = table_key(self.ev(key, env))
             except Unresolved:
                 bad.append("?")
                 continue
@@ -670,6 +713,7 @@ class Evaluator:
             a, b = to_str(a), to_str(b)
             if len(a) + len(b) > MAX_STRING:
                 raise Unresolved("the string is too long")
+            self.spend(len(a) + len(b))
             return a + b
         if op == "==":
             return lua_eq(a, b)
@@ -772,7 +816,7 @@ def describe_action(act):
         if verb in fixed:
             return fixed[verb]
         if verb == "float":
-            return {"enable": "Float window", "disable": "Tile window"}.get(tab.get("action"), "Toggle floating")
+            return {"enable": "Float window", "disable": "Tile window"}.get(str(tab.get("action")), "Toggle floating")
         if verb == "resize":
             return "Resize window" + (" " + option_text(tab) if tab else "")
         if verb == "move":
@@ -820,9 +864,21 @@ class Discovery:
         self.loop_work = MAX_LOOP_WORK
         # inside hl.on("hyprland.start", function() ... end): run once when Hyprland starts (the usual place for autostart lines)
         self.at_start = False
+        self.room = MAX_ANSWER
+
+    def put(self, found, rec):
+        """Adds rec to one list of the answer. When the answer is full the rest is left out, and one entry says so."""
+        if self.room <= 0:
+            return
+        self.room -= size_of(rec)
+        if self.room <= 0:
+            self.unreadable.append({"file": rec.get("file") or rec["path"][:MAX_STRING], "line": rec["line"], "raw": "",
+                                    "reason": "the config is too big: what follows is not listed"})
+            return
+        found.append(rec)
 
     def add_file(self, path, missing=False, frm=None, line=None):
-        self.files.append({"path": str(path), "missing": missing, "from": str(frm) if frm else None, "line": line})
+        self.put(self.files, {"path": str(path), "missing": missing, "from": str(frm) if frm else None, "line": line})
 
     def cur(self):
         return self.stack[-1]
@@ -857,7 +913,8 @@ class Discovery:
             self.unreadable.append({"file": str(path), "line": 0, "raw": "", "reason": "cannot read file: " + str(e.strerror)})
             return
         clean = blank_comments(text)
-        self.stack.append({"path": str(path), "text": text, "nl": [m.start() for m in re.finditer("\n", text)], "pos": 0})
+        self.stack.append({"path": str(path), "text": text, "nl": [m.start() for m in re.finditer("\n", text)], "pos": 0,
+                           "lines": text.split("\n"), "docs": {}})
         try:
             self.last_return = None
             ret = self.scan(clean, 0, len(clean), {}, False, None)
@@ -874,7 +931,9 @@ class Discovery:
         says the bind is for (the Keybinds window shows its first sentence). Only `--` lines count; a blank
         line, code or a block comment ends it. Commented-out code inside the block is skipped, and a block
         that reaches the top of the file is the file's header, not the bind's: "" then."""
-        lines = self.cur()["text"].split("\n")
+        lines, docs = self.cur()["lines"], self.cur()["docs"]
+        if line in docs:
+            return docs[line]
         out = []
         i = line - 2
         while 0 <= i < len(lines):
@@ -883,16 +942,17 @@ class Discovery:
                 break
             body = s.lstrip("-").strip()
             if not re.match(r"(hl\.|local\s|require\b|return\b|[A-Za-z_][\w.]*\s*=[^=])", body):
-                out.insert(0, body)
+                out.append(body)
             i -= 1
-        if i < 0:
-            return ""
-        return " ".join(x for x in out if x)
+        docs[line] = "" if i < 0 else " ".join(x for x in out[::-1] if x)
+        return docs[line]
 
     def bad(self, start, end, reason):
-        self.unreadable.append({"file": self.cur()["path"], "line": self.line_of(start), "raw": self.raw_of(start, end), "reason": reason})
+        self.put(self.unreadable, {"file": self.cur()["path"], "line": self.line_of(start), "raw": self.raw_of(start, end), "reason": reason})
 
     def record_call(self, kind, node, start, end, env, in_loop):
+        if self.room <= 0:
+            return
         f, line, raw, args = self.cur()["path"], self.line_of(start), self.raw_of(start, end), node[2]
         try:
             if kind == "hl.bind":
@@ -909,9 +969,9 @@ class Discovery:
                 text = describe_action(act)
                 opts = self.ev.table_partial(args[2], env)[0] if len(args) > 2 else {}
                 mods, key = split_keys(keys)
-                self.binds.append({"file": f, "line": line, "mods": mods, "key": key, "action": text, "raw": raw,
-                                   "flags": [k for k, v in opts.items() if isinstance(k, str) and v is True],
-                                   "from_loop": in_loop, "doc": self.doc_above(line)})
+                self.put(self.binds, {"file": f, "line": line, "mods": mods, "key": key, "action": text, "raw": raw,
+                                      "flags": [k for k, v in opts.items() if isinstance(k, str) and v is True],
+                                      "from_loop": in_loop, "doc": self.doc_above(line)})
             elif kind == "hl.exec_cmd":
                 if not args:
                     raise Unresolved("exec_cmd without a command")
@@ -928,7 +988,7 @@ class Discovery:
                 rest = {k: v for k, v in opts.items() if k != "workspace"}
                 if rest:
                     rec["options"] = rest
-                self.execs.append(rec)
+                self.put(self.execs, rec)
             elif kind == "hl.window_rule":
                 if not args:
                     raise Unresolved("window rule without arguments")
@@ -936,9 +996,9 @@ class Discovery:
                 if "workspace" not in rule:
                     return  # only the rules that place a window on a workspace are reported
                 match = rule.get("match") if isinstance(rule.get("match"), dict) else {}
-                self.window_rules.append({"file": f, "line": line, "name": to_str(rule.get("name", "")),
-                                          "match": {k: to_str(v) for k, v in match.items() if isinstance(k, str)},
-                                          "workspace": to_str(rule["workspace"]), "raw": raw})
+                self.put(self.window_rules, {"file": f, "line": line, "name": to_str(rule.get("name", "")),
+                                             "match": {k: to_str(v) for k, v in match.items() if isinstance(k, str)},
+                                             "workspace": to_str(rule["workspace"]), "raw": raw})
             elif kind == "hl.workspace_rule":
                 if not args:
                     raise Unresolved("workspace rule without arguments")
@@ -949,7 +1009,7 @@ class Discovery:
                 rec = {"file": f, "line": line, "workspace": to_str(rule["workspace"]), "rules": rest, "raw": raw}
                 if bad:
                     rec["unresolved"] = bad
-                self.workspace_rules.append(rec)
+                self.put(self.workspace_rules, rec)
             else:
                 cfg, bad = {}, []
                 if args:
@@ -961,7 +1021,7 @@ class Discovery:
                 rec = {"file": f, "line": line, "raw": raw, "config": cfg}
                 if bad:
                     rec["unresolved"] = bad
-                self.monitors.append(rec)
+                self.put(self.monitors, rec)
         except Unresolved as e:
             self.bad(start, end, str(e))
 
@@ -1011,7 +1071,7 @@ class Discovery:
             if word == "for":
                 i = self.do_for(text, i, env, ctx)
             elif word == "function":
-                stop = find_block_end(text, i)
+                stop = block_ends(text).get(i, -1)
                 if stop < 0:
                     return ret
                 # the start-up callback runs once, with nothing passed in: its calls count like the file's own (an autostart
@@ -1099,7 +1159,7 @@ class Discovery:
 
     def do_for(self, text, i, env, ctx):
         """text[i] is just after `for`. Returns the index after the loop's `end`."""
-        end = find_block_end(text, i, 1)
+        end = block_ends(text).get(i, -1)
         if end < 0:
             return i
         header = re.compile(r"\s*([A-Za-z_]\w*)\s*=(?!=)").match(text, i)
@@ -1134,7 +1194,7 @@ class Discovery:
                     v += st_v
                     if len(values) > MAX_LOOP:
                         raise Unresolved("loop runs more than %d times" % MAX_LOOP)
-                cost = len(values) * (end - body_start + 10)
+                cost = len(values) * (end - body_start + len(env) + 10)
                 if cost > self.loop_work:
                     self.loop_work = 0
                     raise Unresolved("the loops are too big to expand")
@@ -1216,13 +1276,15 @@ def strip_conf_comment(line):
     return (s[:k] if k >= 0 else s).replace("\0", "#")
 
 
-def expand_vars(s, variables):
-    """s with every $name replaced, the longest names first; Unresolved when it grows past MAX_STRING (variables that
-    name each other double in size at every step)."""
+def expand_vars(s, variables, limit=MAX_STRING):
+    """s with every $name replaced, the longest names first; Unresolved when it is or grows longer than limit (variables
+    that name each other double in size at every step)."""
+    if len(s) > limit:
+        raise Unresolved("this line is too long")
     for name in sorted(variables, key=len, reverse=True):
         count = s.count("$" + name)
         if count:
-            if len(s) + count * len(variables[name]) > MAX_STRING:
+            if len(s) + count * len(variables[name]) > limit:
                 raise Unresolved("the variables in this line make it too long")
             s = s.replace("$" + name, variables[name])
     return s
@@ -1244,7 +1306,7 @@ def discover_conf(main, root):
         try:
             lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError as e:
-            d.unreadable.append({"file": key, "line": 0, "raw": "", "reason": "cannot read file: " + str(e.strerror)})
+            d.put(d.unreadable, {"file": key, "line": 0, "raw": "", "reason": "cannot read file: " + str(e.strerror)})
             return
         depth, submap = 0, ""
         for no, orig in enumerate(lines, 1):
@@ -1264,16 +1326,19 @@ def discover_conf(main, root):
             raw = re.sub(r"\s+", " ", orig.strip())
             try:
                 if k.startswith("$"):
-                    variables[k[1:]] = expand_vars(v, variables)
+                    v = expand_vars(v, variables)
+                    d.ev.spend(len(v))
+                    variables[k[1:]] = v
                     continue
                 if depth:
                     continue
                 v = expand_vars(v, variables)
+                d.ev.spend(len(v))
             except Unresolved as e:
-                d.unreadable.append({"file": key, "line": no, "raw": clip(raw), "reason": str(e)})
+                d.put(d.unreadable, {"file": key, "line": no, "raw": clip(raw), "reason": str(e)})
                 continue
             if k == "source" and nesting >= MAX_NESTING:
-                d.unreadable.append({"file": key, "line": no, "raw": raw, "reason": "files sourced too deeply"})
+                d.put(d.unreadable, {"file": key, "line": no, "raw": raw, "reason": "files sourced too deeply"})
             elif k == "source":
                 target = os.path.expanduser(v)
                 if not os.path.isabs(target):
@@ -1291,36 +1356,36 @@ def discover_conf(main, root):
                 cfg.update(zip(("mode", "position", "scale"), parts[1:4]))
                 if len(parts) > 4:
                     cfg["extra"] = parts[4:]
-                d.monitors.append({"file": key, "line": no, "raw": raw, "config": cfg})
+                d.put(d.monitors, {"file": key, "line": no, "raw": raw, "config": cfg})
             elif k == "workspace":
                 parts = [x.strip() for x in v.split(",")]
                 rules = {}
                 for p in parts[1:]:
                     rk, sep, rv = p.partition(":")
                     rules[rk.strip()] = {"true": True, "false": False}.get(rv.strip(), rv.strip()) if sep else True
-                d.workspace_rules.append({"file": key, "line": no, "workspace": parts[0], "rules": rules, "raw": raw})
+                d.put(d.workspace_rules, {"file": key, "line": no, "workspace": parts[0], "rules": rules, "raw": raw})
             elif re.fullmatch(r"bind[a-z]*", k):
                 letters = k[4:]
                 if any(ch not in CONF_FLAGS and ch != "d" for ch in letters):
-                    d.unreadable.append({"file": key, "line": no, "raw": raw, "reason": "unknown bind flag in " + k})
+                    d.put(d.unreadable, {"file": key, "line": no, "raw": raw, "reason": "unknown bind flag in " + k})
                     continue
                 size = 5 if "d" in letters else 4  # mods, key, [description,] dispatcher, argument
                 fields = [x.strip() for x in v.split(",", size - 1)]
                 if len(fields) < size - 1:
-                    d.unreadable.append({"file": key, "line": no, "raw": raw, "reason": "too few fields in bind"})
+                    d.put(d.unreadable, {"file": key, "line": no, "raw": raw, "reason": "too few fields in bind"})
                     continue
                 fields += [""] * (size - len(fields))
                 flags = [CONF_FLAGS[ch] for ch in letters if ch in CONF_FLAGS]
                 try:
                     action = conf_action(fields[size - 2], fields[size - 1], "m" in letters)
                 except Unresolved as e:
-                    d.unreadable.append({"file": key, "line": no, "raw": raw, "reason": str(e)})
+                    d.put(d.unreadable, {"file": key, "line": no, "raw": raw, "reason": str(e)})
                     continue
                 rec = {"file": key, "line": no, "mods": [x.upper() for x in re.split(r"[\s_+]+", fields[0]) if x],
                        "key": fields[1], "action": action, "raw": raw, "flags": flags, "from_loop": False}
                 if submap:
                     rec["submap"] = submap
-                d.binds.append(rec)
+                d.put(d.binds, rec)
 
     read(main)
     return d
@@ -1357,7 +1422,6 @@ def discover(root_arg=None):
 
 # ---- add-require --------------------------------------------------------------------------------
 
-LUA_REQUIRE_LINE = re.compile(r"^(?:local\s+[A-Za-z_][\w, ]*=\s*)?require\s*\(")
 CONF_SOURCE_LINE = re.compile(r"^\s*source\s*=")
 
 
@@ -1369,20 +1433,83 @@ def line_offsets(text):
     return out
 
 
+# what opens and closes a bracket or block, the two words the place of an added line depends on, and the line ends
+LUA_PLACES = re.compile(r"[(){}\[\]\n]|(?<![.:])\b(?:function|do|if|repeat|end|until|return|require)\b", re.ASCII)
+
+
+def top_code(text):
+    """lua_code of a whole file: a first line that begins with # ("#!") is no code either."""
+    if not text.startswith("#"):
+        return lua_code(text)
+    k = text.find("\n")
+    k = len(text) if k < 0 else k
+    return lua_code(" " * k + text[k:])
+
+
+def lua_between(code, at):
+    """Whether a new line at `at` of `code` stands between two statements: stands_alone for a call of no length."""
+    # "::" closes a label as ";" closes a statement
+    return bool(stands_alone(code.replace("::", " ;"), at, at)) and not re.match(r"\s*(do|then)\b", code[at:])
+
+
+def lua_insertion_point(text):
+    """Offset of a line between two statements of the file itself: after the last statement that loads something with
+    require, else before a `return`, else the end. -1 when no such line is certain."""
+    code = top_code(text)
+    # a "#" line stays the first one
+    first = text.find("\n") + 1 or len(text) if text.startswith("#") else 0
+    depth, required, returns, places = 0, -1, -1, [first]
+    for m in LUA_PLACES.finditer(code):
+        word = m.group()
+        if word in ("(", "{", "[", "function", "do", "if", "repeat"):
+            depth += 1
+        elif word in (")", "}", "]", "end", "until"):
+            depth -= 1
+            if depth < 0:
+                return -1
+        elif depth:
+            continue
+        elif word == "require":
+            required = m.end()
+        elif word == "return":
+            returns = m.start()
+            break
+        elif word == "\n":
+            places.append(m.end())
+    if returns < 0 and not depth:
+        places.append(len(code))
+    # the places between lines of the file itself; only the few that can be the answer are looked at more closely
+    if required >= 0:
+        near = (p for p in places if p >= required)
+    elif returns >= 0:
+        near = (p for p in places if not code[p:returns].strip())
+    else:
+        near = (p for p in places if p == len(code))
+    return next((p for p in near if lua_between(code, p)), -1)
+
+
+def first_statement(text):
+    """Offset of the line of the first statement, where a line goes above it (len(text) when there is none, -1 when a new
+    line could join it)."""
+    code = top_code(text)
+    first = len(code) - len(code.lstrip())
+    if first == len(code):
+        return len(text)
+    at = code.rfind("\n", 0, first) + 1
+    return at if lua_between(code, at) else -1
+
+
 def insertion_point(text, fmt):
-    """Offset to insert a new line at: after the last top-level require (Lua, a line that starts in column 0) or source line (.conf),
-    else the end of the text (a newline is added first when the text does not end with one)."""
-    probe = blank_comments(text) if fmt == "lua" else text
-    starts = line_offsets(text)
+    """Offset to insert a new line at, or -1: for Lua see lua_insertion_point; for .conf after the last source line, else
+    the end of the text."""
+    if fmt == "lua":
+        return lua_insertion_point(text)
     last = -1
-    for i, st in enumerate(starts):
-        en = starts[i + 1] if i + 1 < len(starts) else len(text)
-        ln = probe[st:en]
-        if (LUA_REQUIRE_LINE if fmt == "lua" else CONF_SOURCE_LINE).match(ln):
+    starts = line_offsets(text) + [len(text)]
+    for i, st in enumerate(starts[:-1]):
+        if CONF_SOURCE_LINE.match(text[st:starts[i + 1]]):
             last = i
-    if last >= 0:
-        return starts[last + 1] if last + 1 < len(starts) else len(text)
-    return len(text)
+    return starts[last + 1] if last >= 0 else len(text)
 
 
 def lua_closed(text):
@@ -1413,6 +1540,29 @@ def lua_closed(text):
         else:
             i += 1
     return True
+
+
+def line_end(text):
+    return "\r\n" if "\r\n" in text else "\n"
+
+
+def with_line(text, at, line):
+    end = line_end(text)
+    return text[:at] + ("" if at == 0 or text[:at].endswith("\n") else end) + line + end + text[at:]
+
+
+def lua_unclear(text):
+    """Why no line can be placed safely in this Lua text, or ""."""
+    if text.startswith("\ufeff"):
+        return "it starts with a byte order mark; save it as UTF-8 without one"
+    if re.search(r"\r(?!\n)", text):
+        return "it has line ends that not every program reads as one"
+    return "" if lua_closed(text) else "a string or comment is not closed"
+
+
+def read_user_text(real):
+    """The text of a file that is going to be changed, its line ends as they are."""
+    return real.read_bytes().decode("utf-8")
 
 
 def new_line_for(target, folder, main_dir, fmt):
@@ -1465,16 +1615,19 @@ def add_require(target_arg, root_arg=None):
     real = Path(os.path.realpath(main))
     try:
         raw = real.read_bytes()
-        text = real.read_text(encoding="utf-8")
+        text = raw.decode("utf-8")
     except (OSError, UnicodeDecodeError) as e:
         return fail("Can't read " + str(main) + " (" + str(getattr(e, "strerror", None) or e) + ").")
     if not os.access(real, os.W_OK) or not os.access(real.parent, os.W_OK | os.X_OK):
         return fail("Can't change " + str(main) + ": it is read-only for you.")
     # a main file whose strings or comments do not close cannot be edited safely: the place of a line would be a guess
-    if fmt == "lua" and not lua_closed(text):
-        return fail("Can't read " + str(main) + " well enough to change it safely (a string or comment is not closed).")
+    why = lua_unclear(text) if fmt == "lua" else ""
+    if why:
+        return fail("Can't read " + str(main) + " well enough to change it safely (" + why + ").")
     at = insertion_point(text, fmt)
-    new = text[:at] + ("" if at == 0 or text[:at].endswith("\n") else "\n") + line + "\n" + text[at:]
+    if at < 0:
+        return fail("Can't find a safe place for the line in " + str(main) + ", so it was left as it was. Add it yourself: " + line)
+    new = with_line(text, at, line)
     try:
         out["backup"] = str(userfile.backup(real))
         userfile.replace(real, new)
@@ -1516,17 +1669,6 @@ def keyreport_line():
 def keyreport_named(text):
     """Whether the Lua text names the key reporter outside comments (any line loading data/keyreport.lua)."""
     return KEYREPORT in blank_comments(text)
-
-
-def first_statement(text):
-    """Offset of the first line of Lua text that is not blank once comments are blanked (len(text) when none)."""
-    probe = blank_comments(text)
-    starts = line_offsets(text)
-    for i, st in enumerate(starts):
-        en = starts[i + 1] if i + 1 < len(starts) else len(text)
-        if probe[st:en].strip():
-            return st
-    return len(text)
 
 
 def keyreport_state(root_arg=None):
@@ -1571,15 +1713,19 @@ def add_keyreport(expect, root_arg=None):
     main = Path(st["main"])
     real = Path(os.path.realpath(main))
     raw = real.read_bytes()
-    text = real.read_text(encoding="utf-8")
+    text = raw.decode("utf-8")
     if not os.access(real, os.W_OK) or not os.access(real.parent, os.W_OK | os.X_OK):
         out["message"] = "Can't change " + str(main) + ": it is read-only for you."
         return out, 1
-    if not lua_closed(text):
-        out["message"] = "Can't read " + str(main) + " well enough to change it safely (a string or comment is not closed)."
+    why = lua_unclear(text)
+    if why:
+        out["message"] = "Can't read " + str(main) + " well enough to change it safely (" + why + ")."
         return out, 1
     at = first_statement(text)
-    new = text[:at] + ("" if at == 0 or text[:at].endswith("\n") else "\n") + st["line"] + "\n" + text[at:]
+    if at < 0:
+        out["message"] = "Can't find a safe place for the line in " + str(main) + ", so it was left as it was. Add it yourself: " + st["line"]
+        return out, 1
+    new = with_line(text, at, st["line"])
     try:
         out["backup"] = str(userfile.backup(real))
         userfile.replace(real, new)
@@ -1633,7 +1779,7 @@ def write_binds(path_arg, expect, text):
         return out, 1
     path, real, exists = t
     try:
-        old = real.read_text(encoding="utf-8") if exists else ""
+        old = read_user_text(real) if exists else ""
     except (OSError, UnicodeDecodeError) as e:
         out["message"] = "Can't read " + str(path) + " (" + str(getattr(e, "strerror", None) or e) + ")."
         return out, 1
@@ -1653,7 +1799,7 @@ def save_binds(out, path, real, exists, old, text, expect):
     """The rules of write_binds and edit_binds for a file that holds `old` and gets `text`."""
     if old.strip() and not old.startswith(BINDS_MARK):
         out["foreign"] = True
-        final = text if text.startswith(BINDS_MARK) else BINDS_HEADER + text
+        final = text if text.startswith(BINDS_MARK) else BINDS_HEADER.replace("\n", line_end(text)) + text
         out["sha"] = hashlib.sha256(final.encode("utf-8")).hexdigest()
         if expect != out["sha"]:
             for line in difflib.ndiff(old.splitlines(), final.splitlines()):
@@ -1755,8 +1901,7 @@ def edit_binds(path_arg, expect, remove, add):
         return out, 1
     path, real, exists = t
     try:
-        # as bytes: reading as text would change the line ends of the whole file
-        old = real.read_bytes().decode("utf-8") if exists else ""
+        old = read_user_text(real) if exists else ""
     except (OSError, UnicodeDecodeError) as e:
         out["message"] = "Can't read " + str(path) + " (" + str(getattr(e, "strerror", None) or e) + ")."
         return out, 1
@@ -1784,8 +1929,9 @@ def edit_binds(path_arg, expect, remove, add):
     # from the end, so the places before it stay right
     for start, end, *_ in sorted(gone, reverse=True):
         text = text[:start] + text[end:]
-    text = (text.rstrip() + "\n" if text.strip() else BINDS_HEADER) + "".join(line + "\n" for line in add)
-    return save_binds(out, path, real, exists, old, text.rstrip() + "\n", expect)
+    end = line_end(old)
+    text = (text.rstrip() + end if text.strip() else BINDS_HEADER) + "".join(line + end for line in add)
+    return save_binds(out, path, real, exists, old, text.rstrip() + end, expect)
 
 
 def write_monitors(path_arg, expect, text):
@@ -1796,8 +1942,7 @@ def write_monitors(path_arg, expect, text):
         return out, 1
     path, real, exists = t
     try:
-        # as bytes: read_text would turn the line ends of the file into others
-        old = real.read_bytes().decode("utf-8") if exists else ""
+        old = read_user_text(real) if exists else ""
     except (OSError, UnicodeDecodeError) as e:
         out["message"] = "Can't read " + path.name + " (" + str(getattr(e, "strerror", None) or e) + ")."
         return out, 1
@@ -1952,7 +2097,7 @@ def set_programs(pairs, root_arg=None, dry=False):
     real = Path(os.path.realpath(path))
     try:
         raw = real.read_bytes()
-        text = real.read_text(encoding="utf-8")
+        text = raw.decode("utf-8")
     except (OSError, UnicodeDecodeError) as e:
         return fail("Can't read " + str(path) + " (" + str(getattr(e, "strerror", None) or e) + ").")
     if not lua_closed(text):
@@ -1969,18 +2114,18 @@ def set_programs(pairs, root_arg=None, dry=False):
         if old == new:
             continue
         hits = []
-        for n, raw in enumerate(lines):
-            m = re.match(r"^([ \t]*" + key + r"[ \t]*=[ \t]*)([\"'])", raw)
+        for n, line in enumerate(lines):
+            m = re.match(r"^([ \t]*" + key + r"[ \t]*=[ \t]*)([\"'])", line)
             if m:
-                lit = lua_string_at(raw, m.end(1))
-                hits.append((n, m, lit, raw))
+                lit = lua_string_at(line, m.end(1))
+                hits.append((n, m, lit, line))
         ok_hits = [h for h in hits if h[2] is not None and h[2][0] == old and re.match(r"^[ \t]*[,;]?[ \t]*(--.*)?$", h[3][h[2][1]:].rstrip("\r\n"))]
         if len(hits) != 1 or len(ok_hits) != 1:
             out["skipped"].append({"key": key, "why": "the entry is not a plain one-line string, so it is left alone"})
             continue
-        n, m, lit, raw = ok_hits[0]
-        body = raw.rstrip("\r\n")
-        ending = raw[len(body):]
+        n, m, lit, line = ok_hits[0]
+        body = line.rstrip("\r\n")
+        ending = line[len(body):]
         after = m.group(1) + lua_quote(new) + body[lit[1]:] + ending
         new_lines[n] = after
         out["changes"].append({"key": key, "old": old, "new": new, "line": n + 1, "before": body.strip(), "after": after.rstrip("\r\n").strip()})
@@ -2015,9 +2160,17 @@ def set_programs(pairs, root_arg=None, dry=False):
 
 IMPORT_MAX_BYTES = 256 * 1024
 IMPORT_MAX_COMMAND = 2000
+IMPORT_MAX_LINE = 8000      # a bind line of a .conf file, its $variables filled in
+IMPORT_MAX_TEXT = 2_000_000  # all bind lines of a .conf file together, their $variables filled in
+IMPORT_MAX_REASON = 300     # why a line is refused: the reason can quote it
 IMPORT_MODS = {"SUPER": "SUPER", "CTRL": "CTRL", "CONTROL": "CTRL", "ALT": "ALT", "SHIFT": "SHIFT"}
 IMPORT_FLAGS = ("locked", "repeating", "release", "mouse")  # the options an imported keybind may carry
-IMPORT_KEY = re.compile(r"[A-Za-z0-9_:]+")
+IMPORT_KEY = re.compile(r"[A-Za-z0-9_:]{1,64}")
+# These look like nothing at all, or like a space that does not end a word. A variation selector is left alone after a
+# symbol and in a keycap: many emoji are written with one.
+BLANK = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u2800\u3164\uffa0\ufff0-\ufff8"
+                   "\U0001d159\U000e0000-\U000e0fff]|(?<![\u00a9\u00ae\u203c\u2049\u2122\u2139\u2190-\u2bff\u3030\u303d\u3297\u3299"
+                   "\U0001f000-\U0001faff])(?!(?<=[0-9#*])\ufe0f\u20e3)[\ufe00-\ufe0f]")
 NO_MOD_OK = re.compile(r"(F\d+|Print|XF86\w+)", re.I)
 # the only actions an import writes, each in a fixed shape (name -> (arguments, allowed table keys)); anything else is refused. The line written
 # is built from the parsed values, never copied from the file.
@@ -2082,8 +2235,8 @@ def import_bind(keys, name, args, flags, line, raw):
         if any(ord(c) < 32 or ord(c) == 127 for c in run):
             return None, "the command has a line break or another control character in it"
         # direction overrides, zero width characters, line separators: the window would not show what runs
-        if any(unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") for c in run):
-            return None, "the command has an invisible or direction-changing character in it, so it may not run as it reads"
+        if any(unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") or (unicodedata.category(c) == "Zs" and c != " ") for c in run) or BLANK.search(run):
+            return None, "the command has an invisible, blank or direction-changing character in it, so it may not run as it reads"
         argtext = lua_quote(run)
         args = [run]
     elif shape == "none":
@@ -2153,7 +2306,7 @@ def parse_lua_binds(text, resolve):
 
     def err(pos, reason):
         n = line_of(pos)
-        errors.append({"line": n, "raw": clip(lines[n - 1] if n <= len(lines) else ""), "reason": reason})
+        errors.append({"line": n, "raw": clip(lines[n - 1] if n <= len(lines) else ""), "reason": clip(reason, IMPORT_MAX_REASON)})
 
     def skip_line(pos):
         k = clean.find("\n", pos)
@@ -2281,6 +2434,11 @@ def conf_import_action(disp, arg, mouse):
 def parse_conf_binds(text, resolve):
     binds, errors, ignored = [], [], 0
     variables = {}
+    room = IMPORT_MAX_TEXT
+
+    def err(line, raw, reason):
+        errors.append({"line": line, "raw": raw, "reason": clip(reason, IMPORT_MAX_REASON)})
+
     for no, orig in enumerate(text.split("\n"), 1):
         line = strip_conf_comment(orig).strip()
         if not line or "=" not in line:
@@ -2297,18 +2455,21 @@ def parse_conf_binds(text, resolve):
             continue
         raw = clip(orig)
         try:
-            v = expand_vars(v, variables)
+            v = expand_vars(v, variables, IMPORT_MAX_LINE)
+            room -= len(v)
+            if room < 0:
+                raise Unresolved("the variables make this file too big")
         except Unresolved as e:
-            errors.append({"line": no, "raw": raw, "reason": str(e)})
+            err(no, raw, str(e))
             continue
         letters = k[4:]
         if any(ch not in CONF_FLAGS and ch != "d" for ch in letters):
-            errors.append({"line": no, "raw": raw, "reason": "unknown option letters in %s" % k})
+            err(no, raw, "unknown option letters in %s" % k)
             continue
         size = 5 if "d" in letters else 4
         fields = [x.strip() for x in v.split(",", size - 1)]
         if len(fields) < size - 1:
-            errors.append({"line": no, "raw": raw, "reason": "the bind line has too few fields (MODS, KEY, dispatcher, argument)"})
+            err(no, raw, "the bind line has too few fields (MODS, KEY, dispatcher, argument)")
             continue
         fields += [""] * (size - len(fields))  # a dispatcher without an argument
         disp, arg = fields[size - 2], fields[size - 1]
@@ -2322,22 +2483,22 @@ def parse_conf_binds(text, resolve):
             else:
                 bad = "the bind option %s (%s) cannot be imported" % (ch, f)
         if bad:
-            errors.append({"line": no, "raw": raw, "reason": bad})
+            err(no, raw, bad)
             continue
         got = conf_import_action(disp, arg, "mouse" in flags)
         if got is None:
-            errors.append({"line": no, "raw": raw, "reason": "this keybind does something an import cannot add (%s). Imports take command keybinds and a few window and workspace actions" % disp})
+            err(no, raw, "this keybind does something an import cannot add (%s). Imports take command keybinds and a few window and workspace actions" % disp)
             continue
         name, vals = got
         if name == "exec_cmd":
             vals[0], why = resolve(vals[0])
             if why:
-                errors.append({"line": no, "raw": raw, "reason": why})
+                err(no, raw, why)
                 continue
         mods = [x for x in re.split(r"[\s_+]+", fields[0]) if x]
         b, why = import_bind(" + ".join(mods + [fields[1]]), name, vals, flags, no, raw)
         if why:
-            errors.append({"line": no, "raw": raw, "reason": why})
+            err(no, raw, why)
         else:
             binds.append(b)
     return binds, errors, ignored
@@ -2447,8 +2608,15 @@ def main():
         return code
     if args.cmd == "has-switch":
         return 0 if has_switch(args.key, args.event, args.root) else 1
+    if args.cmd in ("write-binds", "export-binds"):
+        try:
+            text = sys.stdin.buffer.read().decode("utf-8")
+        except UnicodeDecodeError:
+            json.dump({"ok": False, "changed": False, "path": args.path, "message": "The new text is not UTF-8; nothing was written."}, sys.stdout)
+            sys.stdout.write("\n")
+            return 1
     if args.cmd == "write-binds":
-        result, code = write_binds(args.path, args.confirmed, sys.stdin.read())
+        result, code = write_binds(args.path, args.confirmed, text)
         json.dump(result, sys.stdout, ensure_ascii=False)
         sys.stdout.write("\n")
         return code
@@ -2459,7 +2627,7 @@ def main():
         sys.stdout.write("\n")
         return code
     if args.cmd == "export-binds":
-        result, code = export_binds(args.path, args.replace, sys.stdin.read())
+        result, code = export_binds(args.path, args.replace, text)
         json.dump(result, sys.stdout, ensure_ascii=False)
         sys.stdout.write("\n")
         return code
@@ -2490,7 +2658,7 @@ def main():
         sys.stdout.write("\n")
         return 0 if result["ok"] else 1
     if args.cmd == "programs":
-        json.dump(programs(args.root), sys.stdout, ensure_ascii=False)
+        json.dump(programs(args.root), sys.stdout, ensure_ascii=False, default=str)
         sys.stdout.write("\n")
         return 0
     result = discover(args.root)
