@@ -31,7 +31,7 @@ ColumnLayout {
     readonly property var d: Displays.draft[mc.output] ?? Displays.configured(mc.output)
     readonly property var c: Displays.configured(mc.output)
     readonly property bool editable: Displays.editable(mc.output)
-    readonly property bool live: mc.editable && !Displays.pending && !Displays.writing // qmllint disable unqualified
+    readonly property bool live: mc.editable && !Displays.pending
     // "2560x1440@143.86" -> resolution and rate; a mode word ("preferred") has no rate
     readonly property string res: mc.d.mode.split("@")[0]
     readonly property string rate: mc.d.mode.includes("@") ? mc.d.mode.split("@")[1] : ""
@@ -88,8 +88,7 @@ ColumnLayout {
         id: card
         title: mc.title
         indexTitle: mc.output
-        // Apply writes the monitors file with hyprconf.py, and the monitor controls are a script too
-        requires: ["python3"]
+        requires: []
 
         headerItems: [
             InfoTip {
@@ -224,6 +223,7 @@ ColumnLayout {
             objectName: "rowBrightness"
             visible: mc.hasDdc && (!mc.usable || MonitorCtl.has(mc.out, 0x10))
             enabled: mc.usable
+            requires: ["python3"]
             label: "Brightness"
             info: "How bright this monitor is. It changes while you drag and the monitor keeps it."
             tags: "backlight luminance ddc monitor screen"
@@ -242,6 +242,7 @@ ColumnLayout {
             objectName: "rowContrast"
             visible: mc.hasDdc && (!mc.usable || MonitorCtl.has(mc.out, 0x12))
             enabled: mc.usable
+            requires: ["python3"]
             label: "Contrast"
             info: "The gap between the darkest and the brightest parts of the picture. The monitor's own default is usually best."
             tags: "ddc monitor screen"
@@ -310,7 +311,6 @@ ColumnLayout {
         SettingRow {
             objectName: "rowTransform"
             enabled: mc.live
-            requires: ["python3"]
             label: "Screen rotation"
             info: "Only for a monitor turned on its side or mounted upside down."
             tags: "transform portrait monitor screen"
@@ -332,7 +332,6 @@ ColumnLayout {
         SettingRow {
             objectName: "rowVrr"
             enabled: mc.live
-            requires: ["python3"]
             label: "Adaptive sync"
             info: "FreeSync / VRR: the screen follows a game's frame rate, so there is no tearing. <b>Fullscreen</b> is the safe choice; <b>Always</b> can make browsers and video flicker. Hyprland reports it " + (mc.modelData.vrrActive ? "<b>active</b> now." : "<b>inactive</b> now, expected with Fullscreen when no game is open.")
             tags: "vrr freesync gsync monitor screen"
@@ -354,7 +353,6 @@ ColumnLayout {
         SettingRow {
             objectName: "rowBitdepth"
             enabled: mc.live
-            requires: ["python3"]
             label: "10-bit colour"
             info: "Smoother gradients, but the monitor, the cable and the refresh rate all have to support it. If colours look wrong or the screen goes black, let the change revert."
             tags: "bitdepth hdr color monitor screen"
@@ -375,7 +373,6 @@ ColumnLayout {
             objectName: "rowHdr"
             // always there; greyed with the reason unless the EDID says the monitor can (a monitor that is already in HDR can still be switched off)
             enabled: mc.live && (Displays.hasHdr(mc.output) || Displays.hdrOn(mc.d))
-            requires: ["python3"]
             hint: Displays.hasHdr(mc.output) ? "" : Displays.hdrReason(mc.output)
             label: "HDR"
             info: "Turns on HDR for this monitor. Turn on the monitor's own HDR mode too if it has one. Normal windows can look dim at first: set them with SDR brightness below. On many monitors with basic HDR10 (no local dimming) the picture looks worse in HDR than without it; try it, and the countdown puts it back if you don't keep it."
@@ -396,7 +393,6 @@ ColumnLayout {
             objectName: "rowSdrBrightness"
             visible: Displays.hdrOn(mc.d)
             enabled: mc.live
-            requires: ["python3"]
             label: "SDR brightness"
             info: "How bright normal (non-HDR) windows look while HDR is on. To set it: put a white page next to a photo you know, then raise this until white looks as bright as it did with HDR off, without greys turning grainy. Around 1.2 to 1.5 suits most monitors."
             tags: "hdr sdr brightness white level monitor screen"
@@ -427,7 +423,6 @@ ColumnLayout {
             objectName: "rowSdrSaturation"
             visible: Displays.hdrOn(mc.d)
             enabled: mc.live
-            requires: ["python3"]
             label: "SDR saturation"
             info: "How strong normal colours look while HDR is on. Leave it at 1 unless colours look pale; then raise it a little while looking at a familiar photo."
             tags: "hdr sdr saturation colour color monitor screen"

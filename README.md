@@ -210,8 +210,8 @@ clamped to their ranges; several rows take a custom value.
 - **Power**: the current profile and screen brightness live; battery charge, state, time left, health and
   cycles; profile and lid action when plugged in and on battery (Lock, Sleep, Hibernate, Do nothing or a
   command); low battery warning and level; critical level and action.
-- **Display**: one card per monitor: resolution, refresh rate, scale, applied to `monitors.lua` with a dated backup
-  and a 15 s Keep or Revert countdown; brightness and contrast over DDC/CI with a setup guide when the bus is not reachable.
+- **Display**: one card per monitor: resolution, refresh rate, scale, applied to `monitors.lua` with a 15 s Keep
+  or Revert countdown; brightness and contrast over DDC/CI with a setup guide when the bus is not reachable.
   Advanced: input source, colour preset, rotation, adaptive sync, 10-bit colour, HDR with SDR brightness and
   saturation (when the EDID advertises it). With several monitors: the main monitor and what the others show
   (full bar without tray and bell, workspaces and clock, or nothing). Night light warmth and strength.
@@ -274,9 +274,8 @@ All in `scripts/`, standard-library Python unless noted.
   `--replace`, after a backup, and neither with `--background`).
 - `hyprconf.py`: reads your Hyprland Lua config as text (`discover`, `programs`, `parse-binds`), adds a
   `require` line with a backup (`add-require`), updates `programs.lua` (`set-programs`), writes the Keybinds tab's
-  file (`edit-binds`, and `write-binds` for the installer; a file it did not create only with the hash of the change
-  the user accepted), the Display tab's file (`write-monitors`, after a backup and only when it was not changed
-  meanwhile) and a keybind export (`export-binds`; an existing file only with `--replace`, after a backup).
+  file (`write-binds`; a file it did not create only with the hash of the change the user accepted) and a keybind
+  export (`export-binds`; an existing file only with `--replace`, after a backup).
 - `ddc.py`: DDC/CI over `/dev/i2c-*` without ddcutil (`list`, `get`, `set`, `caps`, `probe`).
 - `defaultapps.py`: default apps (`scan`, `apply`, `webmail`). `edid.py`: HDR capability from the EDID.
   `sysinfo.py`: the System tab's data. `filecheck.py`: file state for the Config tab. `gen_icons.py`: the
@@ -304,7 +303,7 @@ everything else works.
 
 | Program | What it enables |
 |---|---|
-| Python 3 (optional, but most of Sleepysettings needs it) | The scripts (standard library only): theming, the idle timers, the keybind lists and file checks, default apps, monitor settings. Settings are saved and the bar and lock run without it |
+| Python 3 (optional, but most of Sleepysettings needs it) | The scripts (standard library only): theming, the idle timers, the keybind lists and file checks, default apps, monitor HDR. Settings are saved and the bar and lock run without it |
 | matugen, ImageMagick (`magick`), awww or swww (optional) | Theming from the wallpaper, the wallpaper picker and Shuffle colours |
 | hypridle (optional) | Idle dim, lock and sleep timers |
 | PipeWire with WirePlumber (`wpctl`) (optional) | The audio pill and panels, and the microphone, camera and screen-share indicators |
@@ -321,7 +320,7 @@ everything else works.
 | xdg-utils (optional) | Default apps and opening links |
 | glib2 (`gsettings`), fontconfig (`fc-list`) (optional) | Icon theme, interface font and light or dark for GTK apps |
 | libnotify (`notify-send`) (optional) | Test notifications and battery warnings |
-| uwsm (optional) | Log out from the session menu |
+| uwsm (optional) | Log out from the session menu, and [autostart](#autostart) in systemd units of their own |
 | walker with its elephant service (optional) | The clipboard button (walker's clipboard mode; hidden without walker) |
 | khal (optional) | The calendar popup and the Calendar tool (hidden without it) |
 | pwvucontrol, hyprpicker (optional) | The Audio mixer tool, and the Colour picker tool once switched on |
@@ -381,6 +380,30 @@ Then open **Sleepysettings** (the gear in the control centre, or
 `qs -c sleepyshell ipc call sleepybar toggle settings`). Its Config tab checks every file the shell needs and
 offers to set things up. Anything that would change a Hyprland file is shown first and asked for, with a backup
 kept. Settings live in `sleepysettings.toml` beside the shell, ignored by git.
+
+### Autostart
+
+The installer's module starts the shell and the wallpaper daemon with Hyprland. In a session started by
+[UWSM](https://github.com/Vladimir-csp/uwsm) each gets a systemd unit of its own; in any other session they start
+directly.
+
+Do the same for the programs you start yourself when you use UWSM. A plain `hl.exec_cmd` runs a program inside
+Hyprland's own unit, which [UWSM](https://github.com/Vladimir-csp/uwsm#3-applications-and-slices) and
+[Hyprland's wiki](https://wiki.hypr.land/useful-utilities/uwsm/) advise against:
+
+1. A program with its own systemd user service (such as hypridle) is enabled there, and has no line in Hyprland's
+   config: `systemctl --user enable --now hypridle.service`.
+2. Any other program starts through `uwsm app --`:
+
+```lua
+hl.on("hyprland.start", function()
+    hl.exec_cmd("uwsm app -- easyeffects --service-mode")
+    hl.exec_cmd("uwsm app -- firefox", { workspace = "1 silent" })
+end)
+```
+
+The program keeps its process number, so its workspace rule still works, and the Apps tab lists it under its own name.
+A change takes effect at the next login; `systemctl --user list-units 'app-*'` then shows the units.
 
 ## Keybinds and scripting
 

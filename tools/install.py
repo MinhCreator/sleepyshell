@@ -29,6 +29,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -38,7 +39,6 @@ sys.dont_write_bytecode = True
 SHELL = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SHELL / "scripts"))
 import settingsfile  # noqa: E402
-import userfile  # noqa: E402
 import xdgdirs  # noqa: E402
 
 HOME = Path.home()
@@ -139,17 +139,20 @@ def plan(theming, screenshots=False):
 
     # what the config already starts, outside the installer's own module
     execs = [e for e in d.get("execs", []) if str(Path(e["file"]).resolve()) not in own]
+    without_launcher = hyprconf().without_launcher
+    commands = [(e, without_launcher(e.get("command", "").split())) for e in execs]
     def launched(*names):
-        return [e for e in execs if e.get("command", "").split()[:1] and os.path.basename(e["command"].split()[0]) in names]
-    shell_started = [e for e in execs if e.get("command", "").strip() in ("qs -c sleepyshell", "quickshell -c sleepyshell")]
+        return [e for e, words in commands if words and os.path.basename(words[0]) in names]
+    def is_shell(words):
+        return bool(words) and os.path.basename(words[0]) in ("qs", "quickshell") and words[1:] == ["-c", "sleepyshell"]
+    shell_started = [e for e, words in commands if is_shell(words)]
     conflicts = []
-    for e in execs:
-        words = e.get("command", "").split()
+    for e, words in commands:
         if not words:
             continue
         name = os.path.basename(words[0])
-        if name in ("qs", "quickshell") and e["command"].strip() not in ("qs -c sleepyshell", "quickshell -c sleepyshell"):
-            conflicts.append({"name": e["command"].strip(), "why": "another Quickshell config", "file": e["file"], "line": e["line"]})
+        if name in ("qs", "quickshell") and not is_shell(words):
+            conflicts.append({"name": " ".join(words), "why": "another Quickshell config", "file": e["file"], "line": e["line"]})
         elif name in CONFLICTS:
             conflicts.append({"name": name, "why": CONFLICTS[name], "file": e["file"], "line": e["line"]})
 
@@ -185,7 +188,8 @@ def plan(theming, screenshots=False):
     if kw_set:
         kw_hit = None
     # a new file gets the header the Keybinds tab writes, so the tab knows the file as its own
-    header = binds_header()
+    # BINDS_HEADER: the Keybinds tab writes the same lines into a new file
+    header = hyprconf().BINDS_HEADER
     binds = {"path": str(binds_path), "exists": binds_path.exists(), "require": binds_req,
              "text": header + (KEYS_WINDOW[2] + "\n" if not kw_hit and not kw_set else ""),
              "loaded": str(binds_path.resolve()) in loaded_elsewhere if binds_path.exists() else False,
@@ -221,13 +225,20 @@ def plan(theming, screenshots=False):
             "themeCache": str(Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "theme-last-source")}
 
 
-def binds_header():
-    """BINDS_HEADER of scripts/hyprconf.py (the Keybinds tab writes the same lines into a new file)."""
+def hyprconf():
+    """scripts/hyprconf.py as a module."""
     import importlib.util
     spec = importlib.util.spec_from_file_location("hyprconf", SHELL / "scripts" / "hyprconf.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return mod.BINDS_HEADER
+    return mod
+
+
+def autostart(command):
+    """The module's line for a program that starts with Hyprland. In a UWSM session a plain start runs inside Hyprland's
+    own systemd unit, which UWSM advises against, so `uwsm app` gives the program its own; any other session starts it
+    directly. The unit is read from the cgroup, because uwsm can be installed and not used."""
+    return f'hl.exec_cmd("grep -q /wayland-wm@ /proc/self/cgroup && exec uwsm app -- {command}; exec {command}")'
 
 
 def notes(plan_path):
@@ -263,9 +274,9 @@ def module_text(keys, start_shell, start_wallpaper, binds_require):
     if start_shell or start_wallpaper:
         out.append("hl.on(\"hyprland.start\", function()")
         if start_wallpaper:
-            out.append("    hl.exec_cmd(\"awww-daemon\") -- the wallpaper daemon; it brings back the last wallpaper")
+            out.append("    " + autostart("awww-daemon") + " -- the wallpaper daemon; it brings back the last wallpaper")
         if start_shell:
-            out.append("    hl.exec_cmd(\"qs -c sleepyshell\") -- the bar, notifications and the polkit prompt")
+            out.append("    " + autostart("qs -c sleepyshell") + " -- the bar, notifications and the polkit prompt")
         out += ["end)", ""]
     out += ["-- a lock screen that stopped while locked is taken over by a new one instead of leaving a red screen",
             "hl.config({ misc = { allow_session_lock_restore = true } })",
@@ -343,14 +354,12 @@ def backup_into(base, path):
     path = Path(path)
     dest = Path(base) / str(path.absolute()).lstrip("/")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    copy, n = dest, 1
-    while True:
-        try:
-            userfile.copy_new(path, copy)
-            return copy
-        except FileExistsError:
-            copy = dest.with_name(f"{dest.name}.{n}")
-            n += 1
+    base_name, n = dest.name, 1
+    while dest.exists():
+        dest = dest.with_name(f"{base_name}.{n}")
+        n += 1
+    shutil.copy2(path, dest)
+    return dest
 
 
 def write(path, was, backup_dir, text):
@@ -368,8 +377,20 @@ def write(path, was, backup_dir, text):
         backup = str(backup_into(backup_dir, real))
     real.parent.mkdir(parents=True, exist_ok=True)
     try:
-        userfile.replace(real, text)
+        mode = real.stat().st_mode & 0o777
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=real.parent, prefix="." + real.name + ".")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, real)
     except BaseException as e:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
         return {"ok": False, "path": str(path), "message": f"could not write {path}: {e}"}, 1
     return {"ok": True, "path": str(path), "backup": backup, "created": backup is None, "message": ""}, 0
 

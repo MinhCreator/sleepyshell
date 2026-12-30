@@ -31,6 +31,7 @@ Every outside program is a name in BIN, which APPEARANCE_GSETTINGS and APPEARANC
 elsewhere (at fakes, for a test); HOME can point at a test folder, APPEARANCE_ICON_DIRS (colon separated) replaces
 the three icon folders and APPEARANCE_CACHE the cache folder.
 """
+import datetime
 import hashlib
 import json
 import os
@@ -41,8 +42,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import theme  # noqa: E402  (theme.raw_settings)
-import userfile  # noqa: E402
+import theme  # noqa: E402  (theme.raw_settings, theme.write_atomic)
 import xdgdirs  # noqa: E402
 
 BIN = {
@@ -291,7 +291,7 @@ def write_overlay(base):
             return False
     except OSError:
         pass
-    userfile.write_atomic(idx, text)
+    theme.write_atomic(idx, text)
     return True
 
 
@@ -451,9 +451,10 @@ def cmd_folders_setup(a):
         theme.tomllib.loads(new)
     except ValueError as e:
         return out({"ok": False, "error": f"the result would not be valid TOML, nothing written: {e}"}, 1)
+    backup = path.with_name(path.name + ".bak-" + datetime.datetime.now().strftime("%Y-%m-%d-%H%M%S"))
     try:
-        backup = userfile.backup(path, "%Y-%m-%d-%H%M%S")
-        userfile.write_atomic(path, new)
+        shutil.copy2(path, backup)
+        theme.write_atomic(path, new)
     except OSError as e:
         return out({"ok": False, "error": f"cannot write the matugen config: {e}"}, 1)
     return out({"ok": True, "changed": True, "backup": str(backup)})

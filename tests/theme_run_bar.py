@@ -36,7 +36,7 @@ STEPS = [
     ("[--auto]", "12", ""),                     # a step while locked tries nothing
     ("[--auto]", "124", ""),                    # so this is still the same failure
     ("[/tmp/moving.webp]", "6", ""),            # the script said it itself
-    ("[/tmp/a.png]", "killed", "ended with an error"),
+    ("[/tmp/a.png]", "killed", "theme ended with an error"),
     ("[/tmp/a.png]", "5", "can't be read"),     # two started at once: one after the other
     ("[]", "11", "the wallpaper program"),
 ]
@@ -68,7 +68,8 @@ def main():
     if ran != [args for args, _, _ in STEPS]:
         failures.append(f"started: {ran}")
     want = [word for _, _, word in STEPS if word] + ["settings file has a mistake"]
-    if len(said) != len(want) or not all(word in line for word, line in zip(want, said)):
+    # each is sent by a program of its own, so two can arrive in the other order
+    if sorted(word for line in said for word in set(want) if word in line) != sorted(want) or len(said) != len(want):
         failures.append(f"wanted Notifications with {want}, got {said}")
     print("\n".join(failures) or "theme_run_bar: ok")
     if failures:

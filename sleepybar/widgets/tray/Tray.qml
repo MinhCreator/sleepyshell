@@ -39,7 +39,11 @@ RowLayout {
             readonly property var iconChecked: root.shownIcon(modelData.icon)
             readonly property string iconSrc: iconChecked ?? ""
             readonly property bool iconMissing: iconChecked === "" || trayImg.status === Image.Error
-            implicitWidth: 24
+            // the language badge sits on the icon's bottom right corner: the item is wider by what the badge adds, and
+            // the icon moves left by half of that, so the two are centred together
+            readonly property bool badged: isVoxtype && Settings.trayVoxtypeLang && VoxtypeLang.language !== ""
+            readonly property int badgeRoom: badged ? 8 : 0
+            implicitWidth: 24 + badgeRoom
             implicitHeight: Theme.buttonHeight
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
@@ -93,6 +97,7 @@ RowLayout {
                 id: trayImg
                 objectName: "trayIcon"
                 anchors.centerIn: parent
+                anchors.horizontalCenterOffset: -item.badgeRoom / 2
                 anchors.verticalCenterOffset: Theme.insetPad / 2
                 implicitSize: Theme.barIconSize
                 asynchronous: true
@@ -120,6 +125,10 @@ RowLayout {
                 source: tintFill
                 maskEnabled: true
                 maskSource: trayImg
+                // a mask is all or nothing by default, which fills the icon's soft edges and turns thin lines into a
+                // blob; this spread keeps the icon's own transparency
+                maskThresholdMin: 0.5
+                maskSpreadAtMin: 1.0
             }
             Rectangle {
                 id: tintFill
@@ -133,10 +142,12 @@ RowLayout {
             // the language, from Voxtype's config (VoxtypeLang): its tray item carries no overlay icon
             Rectangle {
                 objectName: "voxtypeBadge"
-                visible: item.isVoxtype && Settings.trayVoxtypeLang && VoxtypeLang.language !== ""
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                anchors.bottomMargin: Theme.insetPad / 2
+                visible: item.badged
+                // from the icon's middle outwards, so it covers one corner and the icon stays readable
+                anchors.left: trayImg.horizontalCenter
+                anchors.leftMargin: 2
+                anchors.top: trayImg.verticalCenter
+                anchors.topMargin: 1
                 // sized to the letters' ink, not the text line (which adds room for descenders the capitals never
                 // use): one pixel of fill between the letters and the outline
                 width: badgeInk.tightBoundingRect.width + 2 * (border.width + 1)
