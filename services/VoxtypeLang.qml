@@ -76,6 +76,7 @@ Singleton {
     }
 
     FileView {
+        id: configFile
         // an empty path opens nothing
         path: root.active ? root.path : ""
         watchChanges: true
@@ -98,6 +99,11 @@ Singleton {
     // switching the badge off forgets the old answer, so switching it on again never flashes a stale one
     onActiveChanged: if (!root.active)
         root.source = ""
-    onInTrayChanged: if (!root.inTray)
-        root.hasScript = false
+    // a config folder made after the bar started was never watched, so the file is read again when Voxtype shows up
+    onInTrayChanged: {
+        if (!root.inTray)
+            root.hasScript = false;
+        else if (root.active)
+            configFile.reload();
+    }
 }
