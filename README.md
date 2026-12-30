@@ -274,7 +274,7 @@ All in `scripts/`, standard-library Python unless noted.
   `--replace`, after a backup, and neither with `--background`).
 - `hyprconf.py`: reads your Hyprland Lua config as text (`discover`, `programs`, `parse-binds`), adds a
   `require` line with a backup (`add-require`), updates `programs.lua` (`set-programs`), writes the Keybinds tab's
-  file (`write-binds`; a file it did not create only with the hash of the change the user accepted) and a keybind
+  file (`edit-binds`, and `write-binds` for the installer; a file it did not create only with the hash of the change the user accepted) and a keybind
   export (`export-binds`; an existing file only with `--replace`, after a backup).
 - `ddc.py`: DDC/CI over `/dev/i2c-*` without ddcutil (`list`, `get`, `set`, `caps`, `probe`).
 - `defaultapps.py`: default apps (`scan`, `apply`, `webmail`). `edid.py`: HDR capability from the EDID.

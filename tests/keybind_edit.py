@@ -2,6 +2,8 @@
 """Removing a keybind on the Keybinds tab removes exactly that one, and a key that is taken is found, whichever way it is written.
 A keybind that is part of other code is refused, a file that ends in `return` gets nothing after it, and the written file is still Lua (checked when luac is there).
 An import removes only the keybinds that its preview named, and never a loop.
+Apply keeps a hand edit that the tab has not read yet. When that edit changed a keybind to remove, nothing is written and the tab says why.
+A file Sleepysettings did not create is changed only after the question, and a yes counts only for the change it showed.
 
 Runs tests/keybind_edit.qml headless in a throwaway copy of the services, with a small Hyprland config. Needs qs.
 

@@ -22,8 +22,11 @@
                                         that Sleepysettings may import (read-only, see below)
 
   hyprconf.py write-binds PATH [--confirmed SHA256]
-                                        {"ok", "changed", "foreign", "path", "backup", "removed", "added", "sha", "message"}: write
-                                        the keybinds file of the Keybinds tab from stdin (see below)
+                                        {"ok", "changed", "foreign", "path", "backup", "removed", "added", "sha", "text", "message"}:
+                                        write the keybinds file of the Keybinds tab from stdin (the installer, see below)
+  hyprconf.py edit-binds PATH [--confirmed SHA256]
+                                        the same answer, and "stale": take keybinds out of that file and add new ones, as the
+                                        JSON on stdin says (the Keybinds tab's Apply, see below)
 
   hyprconf.py keyreport-state [--root PATH]
                                         {"ok", "format", "main", "line", "sha", "loaded", "message"}: the line that makes Hyprland
@@ -69,13 +72,19 @@ or written, or a change that did not make FILE load (the main file is put back).
 <main>.bak-YYYYMMDD-HHMMSS; the write is atomic (a temporary file in the same folder, then a rename; a symlinked main file is written
 through to its target). Nothing else is touched.
 
-`write-binds PATH [--confirmed SHA256]` (Keybinds tab, Apply) writes the text it reads from stdin to the file of keybinds
+`write-binds PATH [--confirmed SHA256]` (the installer) writes the text it reads from stdin to the file of keybinds
 added in Sleepysettings, in place (Hyprland's watch on a file it loads needs a plain modification). A missing or empty file is
 written as it is; one that starts with the line "-- Keybinds added in Sleepysettings" (the file Sleepysettings made) after a dated
 backup. Any other file is the user's own: without --confirmed it writes nothing, prints foreign: true, the lines it would remove
 and add (the header that marks the file as managed included) and the hash of that change, and exits 3; Sleepysettings shows the
 lines and asks, and runs it again with the hash. A hash that is not the change's writes nothing. Then the file gets the header,
-a dated backup and the write; later writes see the header.
+a dated backup and the write; later writes see the header. `text` is what the file holds after a write.
+
+`edit-binds PATH [--confirmed SHA256]` (Keybinds tab, Apply) reads {"remove": [{"text", "nth", "of"}], "add": [line, ...]} from
+stdin, makes that edit in the file as it is now and writes it by the rules of write-binds. A keybind to remove is named by the
+text of its whole line(s) and which one it is of the `of` keybinds with that text; the lines to add go at the end. Everything else in the
+file stays, also a hand edit the window has not read. It writes nothing and exits 1 when there are more or fewer keybinds with
+that text (stale: true), when one to remove is part of other code, or when a line would come after the file's last `return`.
 
 `export-binds PATH [--replace]` (Keybinds tab, Export) writes the text it reads from stdin to PATH, an absolute path the user
 picked. A PATH that does not exist yet is created. One that exists is never replaced without --replace: the run writes nothing,
@@ -1576,7 +1585,7 @@ def add_keyreport(expect, root_arg=None):
 
 
 # the first line of the file of keybinds added in Sleepysettings, and the header a file gets when the user lets
-# Sleepysettings manage a file it did not create (Keybinds.qml writes the same two lines into a new file)
+# Sleepysettings manage a file it did not create
 BINDS_MARK = "-- Keybinds added in Sleepysettings"
 BINDS_HEADER = ('-- Keybinds added in Sleepysettings: managed by Sleepysettings (Keybinds tab), loaded by its require line\n'
                 "-- in hyprland.lua. The tab deletes the line of a removed bind and appends added ones; the rest is left alone.\n\n")
@@ -1652,7 +1661,7 @@ def user_target(path_arg, out):
 
 
 def write_binds(path_arg, expect, text):
-    """The Keybinds tab's Apply: the file of keybinds added in Sleepysettings, edited in place. A missing or empty file,
+    """The file of keybinds added in Sleepysettings, written in place. A missing or empty file,
     or one that starts with BINDS_MARK, is written (a non-empty one after a dated backup). Any other file is the user's:
     it is written only with expect, the hash of the exact text the window showed (header included); without it the
     run writes nothing, prints the lines it would remove and add, and exits 3."""
@@ -1667,6 +1676,11 @@ def write_binds(path_arg, expect, text):
     except (OSError, UnicodeDecodeError) as e:
         out["message"] = "Can't read " + str(path) + " (" + str(getattr(e, "strerror", None) or e) + ")."
         return out, 1
+    return save_binds(out, path, real, exists, old, text, expect)
+
+
+def save_binds(out, path, real, exists, old, text, expect):
+    """The rules of write_binds and edit_binds for a file that holds `old` and gets `text`."""
     if old.strip() and not old.startswith(BINDS_MARK):
         out["foreign"] = True
         final = text if text.startswith(BINDS_MARK) else BINDS_HEADER + text
@@ -1681,7 +1695,7 @@ def write_binds(path_arg, expect, text):
             return out, 3
         text = final
     if exists and text == old:
-        out.update(ok=True, message="Nothing to change in " + str(path) + ".")
+        out.update(ok=True, text=text, message="Nothing to change in " + str(path) + ".")
         return out, 0
     try:
         if not exists:
@@ -1696,8 +1710,117 @@ def write_binds(path_arg, expect, text):
         else:
             message += "It may be incomplete now." + (" The old text is in " + out["backup"] + "." if out["backup"] else "")
         return dict(out, message=message), 1
-    out.update(ok=True, changed=True, message="Saved to " + str(path) + ".")
+    out.update(ok=True, changed=True, text=text, message="Saved to " + str(path) + ".")
     return out, 0
+
+
+LUA_OPEN = re.compile(r"--|[\"']|\[=*\[")
+LUA_GOES_ON = re.compile(r"\b(and|or|not|return|in|if|while|until|elseif|local|function|goto)$", re.ASCII)
+LUA_BIND = re.compile(r"\bhl\.bind\s*\(", re.ASCII)
+
+
+def lua_code(text):
+    """The text with each comment as spaces and each string as "___": a place in it is the same place in the text. A line
+    end inside a comment or string is no line end here (blank_comments keeps those). The twin of scan() in services/Lua.js."""
+    out, at = [], 0
+    while m := LUA_OPEN.search(text, at):
+        start = m.start()
+        out.append(text[at:start])
+        if m.group() != "--":
+            at = skip_string(text, start)
+            out.append('"' + "_" * (at - start - 2) + '"' if at - start > 1 else "_")
+            continue
+        if long_bracket(text, start + 2):
+            at = skip_string(text, start + 2)
+        else:
+            at = text.find("\n", start)
+            at = len(text) if at < 0 else at
+        out.append(" " * (at - start))
+    return "".join(out) + text[at:]
+
+
+def stands_alone(code, start, end):
+    """Is the call at start..end of `code` (from lua_code) a statement of its own, so the text without it means the same?
+    Lua reads on over line ends: `local h =` before the call, or `:name()` or `(` after it, makes it part of something
+    else. When that is not clear the answer is no. The twin of standsAlone() in services/Lua.js."""
+    before, after = code[:start].rstrip()[-10:], code[end:].lstrip()[:4]
+    return (not before or re.search(r"[\w;)\]}\"]$", before, re.ASCII)) and not LUA_GOES_ON.search(before) \
+        and (not after or re.match(r"[;\w]", after, re.ASCII)) and not re.match(r"(and|or)\b", after)
+
+
+def ends_in_return(code):
+    """Does the file with this `code` (from lua_code) end in a `return` of its own? Lua takes no statement after it. A
+    `return` inside a function or another block does not count. The twin of endsInReturn() in services/Lua.js."""
+    depth = 0
+    for word in re.findall(r"\b(?:function|do|if|repeat|end|until|return)\b", code, re.ASCII):
+        if word != "return":
+            depth += -1 if word in ("end", "until") else 1
+        elif depth == 0:
+            return True
+    return False
+
+
+def bind_lines(text, code):
+    """[(start, end, line, alone)] of each hl.bind call in the text (`code`: its lua_code): the place and the text of the
+    whole line(s) it is on, and whether those hold nothing but the call, as a statement of its own."""
+    out, at = [], 0
+    while m := LUA_BIND.search(code, at):
+        depth, at = 1, m.end()
+        while at < len(code) and depth:
+            depth += {"(": 1, ")": -1}.get(code[at], 0)
+            at += 1
+        start = text.rfind("\n", 0, m.start()) + 1
+        end = text.find("\n", at)
+        end = len(text) if end < 0 else end
+        # a line that begins or ends inside a comment or string has no line end there in the code
+        whole = (start == 0 or code[start - 1] == "\n") and (end == len(text) or code[end] == "\n")
+        alone = whole and not depth and not (code[start:m.start()] + code[at:end]).strip("; \t\r\n") \
+            and stands_alone(code, m.start(), end)
+        out.append((start, min(end + 1, len(text)), text[start:end], alone))
+    return out
+
+
+def edit_binds(path_arg, expect, remove, add):
+    """The Keybinds tab's Apply: takes keybinds out of the file as it is now and adds lines at its end; the rest of the
+    file stays as it is. `remove`: [{text, nth, of}], the nth of `of` keybinds whose line is `text`."""
+    out = {"ok": False, "changed": False, "foreign": False, "path": path_arg, "backup": "", "removed": [], "added": [],
+           "sha": "", "message": ""}
+    t = user_target(path_arg, out)
+    if t is None:
+        return out, 1
+    path, real, exists = t
+    try:
+        # as bytes: reading as text would change the line ends of the whole file
+        old = real.read_bytes().decode("utf-8") if exists else ""
+    except (OSError, UnicodeDecodeError) as e:
+        out["message"] = "Can't read " + str(path) + " (" + str(getattr(e, "strerror", None) or e) + ")."
+        return out, 1
+    code = lua_code(old)
+    binds = bind_lines(old, code)
+    gone = []
+    for r in remove:
+        like = [b for b in binds if b[2] == r["text"]]
+        # with one more or one less, `nth` can be another one than the user chose
+        if len(like) != r["of"]:
+            out["stale"] = True
+            out["message"] = ("A keybind to remove was changed by hand in " + path.name + ", so nothing was written. "
+                              "Discard your changes and make them again.")
+            return out, 1
+        gone.append(like[r["nth"] - 1])
+    if not all(b[3] for b in gone):
+        out["message"] = ("A keybind to remove is part of other code in " + path.name + ", so it can't be removed here. "
+                          "Open the file and edit it by hand.")
+        return out, 1
+    if add and ends_in_return(code):
+        out["message"] = (path.name + " ends in a return, and Lua allows nothing after it, so a keybind can't be added here. "
+                          "Open the file and add it by hand above the return.")
+        return out, 1
+    text = old
+    # from the end, so the places before it stay right
+    for start, end, *_ in sorted(gone, reverse=True):
+        text = text[:start] + text[end:]
+    text = (text.rstrip() + "\n" if text.strip() else BINDS_HEADER) + "".join(line + "\n" for line in add)
+    return save_binds(out, path, real, exists, old, text.rstrip() + "\n", expect)
 
 
 def export_binds(path_arg, replace, text):
@@ -2313,11 +2436,20 @@ def main():
     wp = sub.add_parser("write-binds", help="write the keybinds file of the Keybinds tab from stdin (a file it did not create only with --confirmed SHA256)")
     wp.add_argument("path", help="the keybinds file (absolute)")
     wp.add_argument("--confirmed", default="", metavar="SHA256", help="the hash of the change the user saw and accepted")
+    eb = sub.add_parser("edit-binds", help="take keybinds out of the Keybinds tab's file and add new ones, as the JSON on stdin says")
+    eb.add_argument("path", help="the keybinds file (absolute)")
+    eb.add_argument("--confirmed", default="", metavar="SHA256", help="the hash of the change the user saw and accepted")
     args = ap.parse_args()
     if args.cmd == "has-switch":
         return 0 if has_switch(args.key, args.event, args.root) else 1
     if args.cmd == "write-binds":
         result, code = write_binds(args.path, args.confirmed, sys.stdin.read())
+        json.dump(result, sys.stdout, ensure_ascii=False)
+        sys.stdout.write("\n")
+        return code
+    if args.cmd == "edit-binds":
+        edit = json.load(sys.stdin)
+        result, code = edit_binds(args.path, args.confirmed, edit["remove"], edit["add"])
         json.dump(result, sys.stdout, ensure_ascii=False)
         sys.stdout.write("\n")
         return code
