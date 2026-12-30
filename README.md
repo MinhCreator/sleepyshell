@@ -249,7 +249,7 @@ clamped to their ranges; several rows take a custom value.
 
 - By default the colours come from your wallpaper through matugen and change with it: the picker, the Shuffle
   tools, the automatic wallpaper timer and `scripts/theme.py` all go through the same path. The bar recolours
-  live when `colors.json` changes.
+  live when `colors.json` changes. Colours in a `[palette]` section of `sleepysettings.toml` count before it.
 - Or a community theme, with the exact colours its authors publish, written into the same templates so every
   themed app follows it: Ayu, Catppuccin, Cyberdream, Dracula, Everforest, Gruvbox, Kanagawa, Moonfly, Night
   Owl, Nightfox, Nord, One, Oxocarbon, Poimandres, Rosé Pine, Solarized and Tokyo Night, 34 variants in all.

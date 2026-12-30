@@ -1085,6 +1085,7 @@ Singleton {
     // regenerates the whole file from the schema and the adapter, so the comments survive any edit; a value edited by hand is read back
     // (the file is watched); a key the schema does not know is kept at the end of its section. A value that is an object, or a list that
     // holds anything but plain values (customTools, toolOverrides), is written as a JSON text in a string.
+    // [palette] holds the theme's colours, not settings: Theme.qml draws with them (`palette`), and a save copies it from the file as it is (paletteText).
     // A file that does not parse is never overwritten (`broken`): the last good values stay in use (the defaults at start), the window
     // shows the banner with the failing line, and a copy of the text is kept beside the file (sleepysettings.toml.broken). A missing or empty
     // file is not damage: the defaults apply and the first Apply creates it.
@@ -1102,6 +1103,8 @@ Singleton {
     property string brokenLineText: ""
     // keys the file has that the schema does not know (kept when writing): [{ section, key, value, comments }]
     property var extras: []
+    // the keys of [palette] as they are in the file, not checked (Theme.qml does that); null without the section
+    property var palette: null
     // settings the shell dropped on purpose (the night-light schedule went, the tile is a toggle): an old file or a migrated
     // settings.json may still carry them; they are left out silently (not kept, not listed as unknown). settings.json.bak keeps them.
     readonly property var retiredKeys: ["nightSchedule", "nightOn", "nightOff", "nightFade", "nightLat", "nightLon"]
@@ -1220,6 +1223,7 @@ Singleton {
             root.clearBroken();
             root.reloaded();
             root.applyFound({}, []);
+            root.palette = null;
             return;
         }
         const r = Toml.parse(t);
@@ -1229,7 +1233,14 @@ Singleton {
         }
         const found = {};
         const extra = [];
+        let colours = null;
         for (const sec of r.sections) {
+            if (sec.name === "palette") {
+                colours = {};
+                for (const e of sec.entries)
+                    colours[e.key] = e.value;
+                continue;
+            }
             for (const e of sec.entries) {
                 if (schema[e.key] !== undefined || e.key === "pathBinds") {
                     // a key counts wherever it sits (moved to another section by hand); the first one wins
@@ -1243,6 +1254,7 @@ Singleton {
         root.clearBroken();
         root.reloaded();
         root.applyFound(found, extra);
+        root.palette = colours;
     }
 
     // the values are about to be the file's again
@@ -1358,11 +1370,38 @@ Singleton {
         return Toml.serialise(sections);
     }
 
+    // The [palette] section of the file's text, byte for byte, with the comment lines right above it; "" without one, and
+    // for one that does not parse (starting over from a damaged file). No value goes over several lines with a [ at the
+    // start of one (Toml.js refuses that), so such a line is always a header.
+    function paletteText(text) {
+        const lines = text.replace(/^\uFEFF/, "").split("\n");
+        const header = lines.findIndex(l => /^\s*\[\s*palette\s*\]/.test(l));
+        if (header < 0)
+            return "";
+        const above = i => {
+            while (i > 0 && /^\s*#/.test(lines[i - 1]))
+                i--;
+            return i;
+        };
+        const next = lines.findIndex((l, i) => i > header && /^\s*\[/.test(l));
+        // the comment right above the next section is that section's
+        let end = next < 0 ? lines.length : above(next);
+        while (lines[end - 1].trim() === "")
+            end--;
+        const own = lines.slice(above(header), end).join("\n") + "\n";
+        return Toml.parse(own).ok ? own : "";
+    }
+
     // write the file (atomically: FileView writes beside it and renames). A damaged file is never written.
     function writeFile() {
         if (root.broken)
             return;
         let text = root.render();
+        // from the disk, not from what was loaded: the theme may have written it since
+        disk.reload();
+        const palette = disk.loaded ? root.paletteText(disk.text()) : "";
+        if (palette !== "")
+            text += "\n" + palette;
         // FileView drops a write of the text it already holds, also one that failed, and then answers nothing: a blank
         // line more makes it a new text
         if (text === file.text())
@@ -1518,7 +1557,7 @@ Singleton {
     }
     // ---- END toml ----
 
-    // catchUp's own view of the file: read at once when asked, not watched
+    // the view of the file for catchUp and writeFile: read at once when asked, not watched
     FileView {
         id: disk
         path: root.path
