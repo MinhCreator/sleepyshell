@@ -1,6 +1,6 @@
 .pragma library
 
-// Why scripts/theme.py failed, in plain words: its exit codes (EXIT_* there), for the Theme tab.
+// Why scripts/theme.py failed, in plain words: its exit codes (EXIT_* there), for the Theme tab and the Bar (ThemeRun.qml).
 function text(code) {
     switch (code) {
     case 3:
