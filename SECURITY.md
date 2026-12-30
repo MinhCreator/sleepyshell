@@ -187,8 +187,9 @@ named under `hypridle.conf`.
   every other control character in Lua strings, one escaper for every Lua writer and Hyprland dispatch; numbers
   through `toFixed`, clamped).
 - The main `hyprland.lua`, only through the Config tab's "Set up", after a question that shows the exact line.
-  `scripts/hyprconf.py add-require` adds one `require` or `source` line after the last existing one, keeps a
-  dated backup, writes atomically, is idempotent, refuses a file it cannot read, write or parse, and puts the
+  `scripts/hyprconf.py add-require` adds one `require` or `source` line after the last existing one (in Lua
+  between two statements and before the file's `return`), keeps a dated backup, writes atomically, is
+  idempotent, refuses a file it cannot read, write or parse or where no place for the line is certain, and puts the
   file back if the config does not load afterwards. For the keybind overlay, `hyprconf.py add-keyreport` adds the
   one line that loads `data/keyreport.lua` above the first statement (it must load before the binds), only when
   the line is the one the question showed (its hash), with the same backup, atomic write and checks; a
