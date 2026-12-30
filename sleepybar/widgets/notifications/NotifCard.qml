@@ -64,7 +64,7 @@ Item {
             // one scrolled out above the view (the list moved during the clear) goes at once, as the
             // dropdown drops those at the start: swiped there it slid out unseen
             if (root.y + root.height <= v.contentY + 4) {
-                n.dismiss();
+                Notifs.dismissSwiped(n); // qmllint disable unqualified
                 return;
             }
             swipe.start();
@@ -89,7 +89,7 @@ Item {
             }
         }
         ScriptAction {
-            script: root.notif?.dismiss()
+            script: Notifs.dismissSwiped(root.notif) // qmllint disable unqualified
         }
     }
 
@@ -161,7 +161,7 @@ Item {
         interval: 900
         onTriggered: {
             if (!root.notif?.resident)
-                root.notif?.dismiss();
+                Notifs.dismiss(root.notif); // qmllint disable unqualified
             root.activated();
         }
     }
@@ -224,13 +224,14 @@ Item {
 
                     BarButton {
                         id: closeButton
+                        objectName: "close"
                         glyph: 0xF0156
                         glued: false
                         hpad: 4
                         implicitHeight: 22
                         fg: Theme.fgMuted
                         hoverFg: Theme.fg
-                        onClicked: Notifs.dismiss(root.notif)
+                        onClicked: Notifs.dismiss(root.notif) // qmllint disable unqualified
                     }
                 }
 
@@ -270,8 +271,9 @@ Item {
                     }
 
                     Text {
+                        objectName: "sender"
                         Layout.fillWidth: true
-                        text: [Notifs.appLabel(root.notif), Notifs.ago(root.notif)].filter(t => t !== "").join("  ·  ")
+                        text: [Notifs.countLabel(root.notif), Notifs.ago(root.notif)].filter(t => t !== "").join("  ·  ")
                         textFormat: Text.PlainText
                         font.family: Theme.font
                         font.pixelSize: Theme.fontSize + 1
@@ -355,7 +357,7 @@ Item {
                                 else
                                     Notifs.revealFile(root.shotPath);
                                 if (!root.notif?.resident)
-                                    root.notif?.dismiss();
+                                    Notifs.dismiss(root.notif); // qmllint disable unqualified
                             }
                         }
                     }

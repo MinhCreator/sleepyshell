@@ -8,6 +8,7 @@ import "Lua.js" as Lua
 import "LocalImage.js" as LocalImage
 import "NotifText.js" as NotifText
 import "NotifCap.js" as NotifCap
+import "NotifGroups.js" as NotifGroups
 import qs.services
 
 // The bar is the notification daemon; it replaced swaync. Notifications arrive here, stay in `list` until dismissed, and new ones pop
@@ -15,6 +16,8 @@ import qs.services
 // Notifications carry no timestamp of their own, so the receive time is kept in a map by id.
 // Do not disturb is a stored setting (Settings.dnd). Urgent ones (isUrgent) still pop up under it.
 // Opening the bell's list sends the normal toasts into it (listOpen); one updated by its app (replaces_id) pops up again.
+// Repeats (NotifGroups.js) show as one with a count. All of them stay tracked; the card shows and acts on the newest,
+// and dismissing it dismisses them all. One with buttons is never grouped.
 Singleton {
     id: root
 
@@ -79,10 +82,71 @@ Singleton {
     readonly property var urgentStyle: lookParts(Settings.urgentLook)
     readonly property var list: server.trackedNotifications.values.slice().reverse()
     readonly property int count: server.trackedNotifications.values.length
+    // Built once for each notification and kept: built on every comparison, a flood took the square of its size.
+    readonly property var keyCache: ({ byId: {} })
+    // up on every change to a notification that is part of a key, so the bindings read it again
+    property int keyRevision: 0
+    // One with buttons is a group of its own: each is a question waiting for its answer (two requests to approve
+    // something), and a card that stands for two would answer one and dismiss the other.
+    function groupKey(n) {
+        root.keyRevision; // qmllint disable confusing-expression-statement
+        const urgent = root.isUrgent(n);
+        const kept = root.keyCache.byId[n.id];
+        if (kept !== undefined && kept.urgent === urgent)
+            return kept.key;
+        // the texts as a card would show them, so a key is no longer than they are
+        const key = root.buttonsOf(n).length > 0 ? "id " + n.id : NotifGroups.key(NotifText.name(n.desktopEntry),
+            NotifText.name(n.appName), NotifText.title(n.summary), NotifText.body(n.body), root.pictureOf(n), urgent);
+        root.keyCache.byId[n.id] = { key: key, urgent: urgent };
+        return key;
+    }
+    // what it shows, as sent: a file, an icon name, or a picture held in memory, whose address is each
+    // notification's own, so two with picture data are never taken for the same
+    function pictureOf(n) {
+        return JSON.stringify([String(n.image ?? "").slice(0, 4096), String(n.appIcon ?? "").slice(0, 4096)]);
+    }
+    // every group by its key, newest first: read by each card for its count
+    readonly property var groups: {
+        const out = new Map();
+        for (const n of root.list) {
+            const k = root.groupKey(n);
+            if (out.has(k))
+                out.get(k).push(n);
+            else
+                out.set(k, [n]);
+        }
+        // only what is still listed keeps its key: one that is closing was asked for again on its way out
+        const kept = {};
+        for (const n of root.list)
+            kept[n.id] = root.keyCache.byId[n.id];
+        root.keyCache.byId = kept;
+        return out;
+    }
+    // the list as it is shown: the newest of each group
+    readonly property var groupedList: Array.from(groups.values(), g => g[0])
+    function sameGroup(a, b) {
+        return !!a && !!b && root.groupKey(a) === root.groupKey(b);
+    }
+    // n and its repeats, newest first
+    function membersOf(n) {
+        if (!n)
+            return [];
+        return root.groups.get(root.groupKey(n)) ?? [n];
+    }
+    function newestOf(n) {
+        return n ? root.membersOf(n)[0] : null;
+    }
+    function countOf(n) {
+        return root.membersOf(n).length;
+    }
     // stored in Settings
     readonly property bool dnd: Settings.dnd
-    // notifications currently shown as toasts, newest first
+    // notifications currently shown as toasts, newest first, one for each group of repeats. A repeat does not
+    // replace the one here (the toast would slide in again): its toast shows the newest of its group.
     property var popups: []
+    // by id: the toasts whose time a repeat has started again. Only the first does: a program that repeats
+    // without end would else hold its toast up for ever.
+    readonly property var restarted: ({})
     property var times: ({})
     // bumped every 30 s so ago() labels refresh
     property int tick: 0
@@ -171,8 +235,19 @@ Singleton {
     // urgent ones pop up under both. Returns whether n is urgent.
     function pop(n) {
         const urgent = root.isUrgent(n);
-        if ((!root.dnd && !root.listOpen) || urgent)
-            root.popups = [n, ...root.popups.filter(p => p !== n)];
+        if ((root.dnd || root.listOpen) && !urgent)
+            return urgent;
+        const others = root.popups.filter(p => p !== n);
+        const shown = others.find(p => root.sameGroup(p, n));
+        if (!shown) {
+            root.popups = [n, ...others];
+            return urgent;
+        }
+        root.popups = others;
+        if (!root.restarted[shown.id]) {
+            root.restarted[shown.id] = true;
+            root.replaced(shown);
+        }
         return urgent;
     }
 
@@ -207,9 +282,12 @@ Singleton {
         };
         for (const s of [n.summaryChanged, n.bodyChanged, n.imageChanged, n.appIconChanged, n.hintsChanged, n.actionsChanged, n.urgencyChanged])
             s.connect(f);
-        // what was counted of its texts is no longer true. A new label on an old button is told by the button only
+        // what was counted of its texts, and its group, are no longer true. A new label on an old button is told
+        // by the button only
         const stale = () => {
             delete root.weights[n.id];
+            delete root.keyCache.byId[n.id];
+            root.keyRevision++;
         };
         const watchLabels = () => {
             for (const a of n.actions) {
@@ -217,7 +295,7 @@ Singleton {
                 a.textChanged.connect(stale);
             }
         };
-        for (const s of [n.summaryChanged, n.bodyChanged, n.imageChanged, n.appIconChanged, n.hintsChanged, n.actionsChanged, n.appNameChanged])
+        for (const s of [n.summaryChanged, n.bodyChanged, n.imageChanged, n.appIconChanged, n.hintsChanged, n.actionsChanged, n.appNameChanged, n.desktopEntryChanged])
             s.connect(stale);
         n.actionsChanged.connect(watchLabels);
         watchLabels();
@@ -285,7 +363,17 @@ Singleton {
         delete root.rung[n.id];
         delete root.weights[n.id];
         root.dropCaller(n.id);
-        root.popups = root.popups.filter(p => p !== n);
+        // a toast whose own notification goes while repeats remain (history cap, its app) passes to the next
+        if (root.popups.includes(n)) {
+            const next = root.membersOf(n).find(o => o !== n);
+            if (next && !root.popups.includes(next)) {
+                root.restarted[next.id] = root.restarted[n.id];
+                root.popups = root.popups.map(p => p === n ? next : p);
+            } else {
+                root.popups = root.popups.filter(p => p !== n);
+            }
+        }
+        delete root.restarted[n.id];
         // the last card of a Clear all gone: the clear is over, though newer ones may still be listed
         if (root.clearing && root.clearSet.includes(n)) {
             root.clearSet = root.clearSet.filter(x => x !== n);
@@ -308,12 +396,35 @@ Singleton {
         const gone = clearing ? all.filter(n => clearSet.includes(n)) : all;
         clearing = false;
         clearSet = [];
+        // a group that goes whole loses its toast first, so it is not passed on from one to the next
+        popups = popups.filter(p => !membersOf(p).every(o => gone.includes(o)));
         for (const n of gone)
             n.dismiss();
     }
 
+    // a card's close button: every repeat with it
     function dismiss(n) {
-        n.dismiss();
+        const all = membersOf(n);
+        unpop(n);
+        for (const o of all)
+            o.dismiss();
+    }
+
+    // the Clear all's turn for a card: its repeats too, but none that arrived after the click
+    function dismissSwiped(n) {
+        for (const o of membersOf(n).filter(x => clearSet.includes(x)))
+            o.dismiss();
+    }
+
+    // After a click on n, which takes the newest: its repeats go too, unless n is resident (it stays after use,
+    // and so do they). Returns a function, to call once n has been used.
+    function repeatsGoWith(n) {
+        const others = n.resident ? [] : membersOf(n).filter(o => o !== n);
+        return () => {
+            popups = popups.filter(p => !others.includes(p));
+            for (const o of others)
+                o.dismiss();
+        };
     }
 
     // Click on a card leads to where it came from: the app's "default" action if it sent one (kitty's
@@ -330,6 +441,9 @@ Singleton {
             return;
         }
         const a = n.actions.find(x => x.identifier === "default");
+        const done = repeatsGoWith(n);
+        if (!n.resident)
+            unpop(n);
         // an app cannot raise its own window from the default action: Hyprland needs an activation token
         // the notification never carries (and focus_on_activate is off by default), so the click focused
         // nothing and the card just went; the window is focused here first, then the action still runs
@@ -342,6 +456,7 @@ Singleton {
         // a second close on one already closed by its action logs "Cannot close destroyed notification"
         if (!a && !n.resident)
             n.dismiss();
+        done();
     }
 
     // the most recently used window whose class is the notification's desktop entry or app name
@@ -435,8 +550,13 @@ Singleton {
         return [n.image, n.appIcon, hint].map(local).find(isImage) ?? "";
     }
 
+    // takes the toast of n's group off the screen; they all stay in the list
     function unpop(n) {
-        popups = popups.filter(p => p !== n);
+        if (!n)
+            return;
+        for (const p of popups.filter(p => p === n || sameGroup(p, n)))
+            delete restarted[p.id];
+        popups = popups.filter(p => p !== n && !sameGroup(p, n));
     }
 
     function togglePanel() {
@@ -448,6 +568,13 @@ Singleton {
     function appLabel(n) {
         const a = NotifText.name(n?.appName);
         return a.toLowerCase() === "notify-send" ? "" : a;
+    }
+
+    // the app name with the number of repeats next to it: "KeePassXC ×3". The name is cut so that it cannot push
+    // the count off the card
+    function countLabel(n) {
+        const c = root.countOf(n);
+        return [NotifText.line(root.appLabel(n), 40), c > 1 ? "×" + c : ""].filter(t => t !== "").join(" ");
     }
 
     // The title a card shows: the app that read the secret for a KeePassXC notification, else the summary.

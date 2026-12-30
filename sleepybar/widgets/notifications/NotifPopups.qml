@@ -124,7 +124,7 @@ PanelWindow {
             let waiting = Notifs.popups.filter(n => !root.admitted.includes(n));
             while (waiting.length > 0) {
                 const next = waiting[waiting.length - 1];
-                const age = Date.now() - (Notifs.times[next.id] ?? Date.now());
+                const age = Date.now() - (Notifs.times[Notifs.newestOf(next).id] ?? Date.now());
                 if (root.isUrgent(next) || age <= 10000) {
                     root.admitted = [next, ...root.admitted];
                     root.trim();
@@ -149,7 +149,9 @@ PanelWindow {
     function countPushedOut(gone) {
         if (visibleToasts === undefined) // while the window is being built its handlers already run
             return;
-        pushedOut = active && !dropdownOpen ? ToastSlots.pushedOut(pushedOut, gone, Notifs.list, visibleToasts) : [];
+        const out = active && !dropdownOpen ? ToastSlots.pushedOut(pushedOut, gone, Notifs.list, visibleToasts) : [];
+        // repeats count once, and not while their group has a toast again
+        pushedOut = out.filter((n, i) => !visibleToasts.some(k => Notifs.sameGroup(k, n)) && out.findIndex(o => Notifs.sameGroup(o, n)) === i);
     }
     onDropdownOpenChanged: countPushedOut([])
     onMaxShownChanged: trim()
@@ -274,17 +276,18 @@ PanelWindow {
 
             NotifCard {
                 id: card
+                // the toast's place in Notifs.popups; the card shows the newest of its repeats
                 required property var modelData
                 width: stack.width
                 // the toasts lean less again than the dropdown's cards
                 tiltMax: 2
-                notif: modelData
+                notif: Notifs.newestOf(modelData)
                 // the panels' fill, so the island opacity setting (barOpacity, Bar tab) covers the toasts too
                 color: Theme.popupBg
 
-                onHoveredChanged: root.hold(card.notif, hovered)
+                onHoveredChanged: root.hold(card.modelData, hovered)
 
-                onActivated: Notifs.unpop(card.notif)
+                onActivated: Notifs.unpop(card.modelData)
             }
         }
 
@@ -313,7 +316,7 @@ PanelWindow {
                 CompactToast {
                     required property var modelData
                     width: smallCol.width
-                    notif: modelData
+                    notif: Notifs.newestOf(modelData)
                     onHoveredChanged: hovered ? root.smallHover = modelData : root.leftSmall(modelData)
                     // one that goes away under the pointer never reports the hover ending (on a reload the window is gone first)
                     Component.onDestruction: if (hovered && root) Qt.callLater(root.leftSmall, modelData)
@@ -334,7 +337,7 @@ PanelWindow {
                         required property var modelData
                         pill: true
                         width: Math.floor((smallCol.width - (root.maxPills - 1) * pillRow.spacing) / root.maxPills)
-                        notif: modelData
+                        notif: Notifs.newestOf(modelData)
                         onHoveredChanged: hovered ? root.smallHover = modelData : root.leftSmall(modelData)
                         // one that goes away under the pointer never reports the hover ending (on a reload the window is gone first)
                         Component.onDestruction: if (hovered && root) Qt.callLater(root.leftSmall, modelData)

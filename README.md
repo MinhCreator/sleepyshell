@@ -135,6 +135,9 @@ Reorder and hide them in the Right island tab. Default order:
   you allowed to notify.
 - A card shows the icon, summary, app and age, the body as plain text, the app's action buttons and a close
   button. Clicking a card runs the app's default action, else focuses the app's window, then dismisses it.
+- Repeats (same program, same summary, body and picture) show as one with a count, in the toasts. Its close button
+  dismisses them all; a click uses the newest. A notification with buttons is never grouped. Only the first repeat
+  restarts a toast's time.
 - Images and icons load only from your own machine; a web address in a notification is never fetched.
 - Screenshot notifications (Hyprshot, or a file in a Screenshots folder) show a large preview; click copies the
   image, with buttons to open it or show it in its folder.
