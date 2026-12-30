@@ -73,9 +73,10 @@ Rectangle {
 
         Text {
             visible: !row.pill
-            text: Notifs.appLabel(row.notif)
+            text: Notifs.countLabel(row.notif)
             textFormat: Text.PlainText
-            elide: Text.ElideRight
+            // in the middle: the count at the end stays
+            elide: Text.ElideMiddle
             maximumLineCount: 1
             Layout.maximumWidth: 120
             font.family: Theme.font

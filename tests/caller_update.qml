@@ -11,6 +11,7 @@ ShellRoot {
         id: note
         property int id: 7
         property string appName: "KeePassXC"
+        property string desktopEntry: ""
         property string summary: "Secret Service"
         property string body: "Entry \"a\" from database \"b\" was used by /usr/bin/first-reader"
         property string image: ""
