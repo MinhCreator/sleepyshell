@@ -33,7 +33,8 @@ that already exists. The lock is $XDG_RUNTIME_DIR/sleepyshell-hypridle.lock, els
 folder, opened without following links; a lock that cannot be opened or is not the user's stops the run (exit 8).
 A settings file that exists but does not parse stops every run that would write or print the file (exit 9; a
 notification says why, except for --print): it would be written from the defaults. --find, --owned and --path
-still answer, as if the file named no path.
+still answer, as if the file named no path. Exit 10: the file is written, but hypridle did not restart (a
+notification says why).
 
 Which file: `pathHypridle` of sleepysettings.toml when it names one (the Config tab's Change location...); empty,
 or the old usual place ~/.config/hypr/hypridle.conf, means "the file hypridle reads". That is the -c / --config
@@ -92,6 +93,7 @@ EXIT_UNEXPECTED = 6
 EXIT_UNSAFE = 7
 EXIT_LOCK = 8
 EXIT_BROKEN = 9
+EXIT_RESTART = 10
 # the setting's default before it followed hypridle: a stored copy of it means "follow hypridle" too
 OLD_DEFAULT = "~/.config/hypr/hypridle.conf"
 PROC = Path(os.environ.get("SLEEPYSHELL_HYPRIDLE_PROC", "/proc"))
@@ -584,14 +586,14 @@ def main(argv):
                     print(f"{UNIT} did not start again", file=sys.stderr)
                     notify("Idle lock is off", f"{UNIT} did not start again, so the screen does not lock by itself or "
                            f"before sleep. See: systemctl --user status {UNIT}", "critical")
-                    return 1
+                    return EXIT_RESTART
                 write_note(lock, b"")
             except (subprocess.TimeoutExpired, NoAnswer):
                 print(f"wrote {target}, but systemd gave no answer: restart {UNIT} yourself" + (f"; the old file is {saved}" if saved else ""))
                 if due:
                     notify("Idle timers not switched", f"systemd gave no answer, so hypridle may still use the old timers. "
                            f"Run: systemctl --user restart {UNIT}")
-                return 1
+                return EXIT_RESTART
     if same:
         print(f"{target} is up to date")
         return 0

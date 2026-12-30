@@ -135,6 +135,8 @@ Singleton {
             return "Nothing was written: the lock that keeps two writes apart couldn't be used.";
         case 9:
             return "hypridle.conf wasn't " + (create ? "created" : "changed") + ": your settings file has a mistake. Fix the file, then " + (create ? "create it again." : "Apply again.");
+        case 10:
+            return "hypridle.conf is written, but hypridle didn't restart, so it may still use the old timers or not run. Restart it: systemctl --user restart hypridle.service";
         }
         return "Writing hypridle.conf failed (exit " + code + ").";
     }

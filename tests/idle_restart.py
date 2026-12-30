@@ -128,7 +128,7 @@ def main():
         reset()
         (unit / "broken").touch()
         done = idle("--background", "--ac")
-        check("a restart that fails is told", done.returncode != 0 and "hypridle" in said(), (done.returncode, said()))
+        check("a restart that fails is told", done.returncode == 10 and "hypridle" in said(), (done.returncode, said()))
 
         def lines():
             return (unit / "calls").read_text().splitlines()
@@ -141,7 +141,7 @@ def main():
         reset()
         (unit / "mute").touch()
         done = idle("--background", "--ac")
-        check("no answer from systemd is told", done.returncode != 0 and "hypridle" in said(), (done.returncode, said()))
+        check("no answer from systemd is told", done.returncode == 10 and "hypridle" in said(), (done.returncode, said()))
         (unit / "mute").unlink()
         idle("--background", "--ac")
         check("the restart is made up for when systemd answers again", calls("restart") == 1, lines())
@@ -172,7 +172,7 @@ def main():
         reset("failed")
         (unit / "lost").touch()
         done = idle("--background", "--battery")
-        check("(the restart did not reach systemd)", done.returncode == 1 and state() == "inactive", (done.returncode, state()))
+        check("(the restart did not reach systemd)", done.returncode == 10 and state() == "inactive", (done.returncode, state()))
         idle("--background", "--battery")
         check("a hypridle that failed is started when systemd answers again", state() == "active", lines())
 

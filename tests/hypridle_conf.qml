@@ -158,6 +158,7 @@ ShellRoot {
         t.refusedCreate(7, unsafe);
         t.refusedCreate(8, noLock);
         t.refusedCreate(9, "hypridle.conf wasn't created: your settings file has a mistake. Fix the file, then create it again.");
+        t.refusedCreate(10, "hypridle.conf is written, but hypridle didn't restart, so it may still use the old timers or not run. Restart it: systemctl --user restart hypridle.service");
         t.refusedCreate(1, "Writing hypridle.conf failed (exit 1).");
         t.steps.push(() => {
             t.plan(false, "", 0);
@@ -213,6 +214,7 @@ ShellRoot {
                 });
             });
         });
+        t.refusedApply(10, "hypridle.conf is written, but hypridle didn't restart, so it may still use the old timers or not run. Restart it: systemctl --user restart hypridle.service");
         t.refusedApply(3, "hypridle.conf wasn't changed: Sleepy Shell didn't write it. Apply again to be asked about replacing it.");
         t.refusedApply(4, "hypridle.conf isn't set up yet: Create it in Config.");
         t.refusedApply(7, unsafe);
