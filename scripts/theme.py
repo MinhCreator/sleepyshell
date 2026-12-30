@@ -14,8 +14,7 @@ With a community theme chosen (settings key themePreset, "family:variant"; "" is
 wallpaper only sets the wallpaper and renders the preset again; matugen is not run. `--palette` always
 means a new matugen palette (the Theme tab shows its Shuffle button only for Sleepytheme).
 
-Settings come from sleepysettings.toml beside this folder (read with tomllib; one [section] per settings tab, the Theme
-and Right island tabs matter here; settings.json is read instead until the shell has migrated it): wallpaper
+Settings come from sleepysettings.toml beside this folder (read by settingsfile.py): wallpaper
 folder, matugen scheme, dark/light mode, contrast, and whether the seed colour is pulled into cool
 hues. A missing file or key falls back to the defaults. Python only, standard library (so sleepyshell
 needs no fish); it runs magick,
@@ -47,7 +46,9 @@ import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import settingsfile  # noqa: E402
 import xdgdirs  # noqa: E402
+from settingsfile import SettingsBroken  # noqa: E402
 
 SETTINGS = Path(os.environ.get("THEME_SETTINGS") or Path(__file__).resolve().parent.parent / "sleepysettings.toml")
 PRESETS = Path(__file__).resolve().parent.parent / "themes"
@@ -66,38 +67,7 @@ MATUGEN_TIMEOUT = 300   # matugen runs the user's post hooks too
 # installed with Hyprland, so they are there without shipping any here
 FALLBACK = Path("/usr/share/hypr")
 # the shell's palette file while pathColors is empty (Theme.qml, colorsPath)
-COLORS_DEFAULT = "~/.local/state/quickshell/colors.json"
-
-
-class SettingsBroken(Exception):
-    """The settings file exists but does not parse: a run would use the defaults, so nothing is applied."""
-
-
-def read_settings():
-    """Every key of the settings file as one flat dict ({} when it is missing: the defaults apply; SettingsBroken when
-    it exists but does not parse or cannot be read: nothing is themed from the defaults then).
-    sleepysettings.toml has one [section] per settings tab, a key counts wherever it sits; a .json path (the shell's old file,
-    read while sleepysettings.toml does not exist yet) is plain JSON."""
-    paths = [SETTINGS]
-    if SETTINGS.suffix == ".toml" and not SETTINGS.exists():
-        paths.append(SETTINGS.with_name("settings.json"))   # the old file keeps its own name
-    for p in paths:
-        try:
-            if p.suffix == ".json":
-                d = json.loads(p.read_text())
-                return d if isinstance(d, dict) else {}
-            flat = {}
-            for k, v in tomllib.loads(p.read_text()).items():
-                if isinstance(v, dict):
-                    flat.update(v)
-                else:
-                    flat[k] = v
-            return flat
-        except FileNotFoundError:
-            continue
-        except (OSError, ValueError) as exc:
-            raise SettingsBroken(str(exc)) from None
-    return {}
+COLORS_DEFAULT = settingsfile.DEFAULTS["pathColors"]
 
 
 def broken_text(why):
@@ -109,23 +79,23 @@ def broken_text(why):
 
 
 def raw_settings():
-    """The settings as one flat dict: the one place that reads the settings file (appearance.py imports it)."""
-    return read_settings()
+    """The settings as one flat dict (appearance.py imports it)."""
+    return settingsfile.read(SETTINGS)
 
 
 def settings():
     d = raw_settings()
     return {
         # "" is Sleepytheme (matugen); "family:variant" is a community theme from ../themes
-        "preset": str(d.get("themePreset", "") or ""),
-        "order": d.get("wallpaperOrder", "random"),
-        "dir": Path(os.path.expanduser(d.get("wallpaperDir", "~/Pictures/Wallpapers"))),
-        "scheme": d.get("themeScheme", "scheme-vibrant"),
-        "mode": d.get("themeMode", "dark"),
-        "contrast": d.get("themeContrast", 0),
-        "cool": d.get("themeCoolHues", True),
-        "main": d.get("mainMonitor") or "",
-        "colors": shell_path(d.get("pathColors") or COLORS_DEFAULT),
+        "preset": d["themePreset"],
+        "order": d["wallpaperOrder"],
+        "dir": Path(os.path.expanduser(d["wallpaperDir"])),
+        "scheme": d["themeScheme"],
+        "mode": d["themeMode"],
+        "contrast": d["themeContrast"],
+        "cool": d["themeCoolHues"],
+        "main": d["mainMonitor"],
+        "colors": shell_path(d["pathColors"] or COLORS_DEFAULT),
     }
 
 

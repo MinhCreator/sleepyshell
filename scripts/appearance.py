@@ -42,7 +42,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import theme  # noqa: E402  (the one reader of the settings file: theme.raw_settings)
+import theme  # noqa: E402  (theme.raw_settings, theme.write_atomic)
 import xdgdirs  # noqa: E402
 
 BIN = {

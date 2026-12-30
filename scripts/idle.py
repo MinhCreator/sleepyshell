@@ -47,9 +47,7 @@ not through the clone's own path, so the file stays right when the clone moves a
                       without either the power source is read from /sys/class/power_supply
                       (a machine with a battery that no mains supply powers: battery; a desktop: plugged in)
 
-Settings (sleepysettings.toml beside this folder, read with tomllib: one [section] per settings tab, so the keys are
-collected from every section; settings.json beside it is read instead while the shell has not migrated it yet;
-defaults when the file or a key is missing): idleDim and
+Settings (sleepysettings.toml beside this folder, read by settingsfile.py): idleDim and
 idleDimMin (sleepyshell darkens the screens), idleLock and idleLockMin (the lock screen),
 idleSuspend and idleSuspendMin, lockBeforeSleep; the on-battery set is idleBatDim, idleBatDimMin,
 idleBatLock, idleBatLockMin, idleBatSuspend, idleBatSuspendMin (Idle tab, shorter by default).
@@ -73,11 +71,12 @@ import subprocess
 import sys
 import tempfile
 import time
-import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import settingsfile  # noqa: E402
 import xdgdirs  # noqa: E402
+from settingsfile import SettingsBroken  # noqa: E402
 
 # the lock command written into hypridle.conf names the shell folder through the config folder's link (xdgdirs.shell_dir)
 SHELL_DIR = xdgdirs.shell_dir(__file__)
@@ -98,47 +97,6 @@ OLD_DEFAULT = "~/.config/hypr/hypridle.conf"
 PROC = Path(os.environ.get("SLEEPYSHELL_HYPRIDLE_PROC", "/proc"))
 # the unit restarted after a write (tests point it at a stand-in unit)
 UNIT = os.environ.get("SLEEPYSHELL_HYPRIDLE_UNIT", "hypridle.service")
-
-DEFAULTS = {
-    "idleDim": True, "idleDimMin": 5,
-    "idleLock": True, "idleLockMin": 10,
-    "idleSuspend": False, "idleSuspendMin": 30,
-    "lockBeforeSleep": True,
-}
-# the on-battery twins of the idle steps, same defaults as Settings.qml's schema
-BATTERY_DEFAULTS = {
-    "idleBatDim": True, "idleBatDimMin": 2,
-    "idleBatLock": True, "idleBatLockMin": 5,
-    "idleBatSuspend": True, "idleBatSuspendMin": 15,
-}
-# the minutes' limits, the same as Settings.qml's schema (min, max): a hand-edited 0 or 0.5 never writes timeout = 0
-LIMITS = {
-    "idleDimMin": (1, 60), "idleLockMin": (1, 120), "idleSuspendMin": (5, 240),
-    "idleBatDimMin": (1, 60), "idleBatLockMin": (1, 120), "idleBatSuspendMin": (5, 240),
-}
-
-
-def value(d, k, default):
-    """d[k] in the kind its default has, as Settings.qml's coerce() and clamp() read it: a switch is a boolean or the
-    string "true"/"false", a number a number or a numeric string, clamped to LIMITS; anything else, or a missing key,
-    is the default."""
-    if k not in d:
-        return default
-    v = d[k]
-    if isinstance(default, bool):
-        if isinstance(v, bool):
-            return v
-        return v == "true" if v in ("true", "false") else default
-    if isinstance(v, str) and v.strip():
-        try:
-            v = float(v)
-        except ValueError:
-            return default
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v in (float("inf"), float("-inf")):
-        return default
-    lo, hi = LIMITS.get(k, (v, v))
-    return max(lo, min(hi, v))
-
 
 def on_battery():
     """True on a machine that has a system battery and no mains supply online."""
@@ -174,37 +132,6 @@ def on_battery():
     # a charger that shows up only as type "USB" (USB-C PD) is not Mains, so a battery that is
     # charging, full or held at its limit counts as plugged in too
     return has_battery and status not in ("Charging", "Full", "Not charging")
-
-
-class SettingsBroken(Exception):
-    """The settings file exists but does not parse: a run would use the defaults, so nothing is written."""
-
-
-def read_settings():
-    """Every key of the settings file as one flat dict ({} when it is missing, so the defaults apply; SettingsBroken
-    when it exists but does not parse or cannot be read: hypridle.conf is never written from the defaults then).
-    sleepysettings.toml has one [section] per settings tab; a key counts wherever it sits. A path ending in .json is read as JSON
-    (the shell's old file, which it renames to settings.json.bak after migrating it)."""
-    paths = [SETTINGS]
-    if SETTINGS.suffix == ".toml" and not SETTINGS.exists():
-        paths.append(SETTINGS.with_name("settings.json"))   # the old file keeps its own name
-    for p in paths:
-        try:
-            if p.suffix == ".json":
-                d = json.loads(p.read_text())
-                return d if isinstance(d, dict) else {}
-            flat = {}
-            for k, v in tomllib.loads(p.read_text()).items():
-                if isinstance(v, dict):
-                    flat.update(v)
-                else:
-                    flat[k] = v
-            return flat
-        except FileNotFoundError:
-            continue
-        except (OSError, ValueError) as exc:
-            raise SettingsBroken(str(exc)) from None
-    return {}
 
 
 def broken_line(why):
@@ -244,10 +171,10 @@ def setting():
     """The explicit file of `pathHypridle`, or None when the setting follows hypridle (also while the settings file
     does not parse: --find and --owned still answer, and every run that writes refuses before it gets here)."""
     try:
-        p = read_settings().get("pathHypridle")
+        p = settingsfile.read(SETTINGS)["pathHypridle"]
     except SettingsBroken:
         return None
-    if not isinstance(p, str) or not p.strip() or expand(p) == expand(OLD_DEFAULT):
+    if not p.strip() or expand(p) == expand(OLD_DEFAULT):
         return None
     return expand(p)
 
@@ -361,13 +288,11 @@ def conf_path():
 
 
 def settings(battery=False):
-    d = read_settings()
-    s = {k: value(d, k, v) for k, v in DEFAULTS.items()}
-    if battery:
-        # the battery set takes the place of the plugged-in one
-        for step in ("Dim", "Lock", "Suspend"):
-            s["idle" + step] = value(d, "idleBat" + step, BATTERY_DEFAULTS["idleBat" + step])
-            s["idle" + step + "Min"] = value(d, "idleBat" + step + "Min", BATTERY_DEFAULTS["idleBat" + step + "Min"])
+    d = settingsfile.read(SETTINGS)
+    s = {"lockBeforeSleep": d["lockBeforeSleep"]}
+    for step in ("Dim", "Lock", "Suspend"):
+        for end in ("", "Min"):
+            s["idle" + step + end] = d[("idleBat" if battery else "idle") + step + end]
     return s
 
 
