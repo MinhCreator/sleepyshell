@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""The rules for writing a file that belongs to the user (scripts/userfile.py), through each script that does it.
+
+A link stays a link, a link that leads nowhere is refused, a file mode never becomes wider, a dated copy never takes a
+name that exists, and a failed write leaves the old text. Runs the scripts' command lines on throwaway files with a
+HOME of their own. Needs python. Exits 0 when every case passes.
+
+    python3 tests/user_files.py
+"""
+import json
+import os
+import resource
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MARK = "-- Keybinds added in Sleepysettings"
+failures = []
+
+
+def check(what, ok, detail=""):
+    if not ok:
+        failures.append(f"{what}: {detail}" if detail != "" else what)
+
+
+def run(home, script, *args, stdin="", limit=None, umask=0o022, env=None):
+    """One run of a script; limit: the most bytes a file may get, as on a full disk."""
+    def before():
+        os.umask(umask)
+        if limit:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+    base = {"PATH": os.environ["PATH"], "HOME": str(home), "LANG": "C.UTF-8", "TZ": "UTC"}
+    return subprocess.run([sys.executable, "-I", "-B", str(ROOT / script), *args], input=stdin.encode(), env=base | (env or {}),
+                          cwd=home, capture_output=True, timeout=60, preexec_fn=before)
+
+
+def said(done):
+    return f"exit {done.returncode} {done.stdout.decode()[-300:]} {done.stderr.decode()[-400:]}"
+
+
+def made(path, text="old\n", mode=0o600):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode())
+    path.chmod(mode)
+    return path
+
+
+def mode(path):
+    return path.stat().st_mode & 0o777
+
+
+def planted(real, stamp="%Y%m%d-%H%M%S", name=None):
+    """A file at every dated copy name a run in the next minute would try first."""
+    now = time.time()
+    names = [Path(f"{name or real}.bak-{time.strftime(stamp, time.gmtime(now + s))}") for s in range(-1, 60)]
+    return [made(p, "planted\n") for p in names]
+
+
+def copies(real):
+    """(text, mode) of each dated copy that is not a planted one."""
+    return [(p.read_bytes().decode(), mode(p)) for p in real.parent.glob(real.name + ".bak-*") if p.read_bytes() != b"planted\n"]
+
+
+def keybinds(home):
+    """hyprconf.py: the Keybinds tab writes in place, its export atomically."""
+    old, new = MARK + "\n-- old\n", MARK + "\n-- new\n"
+    for command, extra in (("write-binds", ()), ("export-binds", ("--replace",))):
+        what = f"{command} through a link"
+        real = made(home / command / "dotfiles" / "binds.lua", old, 0o600)
+        link = home / command / "binds.lua"
+        link.symlink_to(real)
+        taken = planted(real)
+        done = run(home, "scripts/hyprconf.py", command, str(link), *extra, stdin=new)
+        check(what, done.returncode == 0 and link.is_symlink() and real.read_text() == new, said(done))
+        check(f"{what}: the mode", mode(real) == 0o600, oct(mode(real)))
+        check(f"{what}: the copy", copies(real) == [(old, 0o600)], copies(real))
+        check(f"{what}: a taken name", all(p.read_text() == "planted\n" for p in taken))
+
+        nowhere = home / command / "nowhere.lua"
+        nowhere.symlink_to(home / command / "gone" / "x.lua")
+        done = run(home, "scripts/hyprconf.py", command, str(nowhere), *extra, stdin=new)
+        check(f"{command} on a link that leads nowhere", done.returncode == 1 and nowhere.is_symlink()
+              and not (home / command / "gone").exists(), said(done))
+
+        fresh = home / command / "fresh.lua"
+        done = run(home, "scripts/hyprconf.py", command, str(fresh), stdin=new, umask=0o077)
+        check(f"{command}: a new file follows the umask", done.returncode == 0 and mode(fresh) == 0o600, said(done))
+
+    # the disk takes 300 bytes: the old bytes come back, its line ends too
+    old = MARK + "\r\n-- old\r\n"
+    real = made(home / "full" / "binds.lua", old, 0o640)
+    done = run(home, "scripts/hyprconf.py", "write-binds", str(real), stdin=MARK + "\n" + "-- x\n" * 200, limit=300)
+    check("write-binds on a full disk", done.returncode == 1 and "left as it was" in done.stdout.decode(), said(done))
+    check("write-binds on a full disk: the old bytes", real.read_bytes() == old.encode() and mode(real) == 0o640, real.read_bytes())
+
+
+def main():
+    tmp = Path(tempfile.mkdtemp(prefix="userfiles-"))
+    try:
+        for case in (keybinds,):
+            home = tmp / case.__name__
+            home.mkdir(mode=0o700)
+            case(home)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    for f in failures:
+        print("FAIL:", f)
+    print("user_files:", "failed" if failures else "ok")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
