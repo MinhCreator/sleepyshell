@@ -67,9 +67,7 @@ workspace =, monitor =, source =, $variables, `submap =` (a bind inside a submap
 
 `add-require FILE` is one of the commands that write (Sleepysettings asks first): when the
 config does not load FILE yet it adds the line that does, `require("modules.x")` for Lua (the module name is FILE's place under the config
-folder) or `source = path` for .conf. In Lua the line goes between two statements of the file itself: after the last one that
-loads something with require, else before its `return`, else at the end; a file where no such place is certain is refused. In
-.conf it goes after the last `source` line, else at the end. Prints one JSON object
+folder) or `source = path` for .conf, after the last such line of the main file, else at the end. Prints one JSON object
 {ok, changed, line, main, backup, message}; exit 0 when the config loads FILE afterwards (also when it already did, nothing written),
 1 when it was refused: no main file, FILE outside the config folder (a Lua module is named by its place there), a main file that cannot be read
 or written, or a change that did not make FILE load (the main file is put back). Before writing, the main file is copied to
@@ -1422,6 +1420,7 @@ def discover(root_arg=None):
 
 # ---- add-require --------------------------------------------------------------------------------
 
+LUA_REQUIRE_LINE = re.compile(r"^(?:local\s+[A-Za-z_][\w, ]*=\s*)?require\s*\(")
 CONF_SOURCE_LINE = re.compile(r"^\s*source\s*=")
 
 
@@ -1433,83 +1432,20 @@ def line_offsets(text):
     return out
 
 
-# what opens and closes a bracket or block, the two words the place of an added line depends on, and the line ends
-LUA_PLACES = re.compile(r"[(){}\[\]\n]|(?<![.:])\b(?:function|do|if|repeat|end|until|return|require)\b", re.ASCII)
-
-
-def top_code(text):
-    """lua_code of a whole file: a first line that begins with # ("#!") is no code either."""
-    if not text.startswith("#"):
-        return lua_code(text)
-    k = text.find("\n")
-    k = len(text) if k < 0 else k
-    return lua_code(" " * k + text[k:])
-
-
-def lua_between(code, at):
-    """Whether a new line at `at` of `code` stands between two statements: stands_alone for a call of no length."""
-    # "::" closes a label as ";" closes a statement
-    return bool(stands_alone(code.replace("::", " ;"), at, at)) and not re.match(r"\s*(do|then)\b", code[at:])
-
-
-def lua_insertion_point(text):
-    """Offset of a line between two statements of the file itself: after the last statement that loads something with
-    require, else before a `return`, else the end. -1 when no such line is certain."""
-    code = top_code(text)
-    # a "#" line stays the first one
-    first = text.find("\n") + 1 or len(text) if text.startswith("#") else 0
-    depth, required, returns, places = 0, -1, -1, [first]
-    for m in LUA_PLACES.finditer(code):
-        word = m.group()
-        if word in ("(", "{", "[", "function", "do", "if", "repeat"):
-            depth += 1
-        elif word in (")", "}", "]", "end", "until"):
-            depth -= 1
-            if depth < 0:
-                return -1
-        elif depth:
-            continue
-        elif word == "require":
-            required = m.end()
-        elif word == "return":
-            returns = m.start()
-            break
-        elif word == "\n":
-            places.append(m.end())
-    if returns < 0 and not depth:
-        places.append(len(code))
-    # the places between lines of the file itself; only the few that can be the answer are looked at more closely
-    if required >= 0:
-        near = (p for p in places if p >= required)
-    elif returns >= 0:
-        near = (p for p in places if not code[p:returns].strip())
-    else:
-        near = (p for p in places if p == len(code))
-    return next((p for p in near if lua_between(code, p)), -1)
-
-
-def first_statement(text):
-    """Offset of the line of the first statement, where a line goes above it (len(text) when there is none, -1 when a new
-    line could join it)."""
-    code = top_code(text)
-    first = len(code) - len(code.lstrip())
-    if first == len(code):
-        return len(text)
-    at = code.rfind("\n", 0, first) + 1
-    return at if lua_between(code, at) else -1
-
-
 def insertion_point(text, fmt):
-    """Offset to insert a new line at, or -1: for Lua see lua_insertion_point; for .conf after the last source line, else
-    the end of the text."""
-    if fmt == "lua":
-        return lua_insertion_point(text)
+    """Offset to insert a new line at: after the last top-level require (Lua, a line that starts in column 0) or source line (.conf),
+    else the end of the text (a newline is added first when the text does not end with one)."""
+    probe = blank_comments(text) if fmt == "lua" else text
+    starts = line_offsets(text)
     last = -1
-    starts = line_offsets(text) + [len(text)]
-    for i, st in enumerate(starts[:-1]):
-        if CONF_SOURCE_LINE.match(text[st:starts[i + 1]]):
+    for i, st in enumerate(starts):
+        en = starts[i + 1] if i + 1 < len(starts) else len(text)
+        ln = probe[st:en]
+        if (LUA_REQUIRE_LINE if fmt == "lua" else CONF_SOURCE_LINE).match(ln):
             last = i
-    return starts[last + 1] if last >= 0 else len(text)
+    if last >= 0:
+        return starts[last + 1] if last + 1 < len(starts) else len(text)
+    return len(text)
 
 
 def lua_closed(text):
@@ -1540,29 +1476,6 @@ def lua_closed(text):
         else:
             i += 1
     return True
-
-
-def line_end(text):
-    return "\r\n" if "\r\n" in text else "\n"
-
-
-def with_line(text, at, line):
-    end = line_end(text)
-    return text[:at] + ("" if at == 0 or text[:at].endswith("\n") else end) + line + end + text[at:]
-
-
-def lua_unclear(text):
-    """Why no line can be placed safely in this Lua text, or ""."""
-    if text.startswith("\ufeff"):
-        return "it starts with a byte order mark; save it as UTF-8 without one"
-    if re.search(r"\r(?!\n)", text):
-        return "it has line ends that not every program reads as one"
-    return "" if lua_closed(text) else "a string or comment is not closed"
-
-
-def read_user_text(real):
-    """The text of a file that is going to be changed, its line ends as they are."""
-    return real.read_bytes().decode("utf-8")
 
 
 def new_line_for(target, folder, main_dir, fmt):
@@ -1615,19 +1528,16 @@ def add_require(target_arg, root_arg=None):
     real = Path(os.path.realpath(main))
     try:
         raw = real.read_bytes()
-        text = raw.decode("utf-8")
+        text = real.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as e:
         return fail("Can't read " + str(main) + " (" + str(getattr(e, "strerror", None) or e) + ").")
     if not os.access(real, os.W_OK) or not os.access(real.parent, os.W_OK | os.X_OK):
         return fail("Can't change " + str(main) + ": it is read-only for you.")
     # a main file whose strings or comments do not close cannot be edited safely: the place of a line would be a guess
-    why = lua_unclear(text) if fmt == "lua" else ""
-    if why:
-        return fail("Can't read " + str(main) + " well enough to change it safely (" + why + ").")
+    if fmt == "lua" and not lua_closed(text):
+        return fail("Can't read " + str(main) + " well enough to change it safely (a string or comment is not closed).")
     at = insertion_point(text, fmt)
-    if at < 0:
-        return fail("Can't find a safe place for the line in " + str(main) + ", so it was left as it was. Add it yourself: " + line)
-    new = with_line(text, at, line)
+    new = text[:at] + ("" if at == 0 or text[:at].endswith("\n") else "\n") + line + "\n" + text[at:]
     try:
         out["backup"] = str(userfile.backup(real))
         userfile.replace(real, new)
@@ -1669,6 +1579,17 @@ def keyreport_line():
 def keyreport_named(text):
     """Whether the Lua text names the key reporter outside comments (any line loading data/keyreport.lua)."""
     return KEYREPORT in blank_comments(text)
+
+
+def first_statement(text):
+    """Offset of the first line of Lua text that is not blank once comments are blanked (len(text) when none)."""
+    probe = blank_comments(text)
+    starts = line_offsets(text)
+    for i, st in enumerate(starts):
+        en = starts[i + 1] if i + 1 < len(starts) else len(text)
+        if probe[st:en].strip():
+            return st
+    return len(text)
 
 
 def keyreport_state(root_arg=None):
@@ -1713,19 +1634,15 @@ def add_keyreport(expect, root_arg=None):
     main = Path(st["main"])
     real = Path(os.path.realpath(main))
     raw = real.read_bytes()
-    text = raw.decode("utf-8")
+    text = real.read_text(encoding="utf-8")
     if not os.access(real, os.W_OK) or not os.access(real.parent, os.W_OK | os.X_OK):
         out["message"] = "Can't change " + str(main) + ": it is read-only for you."
         return out, 1
-    why = lua_unclear(text)
-    if why:
-        out["message"] = "Can't read " + str(main) + " well enough to change it safely (" + why + ")."
+    if not lua_closed(text):
+        out["message"] = "Can't read " + str(main) + " well enough to change it safely (a string or comment is not closed)."
         return out, 1
     at = first_statement(text)
-    if at < 0:
-        out["message"] = "Can't find a safe place for the line in " + str(main) + ", so it was left as it was. Add it yourself: " + st["line"]
-        return out, 1
-    new = with_line(text, at, st["line"])
+    new = text[:at] + ("" if at == 0 or text[:at].endswith("\n") else "\n") + st["line"] + "\n" + text[at:]
     try:
         out["backup"] = str(userfile.backup(real))
         userfile.replace(real, new)
@@ -1779,7 +1696,7 @@ def write_binds(path_arg, expect, text):
         return out, 1
     path, real, exists = t
     try:
-        old = read_user_text(real) if exists else ""
+        old = real.read_text(encoding="utf-8") if exists else ""
     except (OSError, UnicodeDecodeError) as e:
         out["message"] = "Can't read " + str(path) + " (" + str(getattr(e, "strerror", None) or e) + ")."
         return out, 1
@@ -1799,7 +1716,7 @@ def save_binds(out, path, real, exists, old, text, expect):
     """The rules of write_binds and edit_binds for a file that holds `old` and gets `text`."""
     if old.strip() and not old.startswith(BINDS_MARK):
         out["foreign"] = True
-        final = text if text.startswith(BINDS_MARK) else BINDS_HEADER.replace("\n", line_end(text)) + text
+        final = text if text.startswith(BINDS_MARK) else BINDS_HEADER + text
         out["sha"] = hashlib.sha256(final.encode("utf-8")).hexdigest()
         if expect != out["sha"]:
             for line in difflib.ndiff(old.splitlines(), final.splitlines()):
@@ -1901,7 +1818,8 @@ def edit_binds(path_arg, expect, remove, add):
         return out, 1
     path, real, exists = t
     try:
-        old = read_user_text(real) if exists else ""
+        # as bytes: reading as text would change the line ends of the whole file
+        old = real.read_bytes().decode("utf-8") if exists else ""
     except (OSError, UnicodeDecodeError) as e:
         out["message"] = "Can't read " + str(path) + " (" + str(getattr(e, "strerror", None) or e) + ")."
         return out, 1
@@ -1929,9 +1847,8 @@ def edit_binds(path_arg, expect, remove, add):
     # from the end, so the places before it stay right
     for start, end, *_ in sorted(gone, reverse=True):
         text = text[:start] + text[end:]
-    end = line_end(old)
-    text = (text.rstrip() + end if text.strip() else BINDS_HEADER) + "".join(line + end for line in add)
-    return save_binds(out, path, real, exists, old, text.rstrip() + end, expect)
+    text = (text.rstrip() + "\n" if text.strip() else BINDS_HEADER) + "".join(line + "\n" for line in add)
+    return save_binds(out, path, real, exists, old, text.rstrip() + "\n", expect)
 
 
 def write_monitors(path_arg, expect, text):
@@ -1942,7 +1859,8 @@ def write_monitors(path_arg, expect, text):
         return out, 1
     path, real, exists = t
     try:
-        old = read_user_text(real) if exists else ""
+        # as bytes: read_text would turn the line ends of the file into others
+        old = real.read_bytes().decode("utf-8") if exists else ""
     except (OSError, UnicodeDecodeError) as e:
         out["message"] = "Can't read " + path.name + " (" + str(getattr(e, "strerror", None) or e) + ")."
         return out, 1
@@ -2097,7 +2015,7 @@ def set_programs(pairs, root_arg=None, dry=False):
     real = Path(os.path.realpath(path))
     try:
         raw = real.read_bytes()
-        text = raw.decode("utf-8")
+        text = real.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as e:
         return fail("Can't read " + str(path) + " (" + str(getattr(e, "strerror", None) or e) + ").")
     if not lua_closed(text):
@@ -2114,18 +2032,18 @@ def set_programs(pairs, root_arg=None, dry=False):
         if old == new:
             continue
         hits = []
-        for n, line in enumerate(lines):
-            m = re.match(r"^([ \t]*" + key + r"[ \t]*=[ \t]*)([\"'])", line)
+        for n, raw in enumerate(lines):
+            m = re.match(r"^([ \t]*" + key + r"[ \t]*=[ \t]*)([\"'])", raw)
             if m:
-                lit = lua_string_at(line, m.end(1))
-                hits.append((n, m, lit, line))
+                lit = lua_string_at(raw, m.end(1))
+                hits.append((n, m, lit, raw))
         ok_hits = [h for h in hits if h[2] is not None and h[2][0] == old and re.match(r"^[ \t]*[,;]?[ \t]*(--.*)?$", h[3][h[2][1]:].rstrip("\r\n"))]
         if len(hits) != 1 or len(ok_hits) != 1:
             out["skipped"].append({"key": key, "why": "the entry is not a plain one-line string, so it is left alone"})
             continue
-        n, m, lit, line = ok_hits[0]
-        body = line.rstrip("\r\n")
-        ending = line[len(body):]
+        n, m, lit, raw = ok_hits[0]
+        body = raw.rstrip("\r\n")
+        ending = raw[len(body):]
         after = m.group(1) + lua_quote(new) + body[lit[1]:] + ending
         new_lines[n] = after
         out["changes"].append({"key": key, "old": old, "new": new, "line": n + 1, "before": body.strip(), "after": after.rstrip("\r\n").strip()})
@@ -2608,15 +2526,8 @@ def main():
         return code
     if args.cmd == "has-switch":
         return 0 if has_switch(args.key, args.event, args.root) else 1
-    if args.cmd in ("write-binds", "export-binds"):
-        try:
-            text = sys.stdin.buffer.read().decode("utf-8")
-        except UnicodeDecodeError:
-            json.dump({"ok": False, "changed": False, "path": args.path, "message": "The new text is not UTF-8; nothing was written."}, sys.stdout)
-            sys.stdout.write("\n")
-            return 1
     if args.cmd == "write-binds":
-        result, code = write_binds(args.path, args.confirmed, text)
+        result, code = write_binds(args.path, args.confirmed, sys.stdin.read())
         json.dump(result, sys.stdout, ensure_ascii=False)
         sys.stdout.write("\n")
         return code
@@ -2627,7 +2538,7 @@ def main():
         sys.stdout.write("\n")
         return code
     if args.cmd == "export-binds":
-        result, code = export_binds(args.path, args.replace, text)
+        result, code = export_binds(args.path, args.replace, sys.stdin.read())
         json.dump(result, sys.stdout, ensure_ascii=False)
         sys.stdout.write("\n")
         return code
