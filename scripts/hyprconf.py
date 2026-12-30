@@ -2114,18 +2114,18 @@ def set_programs(pairs, root_arg=None, dry=False):
         if old == new:
             continue
         hits = []
-        for n, raw in enumerate(lines):
-            m = re.match(r"^([ \t]*" + key + r"[ \t]*=[ \t]*)([\"'])", raw)
+        for n, line in enumerate(lines):
+            m = re.match(r"^([ \t]*" + key + r"[ \t]*=[ \t]*)([\"'])", line)
             if m:
-                lit = lua_string_at(raw, m.end(1))
-                hits.append((n, m, lit, raw))
+                lit = lua_string_at(line, m.end(1))
+                hits.append((n, m, lit, line))
         ok_hits = [h for h in hits if h[2] is not None and h[2][0] == old and re.match(r"^[ \t]*[,;]?[ \t]*(--.*)?$", h[3][h[2][1]:].rstrip("\r\n"))]
         if len(hits) != 1 or len(ok_hits) != 1:
             out["skipped"].append({"key": key, "why": "the entry is not a plain one-line string, so it is left alone"})
             continue
-        n, m, lit, raw = ok_hits[0]
-        body = raw.rstrip("\r\n")
-        ending = raw[len(body):]
+        n, m, lit, line = ok_hits[0]
+        body = line.rstrip("\r\n")
+        ending = line[len(body):]
         after = m.group(1) + lua_quote(new) + body[lit[1]:] + ending
         new_lines[n] = after
         out["changes"].append({"key": key, "old": old, "new": new, "line": n + 1, "before": body.strip(), "after": after.rstrip("\r\n").strip()})

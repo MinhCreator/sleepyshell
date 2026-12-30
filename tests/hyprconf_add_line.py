@@ -113,6 +113,11 @@ def main():
         main_file.write_text('local app = require("modules.programs")\n')
         got = run("set-programs", "--root", folder, "terminal=b")
         check(got["ok"] is True and programs.read_bytes() == b'return {\r\n  terminal = "b",\r\n}\r\n', "set-programs keeps CRLF line ends")
+        # the one plain line is in another table, so the new value does not read back and the file is put back
+        other = b'local other = {\n  terminal = "a",\n}\nreturn { terminal = "a" }\n'
+        programs.write_bytes(other)
+        got = run("set-programs", "--root", folder, "terminal=b")
+        check(got["ok"] is False and programs.read_bytes() == other, "set-programs puts the whole file back")
 
     print("FAILED %d" % len(fails) if fails else "PASS")
     return 1 if fails else 0
