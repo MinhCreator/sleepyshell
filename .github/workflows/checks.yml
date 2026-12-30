@@ -18,7 +18,8 @@ concurrency:
 jobs:
   checks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # each changed test runs 40 times, so a pull request with many of them needs long
+    timeout-minutes: 60
     permissions:
       contents: read
     container:
