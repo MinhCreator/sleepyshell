@@ -9,7 +9,7 @@ import qs.services
 ShellRoot {
     id: t
 
-    readonly property string look: [Theme.surface, Theme.fg, Theme.accent, Theme.primary, Settings.barHeight].join(" ")
+    readonly property string look: [Theme.surface, Theme.fg, Theme.accent, Theme.primary, Settings.barHeight].join(" ") // qmllint disable unqualified
     property string expected: ""
     property string step: ""
     property var next: null
@@ -35,7 +35,7 @@ ShellRoot {
 
     FileView {
         id: editor
-        path: Settings.path
+        path: Settings.path // qmllint disable unqualified
         preload: false
         blockWrites: true
     }
@@ -52,7 +52,7 @@ ShellRoot {
         waitFor("a new [palette] shows without a restart", "#a00001 #a00002 #a00003 #a00004 30", others);
     }
     function others() {
-        const rest = [Theme.container, Theme.containerHigh, Theme.containerHighest, Theme.accentFg, Theme.urgent, Theme.urgentFg].join(" ");
+        const rest = [Theme.container, Theme.containerHigh, Theme.containerHighest, Theme.accentFg, Theme.urgent, Theme.urgentFg].join(" "); // qmllint disable unqualified
         console.log("PALETTE " + (rest === "#a00005 #a00006 #a00007 #a00008 #a00009 #a0000a" ? "ok   the other roles too" : "FAIL the other roles: " + rest));
         // surface is no #rrggbb, on_surface is no text, primary is missing
         const bad = t.good.replace("#a00001", "#80a00001").replace("\"#A00002\"", "5").replace(/^primary = .*\n/m, "");

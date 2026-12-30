@@ -210,8 +210,8 @@ clamped to their ranges; several rows take a custom value.
 - **Power**: the current profile and screen brightness live; battery charge, state, time left, health and
   cycles; profile and lid action when plugged in and on battery (Lock, Sleep, Hibernate, Do nothing or a
   command); low battery warning and level; critical level and action.
-- **Display**: one card per monitor: resolution, refresh rate, scale, applied to `monitors.lua` with a 15 s Keep
-  or Revert countdown; brightness and contrast over DDC/CI with a setup guide when the bus is not reachable.
+- **Display**: one card per monitor: resolution, refresh rate, scale, applied to `monitors.lua` with a dated backup
+  and a 15 s Keep or Revert countdown; brightness and contrast over DDC/CI with a setup guide when the bus is not reachable.
   Advanced: input source, colour preset, rotation, adaptive sync, 10-bit colour, HDR with SDR brightness and
   saturation (when the EDID advertises it). With several monitors: the main monitor and what the others show
   (full bar without tray and bell, workspaces and clock, or nothing). Night light warmth and strength.
@@ -274,8 +274,9 @@ All in `scripts/`, standard-library Python unless noted.
   `--replace`, after a backup, and neither with `--background`).
 - `hyprconf.py`: reads your Hyprland Lua config as text (`discover`, `programs`, `parse-binds`), adds a
   `require` line with a backup (`add-require`), updates `programs.lua` (`set-programs`), writes the Keybinds tab's
-  file (`edit-binds`, and `write-binds` for the installer; a file it did not create only with the hash of the change the user accepted) and a keybind
-  export (`export-binds`; an existing file only with `--replace`, after a backup).
+  file (`edit-binds`, and `write-binds` for the installer; a file it did not create only with the hash of the change
+  the user accepted), the Display tab's file (`write-monitors`, after a backup and only when it was not changed
+  meanwhile) and a keybind export (`export-binds`; an existing file only with `--replace`, after a backup).
 - `ddc.py`: DDC/CI over `/dev/i2c-*` without ddcutil (`list`, `get`, `set`, `caps`, `probe`).
 - `defaultapps.py`: default apps (`scan`, `apply`, `webmail`). `edid.py`: HDR capability from the EDID.
   `sysinfo.py`: the System tab's data. `filecheck.py`: file state for the Config tab. `gen_icons.py`: the
@@ -303,7 +304,7 @@ everything else works.
 
 | Program | What it enables |
 |---|---|
-| Python 3 (optional, but most of Sleepysettings needs it) | The scripts (standard library only): theming, the idle timers, the keybind lists and file checks, default apps, monitor HDR. Settings are saved and the bar and lock run without it |
+| Python 3 (optional, but most of Sleepysettings needs it) | The scripts (standard library only): theming, the idle timers, the keybind lists and file checks, default apps, monitor settings. Settings are saved and the bar and lock run without it |
 | matugen, ImageMagick (`magick`), awww or swww (optional) | Theming from the wallpaper, the wallpaper picker and Shuffle colours |
 | hypridle (optional) | Idle dim, lock and sleep timers |
 | PipeWire with WirePlumber (`wpctl`) (optional) | The audio pill and panels, and the microphone, camera and screen-share indicators |
