@@ -92,8 +92,10 @@ Singleton {
         const want = mode === "dark" ? [stem + "-Dark", stem + "-dark"] : [stem + "-Light", stem + "-light", stem];
         return want.find(c => ids.includes(c)) ?? name;
     }
+    // encoded: the folder tip puts it into markup, where a quote or < in a folder name would start markup of its own, and in any
+    // URL # ? and % mean something else
     function mark(file) {
-        return file === "" ? "" : "file://" + file;
+        return file === "" ? "" : "file://" + file.split("/").map(encodeURIComponent).join("/");
     }
 
     // ---- actions ----
