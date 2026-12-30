@@ -180,9 +180,10 @@ named under `hypridle.conf`.
   must then be a full path to a palette file or to no file yet); the folder-icon overlay under
   `$XDG_DATA_HOME/icons`; hidden desktop entries for the web mail services chosen in the Apps tab; the last seed
   colour and previews in the cache folder.
-- The Hyprland files it owns: `monitors.lua`, `nightlight.lua` with `nightlight.frag`, and `sleepybinds.lua` (a
-  dated backup before every write that changes it). They are written in place (Hyprland's file watcher needs a plain
-  modification), from values the shell formatted or escaped itself (`\`, `"`, newline, carriage return and
+- The Hyprland files it owns: `monitors.lua`, `nightlight.lua` with `nightlight.frag`, and `sleepybinds.lua`. Apply
+  keeps a dated backup of `monitors.lua` and `sleepybinds.lua` before it changes them, and `monitors.lua` is written
+  only while it still holds the text the window read; the countdown's revert writes without another copy. They are written in place
+  (Hyprland's file watcher needs a plain modification), from values the shell formatted or escaped itself (`\`, `"`, newline, carriage return and
   every other control character in Lua strings, one escaper for every Lua writer and Hyprland dispatch; numbers
   through `toFixed`, clamped).
 - The main `hyprland.lua`, only through the Config tab's "Set up", after a question that shows the exact line.

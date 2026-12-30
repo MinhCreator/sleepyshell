@@ -31,7 +31,7 @@ ColumnLayout {
     readonly property var d: Displays.draft[mc.output] ?? Displays.configured(mc.output)
     readonly property var c: Displays.configured(mc.output)
     readonly property bool editable: Displays.editable(mc.output)
-    readonly property bool live: mc.editable && !Displays.pending
+    readonly property bool live: mc.editable && !Displays.pending && !Displays.writing // qmllint disable unqualified
     // "2560x1440@143.86" -> resolution and rate; a mode word ("preferred") has no rate
     readonly property string res: mc.d.mode.split("@")[0]
     readonly property string rate: mc.d.mode.includes("@") ? mc.d.mode.split("@")[1] : ""

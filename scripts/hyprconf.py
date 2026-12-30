@@ -25,6 +25,8 @@
                                         {"ok", "changed", "foreign", "path", "backup", "removed", "added", "sha", "message"}: write
                                         the keybinds file of the Keybinds tab from stdin (see below)
 
+  hyprconf.py write-monitors PATH       {"ok", "path", "backup", "message"}: write the monitors file of the Display tab (see below)
+
   hyprconf.py keyreport-state [--root PATH]
                                         {"ok", "format", "main", "line", "sha", "loaded", "message"}: the line that makes Hyprland
                                         load the shell's key reporter (data/keyreport.lua) and whether the main file has it; read-only
@@ -76,6 +78,9 @@ backup. Any other file is the user's own: without --confirmed it writes nothing,
 and add (the header that marks the file as managed included) and the hash of that change, and exits 3; Sleepysettings shows the
 lines and asks, and runs it again with the hash. A hash that is not the change's writes nothing. Then the file gets the header,
 a dated backup and the write; later writes see the header.
+
+`write-monitors PATH` (Display tab, Apply) reads {"old", "new"} as JSON from stdin and writes the text "new" in place, after a dated
+backup. When the file does not hold "old", the text the window read ("" for no file), it was changed since: nothing is written, exit 3.
 
 `export-binds PATH [--replace]` (Keybinds tab, Export) writes the text it reads from stdin to PATH, an absolute path the user
 picked. A PATH that does not exist yet is created. One that exists is never replaced without --replace: the run writes nothing,
@@ -1700,6 +1705,41 @@ def write_binds(path_arg, expect, text):
     return out, 0
 
 
+def write_monitors(path_arg, expect, text):
+    """The Display tab's Apply: the monitors file, written in place after a dated backup, and only when it still holds expect."""
+    out = {"ok": False, "path": path_arg, "backup": "", "message": ""}
+    t = user_target(path_arg, out)
+    if t is None:
+        return out, 1
+    path, real, exists = t
+    try:
+        # as bytes: read_text would turn the line ends of the file into others
+        old = real.read_bytes().decode("utf-8") if exists else ""
+    except (OSError, UnicodeDecodeError) as e:
+        out["message"] = "Can't read " + str(path) + " (" + str(getattr(e, "strerror", None) or e) + ")."
+        return out, 1
+    if old != expect:
+        out["message"] = str(path) + " was changed since it was read; nothing was written."
+        return out, 3
+    try:
+        if old:
+            out["backup"] = str(backup_copy(real))
+    except OSError as e:
+        out["message"] = "Could not keep a copy of " + str(path) + " (" + str(e.strerror or e) + "), so it was left as it was."
+        return out, 1
+    try:
+        write_user_text(real, text, exists, in_place=True)
+    except OSError as e:
+        out["message"] = "Could not write " + str(path) + " (" + str(e.strerror or e) + "). "
+        if put_back(real, old, exists):
+            out["message"] += "It was left as it was."
+        else:
+            out["message"] += "It may be incomplete now." + (" The old text is in " + out["backup"] + "." if out["backup"] else "")
+        return out, 1
+    out.update(ok=True, message="Saved to " + str(path) + ".")
+    return out, 0
+
+
 def export_binds(path_arg, replace, text):
     """The Keybinds tab's export: PATH created, or replaced only with replace (backup first, atomic)."""
     out = {"ok": False, "changed": False, "exists": False, "path": path_arg, "backup": "", "message": ""}
@@ -2313,7 +2353,15 @@ def main():
     wp = sub.add_parser("write-binds", help="write the keybinds file of the Keybinds tab from stdin (a file it did not create only with --confirmed SHA256)")
     wp.add_argument("path", help="the keybinds file (absolute)")
     wp.add_argument("--confirmed", default="", metavar="SHA256", help="the hash of the change the user saw and accepted")
+    wm = sub.add_parser("write-monitors", help="write the monitors file of the Display tab from stdin (a backup is kept)")
+    wm.add_argument("path", help="the monitors file (absolute)")
     args = ap.parse_args()
+    if args.cmd == "write-monitors":
+        asked = json.load(sys.stdin)
+        result, code = write_monitors(args.path, asked["old"], asked["new"])
+        json.dump(result, sys.stdout, ensure_ascii=False)
+        sys.stdout.write("\n")
+        return code
     if args.cmd == "has-switch":
         return 0 if has_switch(args.key, args.event, args.root) else 1
     if args.cmd == "write-binds":

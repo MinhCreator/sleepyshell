@@ -102,57 +102,91 @@ ShellRoot {
         check(t.displays.refusal() === "" && t.displays.compose() === file.replace("= 1", "= 2"), "an old block is still edited: " + t.displays.compose());
     }
 
-    // Revert after a hand edit during the countdown: `edit` makes it from the text that Apply wrote. Returns the file on disk.
-    function reverted(file, name, edit) {
+    // Apply `name`'s new vrr on a file that holds `file`; `then` goes on once the file is written
+    property var then: null
+    function applied(file, name, then) {
+        editor.reload();
+        // setText does nothing with the text it last saw, so it looks first
+        editor.text();
+        editor.setText(file);
         open(file, ["A", "B"]);
         t.displays.setDraft(name, "vrr", 2);
+        t.then = then;
         t.displays.apply();
-        reader.reload();
-        const applied = reader.text();
-        check(applied !== file && applied === t.displays.fileText, "Apply wrote the file: " + applied);
-        const now = edit(applied);
-        if (now !== applied)
-            editor.setText(now);
-        // at once: the watcher has not told the service about the edit yet
-        t.displays.revert();
-        reader.reload();
-        const text = reader.text();
-        // the runner gives it to luac
-        console.log("MONITORLUA " + JSON.stringify(text));
-        check(!t.displays.pending && !t.displays.dirty && t.displays.fileText === text, "the tab shows the file: " + t.displays.fileText);
-        return text;
+    }
+    Connections {
+        target: t.displays
+        function onPendingChanged() {
+            const then = t.then;
+            t.then = null;
+            if (then)
+                Qt.callLater(then);
+        }
+        function onWriteErrorChanged() {
+            if (!t.then || t.displays.writeError === "")
+                return;
+            t.check(false, "Apply: " + t.displays.writeError);
+            t.done();
+        }
+    }
+
+    // Revert after a hand edit during the countdown: `edit` makes it from the text that Apply wrote. `then` gets the file on disk.
+    function reverted(file, name, edit, then) {
+        applied(file, name, () => {
+            reader.reload();
+            const applied = reader.text();
+            check(applied !== file && applied === t.displays.fileText, "Apply wrote the file: " + applied);
+            const now = edit(applied);
+            editor.reload();
+            if (now !== editor.text())
+                editor.setText(now);
+            // at once: the watcher has not told the service about the edit yet
+            t.displays.revert();
+            reader.reload();
+            const text = reader.text();
+            // the runner gives it to luac
+            console.log("MONITORLUA " + JSON.stringify(text));
+            check(!t.displays.pending && !t.displays.dirty && t.displays.fileText === text, "the tab shows the file: " + t.displays.fileText);
+            then(text);
+        });
     }
 
     // Revert takes back what Apply wrote and nothing else
     function revert() {
         const a = 'hl.monitor({\n    output = "A", -- mine\n    scale  = "auto",\n    vrr    = 1,\n})\n';
         const hand = "-- by hand\n";
-        let got = reverted(a, "A", x => x);
-        check(got === a && t.displays.writeError === "", "without a hand edit the old file is back: " + got);
-        got = reverted(a, "A", x => hand + x + hand);
-        check(got === hand + a + hand && t.displays.writeError === "", "a hand edit beside the block stays: " + got);
-        got = reverted(a, "B", x => x + hand);
-        check(got === a + hand && t.displays.writeError === "", "an added block goes, the hand edit stays: " + got);
-        got = reverted(a, "A", () => a + hand);
-        check(got === a + hand && t.displays.writeError === "", "a block put back by hand is fine: " + got);
-
-        // the block itself was edited, or is part of other code now: the file stays as the user left it, and the tab says so
-        const left = { "an edited block": ["A", x => x.replace("= 2", "= 3")], "an edited added block": ["B", x => x.replace("= 2", "= 3")],
-            "a block in other code": ["B", x => x + ":f()\n"], "a block that is there twice": ["A", x => x + x], "a removed block": ["A", () => hand] };
-        for (const what in left) {
+        const steps = [
+            ["without a hand edit the old file is back", "A", x => x, a],
+            ["a hand edit beside the block stays", "A", x => hand + x + hand, hand + a + hand],
+            ["an added block goes, the hand edit stays", "B", x => x + hand, a + hand],
+            ["a block put back by hand is fine", "A", () => a + hand, a + hand],
+            // the block itself was edited, or is part of other code now: the file stays as the user left it, and the tab says so
+            ["an edited block stays", "A", x => x.replace("= 2", "= 3")],
+            ["an edited added block stays", "B", x => x.replace("= 2", "= 3")],
+            ["a block in other code stays", "B", x => x + ":f()\n"],
+            ["a block that is there twice stays", "A", x => x + x],
+            ["a removed block stays", "A", () => hand]
+        ];
+        const next = () => {
+            const step = steps.shift();
+            if (!step) {
+                deleted();
+                return;
+            }
+            const [what, name, edit, back] = step;
             let mine = "";
-            got = reverted(a, left[what][0], x => mine = left[what][1](x));
-            check(got === mine && t.displays.writeError.includes("by hand") && t.displays.writeError.includes(left[what][0]), what + " stays: " + t.displays.writeError + ": " + got);
-        }
+            reverted(a, name, x => mine = edit(x), got => {
+                const error = t.displays.writeError;
+                check(back !== undefined ? got === back && error === "" : got === mine && error.includes("by hand") && error.includes(name), what + ": " + error + ": " + got);
+                next();
+            });
+        };
+        next();
     }
 
     // the file was deleted during the countdown: there is no hand edit to lose, so the old one comes back
     function deleted() {
-        const a = 'hl.monitor({\n    output = "A",\n    vrr    = 1,\n})\n';
-        open(a, ["A"]);
-        t.displays.setDraft("A", "vrr", 2);
-        t.displays.apply();
-        remover.running = true;
+        applied('hl.monitor({\n    output = "A",\n    vrr    = 1,\n})\n', "A", () => remover.running = true);
     }
     Process {
         id: remover
@@ -171,6 +205,7 @@ ShellRoot {
         preload: false
         atomicWrites: false
         blockWrites: true
+        blockAllReads: true
     }
     FileView {
         id: reader
@@ -187,7 +222,6 @@ ShellRoot {
         unreadable();
         ended();
         revert();
-        deleted();
     }
     function done() {
         if (failed === 0)

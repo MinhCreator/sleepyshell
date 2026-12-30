@@ -9,8 +9,9 @@ import "Lua.js" as Lua
 // this edits ~/.config/hypr/modules/monitors.lua, which Hyprland reloads on save. Only the
 // hl.monitor({...}) block of each edited output is rewritten; other blocks, values that were not
 // edited and keys the tab does not know (position, mirror, ...) stay as they were. Comments stay
-// too, except the ones inside a rewritten block. After Apply the previous
-// file is kept in memory and written back after 15 s unless Keep is pressed, so a mode the panel
+// too, except the ones inside a rewritten block. Apply writes
+// through scripts/hyprconf.py write-monitors, which keeps a dated copy first. After it the previous
+// file is written back after 15 s unless Keep is pressed, so a mode the panel
 // cannot show reverts by itself. When the file was edited by hand meanwhile, only the blocks that
 // Apply wrote go back, and one that the hand edit changed stays, with a message.
 Singleton {
@@ -39,8 +40,13 @@ Singleton {
     //  CTA-861 HDR static metadata block); otherwise it is greyed and says why (hdrReason). It is staged like the resolution and goes through the same keep-or-revert countdown, because HDR can blank or wash out a screen.
     property var draft: ({})
     property bool pending: false
+    // the script is writing what Apply made; it is stopped after `writeSeconds`
+    property bool writing: false
+    property int writeSeconds: 10
     property int countdown: 0
     property string backup: ""
+    // the dated copy of it
+    property string copy: ""
     // what Apply made of it
     property string applied: ""
     // why the last Apply wrote nothing or a revert left something, in plain words ("" when fine)
@@ -359,27 +365,64 @@ Singleton {
         let text = "-- Monitors, written by Sleepysettings (Display tab). Hyprland loads this file with a require line in hyprland.lua.\n";
         for (const m of monitors)
             text += "\n" + blockText(m.name, [], configured(m.name)) + "\n";
-        write(text);
+        // one that was made by hand meanwhile stays
+        fileText = onDisk();
+        if (fileText !== "")
+            return;
+        if (!write(text))
+            writeError = path.replace(/^.*\//, "") + " could not be written.";
+        fileText = onDisk();
     }
 
+    // the text of the file now, "" when there is none
+    function onDisk() {
+        file.reload();
+        // text() waits for the read, `loaded` does not
+        const text = file.text();
+        return file.loaded ? text : "";
+    }
+
+    // writes the file here, without the script; false when it does not hold the text afterwards
     function write(text) {
         file.setText(text);
-        fileText = text;
         requery.restart();
+        return onDisk() === text;
     }
 
     function apply() {
-        if (pending || !dirty)
+        if (pending || writing || !dirty)
             return;
         writeError = refusal();
         if (writeError !== "")
             return;
         backup = fileText;
-        write(compose());
-        applied = fileText;
-        countdown = revertSeconds;
-        pending = true;
-        tick.restart();
+        applied = compose();
+        writing = true;
+        writer.command = ["timeout", "-k", "1", String(writeSeconds), "python3", "-I", HyprConfig.script, "write-monitors", path];
+        writer.stdinEnabled = true;
+        writer.running = true;
+    }
+
+    // the script ended; `answer` is null when it was stopped or broke
+    function written(answer) {
+        fileText = onDisk();
+        // stopped halfway: the file holds only the start of the new text
+        if (!answer && fileText !== applied && fileText !== backup && applied.startsWith(fileText)) {
+            write(backup);
+            fileText = onDisk();
+        }
+        // what is on disk counts, not only the answer: with the new text there the screen can be dark, and only the countdown brings it back
+        if (answer?.ok || fileText === applied) {
+            copy = answer?.backup ?? "";
+            countdown = revertSeconds;
+            pending = true;
+            tick.restart();
+            requery.restart();
+        } else {
+            follow();
+            writeError = (answer?.message || path.replace(/^.*\//, "") + " could not be written.") + " Your changes are still there to apply.";
+        }
+        writing = false;
     }
 
     function keep() {
@@ -389,17 +432,24 @@ Singleton {
         resetDraft();
     }
 
+    // written here and not by the script: with a dark screen this is the only way back, so it needs no other program
     function revert() {
         tick.stop();
-        pending = false;
         // the file can have been edited by hand since Apply; a file that is gone is written again
-        file.reload();
-        const now = file.text();
+        const now = onDisk();
         const back = file.loaded && now !== applied ? undo(now) : { text: backup, left: [] };
-        if (file.loaded && back.text === now)
-            fileText = now;
-        else
-            write(back.text);
+        if (!(file.loaded && back.text === now) && !write(back.text)) {
+            // tried again after another countdown, from what the file holds by then
+            backup = back.text;
+            applied = fileText = onDisk();
+            writeError = path.replace(/^.*\//, "") + " could not be written, so the old settings are not back yet. This is tried again after the countdown."
+                + (copy !== "" ? " The old file is kept as " + copy.replace(/^.*\//, "") + "." : "");
+            countdown = revertSeconds;
+            tick.restart();
+            return;
+        }
+        fileText = back.text;
+        pending = false;
         resetDraft();
         if (back.left.length > 0)
             writeError = path.replace(/^.*\//, "") + " was changed by hand during the countdown, so the new values of " + back.left.join(", ") + " were not taken back. Open the file and check them.";
@@ -442,6 +492,9 @@ Singleton {
         blockAllReads: true
         onFileChanged: reload()
         onLoaded: {
+            // half a file can be there while the script writes; `written` reads it
+            if (root.writing)
+                return;
             root.fileText = text();
             if (!root.pending)
                 root.follow();
@@ -453,6 +506,25 @@ Singleton {
         command: ["hyprctl", "monitors", "all", "-j"]
         stdout: StdioCollector {
             onStreamFinished: root.setMonitors(text)
+        }
+    }
+
+    Process {
+        id: writer
+        // both texts go in on stdin and stdin is closed at once, so the script reads all of it
+        onStarted: {
+            write(JSON.stringify({ old: root.backup, new: root.applied }));
+            stdinEnabled = false;
+        }
+        stdout: StdioCollector {
+            id: writerOut
+        }
+        onExited: {
+            let answer = null;
+            try {
+                answer = JSON.parse(writerOut.text);
+            } catch (e) {}
+            root.written(answer);
         }
     }
 
