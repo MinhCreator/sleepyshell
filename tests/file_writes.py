@@ -28,7 +28,7 @@ def main():
     import appearance
     import defaultapps
     import hyprconf
-    import idle
+    import userfile
     failures = []
 
     def check(what, ok):
@@ -52,7 +52,7 @@ def main():
     try:
         for old, new in ((0o600, 0o600), (0o666, 0o644)):
             p = made(f"idle{old:o}", mode=old)
-            idle.write_through(p, "new\n")
+            userfile.replace(p, "new\n", widest=0o644)
             check(f"idle: mode {old:o} became {mode(p):o}", mode(p) == new)
 
         config = made("matugen.toml", "[config]\n", 0o640)

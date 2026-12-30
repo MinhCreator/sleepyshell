@@ -193,10 +193,116 @@ def installer(home):
     check("install on a full disk: a file left behind", [p.name for p in real.parent.iterdir() if p.name.startswith(".app")] == [])
 
 
+def idle_home(root):
+    """A HOME for idle.py with stand-ins for every program it starts, no hypridle running and a runtime folder."""
+    for name, body in (("systemctl", 'case "$*" in *show*) echo active ;; esac'), ("notify-send", ""), ("hyprctl", "")):
+        made(root / "bin" / name, f"#!/bin/sh\n{body}\n", 0o755)
+    for name in ("proc", "run"):
+        (root / name).mkdir(mode=0o700, parents=True)
+    env = {"PATH": f"{root / 'bin'}:{os.environ['PATH']}", "XDG_RUNTIME_DIR": str(root / "run"),
+           "SLEEPYSHELL_SETTINGS": str(root / "none.toml"), "SLEEPYSHELL_HYPRIDLE_PROC": str(root / "proc"),
+           "SLEEPYSHELL_HYPRIDLE_UNIT": "standin.service"}
+    home = root / "home"
+    conf = home / ".config" / "hypr" / "hypridle.conf"
+    conf.parent.mkdir(parents=True)
+
+    def idle(*args, env_more=None, **how):
+        return run(home, "scripts/idle.py", "--ac", *args, env=env | (env_more or {}), **how)
+    return home, conf, idle
+
+
+def idle_file(root):
+    """idle.py replaces hypridle.conf atomically, a file of the user's after a dated copy."""
+    home, conf, idle = idle_home(root / "linked")
+    real = made(home / "dotfiles" / "hypridle.conf", "old\n", 0o600)
+    conf.symlink_to(real)
+    taken = planted(real)
+    done = idle("--replace", "--expect", str(conf), "--expect-target", str(real))
+    check("idle through a link", done.returncode == 0 and conf.is_symlink() and "general" in real.read_text(), said(done))
+    check("idle through a link: the mode", mode(real) == 0o600, oct(mode(real)))
+    check("idle: the copy", copies(real) == [("old\n", 0o600)], copies(real))
+    check("idle: a taken name", all(p.read_text() == "planted\n" for p in taken))
+
+    for old, new in ((0o666, 0o644), (0o664, 0o644), (0o400, 0o400)):
+        real.chmod(old)
+        done = idle()
+        check(f"idle: mode {old:o}", done.returncode == 0 and mode(real) == new, f"{oct(mode(real))} {said(done)}")
+
+    for option in ("--expect", "--expect-target"):
+        before = real.stat().st_ino
+        done = idle(option, str(home / "other.conf"))
+        check(f"idle: {option} of another file", done.returncode == 6 and real.stat().st_ino == before, said(done))
+
+    # no systemd to restart hypridle with: the file is written all the same
+    home, conf, idle = idle_home(root / "plain")
+    (root / "plain" / "bin" / "systemctl").unlink()
+    made(conf, "old\n")
+    done = idle("--replace", env_more={"PATH": str(root / "plain" / "bin")})
+    check("idle without systemd", done.returncode == 0 and "general" in conf.read_text(), said(done))
+
+    home, conf, idle = idle_home(root / "new")
+    done = idle("--create", umask=0o077)
+    check("idle: a new file follows the umask", done.returncode == 0 and mode(conf) == 0o600, said(done))
+
+    home, conf, idle = idle_home(root / "nowhere")
+    conf.symlink_to(home / "gone" / "x.conf")
+    done = idle("--create")
+    check("idle on a link that leads nowhere", done.returncode == 7 and conf.is_symlink()
+          and not (home / "gone").exists(), said(done))
+
+    home, conf, idle = idle_home(root / "full")
+    made(conf, "old\n", 0o640)
+    done = idle("--replace", limit=300)
+    check("idle on a full disk", done.returncode != 0 and conf.read_text() == "old\n" and mode(conf) == 0o640, said(done))
+    check("idle on a full disk: the copy", copies(conf) == [("old\n", 0o640)], copies(conf))
+    check("idle on a full disk: a file left behind", [p.name for p in conf.parent.iterdir() if p.name.startswith(".")] == [])
+
+
+def idle_places(root):
+    """idle.py writes only inside the home and config folders, where nobody else can write, and under its lock."""
+    def refused(what, conf, done, code):
+        check(f"idle: {what}", done.returncode == code and (not conf.exists() or conf.read_text() == "old\n")
+              and not list(conf.parent.glob("*.bak-*")), said(done))
+
+    home, conf, idle = idle_home(root / "others")
+    made(conf, "old\n")
+    conf.parent.chmod(0o757)
+    refused("a folder others can write", conf, idle("--replace"), 7)
+    conf.unlink()
+    refused("create in a folder others can write", conf, idle("--create"), 7)
+
+    # a group that is not the user's own, when the user is in one
+    others = [g for g in os.getgroups() if g != os.getgid()]
+    if others:
+        home, conf, idle = idle_home(root / "group")
+        made(conf, "old\n")
+        os.chown(conf.parent, -1, others[0])
+        conf.parent.chmod(0o770)
+        refused("a folder a group can write", conf, idle("--replace"), 7)
+
+    home, conf, idle = idle_home(root / "outside")
+    real = made(root / "outside" / "elsewhere" / "hypridle.conf", "old\n")
+    conf.symlink_to(real)
+    refused("a link out of the home folder", real, idle("--replace"), 7)
+
+    home, conf, idle = idle_home(root / "outside-create")
+    (root / "outside-create" / "elsewhere").mkdir()
+    conf.parent.rmdir()
+    conf.parent.symlink_to(root / "outside-create" / "elsewhere")
+    refused("create out of the home folder", conf, idle("--create"), 7)
+
+    home, conf, idle = idle_home(root / "lock")
+    made(conf, "old\n")
+    (root / "lock" / "run" / "sleepyshell-hypridle.lock").symlink_to(home / "victim")
+    refused("a link at the lock's name", conf, idle("--replace"), 8)
+    check("idle: the lock went through a link", not (home / "victim").exists())
+
+
 def main():
+    os.umask(0o022)
     tmp = Path(tempfile.mkdtemp(prefix="userfiles-"))
     try:
-        for case in (keybinds, theme, folder_icons, installer):
+        for case in (keybinds, theme, folder_icons, installer, idle_file, idle_places):
             home = tmp / case.__name__
             home.mkdir(mode=0o700)
             case(home)

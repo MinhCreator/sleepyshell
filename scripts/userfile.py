@@ -5,13 +5,18 @@ a name that exists, and a failed write leaves the old text or says that it could
 
 target(path): the file to write for a path, or Refused. write_atomic(path, text): target, then replace.
 backup(path): a dated copy beside path; copy_new(src, dest): a copy to a name that does not exist yet.
+strict_target(conf), create_problem(conf): the same question with stricter rules, for a file that is run from: only
+inside the home and config folders, in folders that nobody else can write, and the user's own.
 replace(real, text): atomic, a temporary file beside real, then a rename over it.
 write_in_place(real, text): a plain modification, for a file a program watches; the old text is put back when it fails.
 """
 import os
 import shutil
+import stat
 import time
 from pathlib import Path
+
+import xdgdirs
 
 
 class Refused(OSError):
@@ -28,6 +33,73 @@ def target(path):
     if real.exists() and not real.is_file():
         raise Refused(f"{path} is not a regular file, so it was left alone")
     return real
+
+
+def roots():
+    """The folders a file may be written in, links resolved: the home folder and the config folder (an empty or
+    relative XDG_CONFIG_HOME counts as unset)."""
+    return [Path(os.path.realpath(Path.home())), Path(os.path.realpath(xdgdirs.config_home()))]
+
+
+def inside(real):
+    return any(real == r or r in real.parents for r in roots())
+
+
+def private_group(gid):
+    """True for the user's own group: named like the user, the user's primary group, no other members."""
+    try:
+        import grp
+        import pwd
+        g, me = grp.getgrgid(gid), pwd.getpwuid(os.getuid())
+    except (ImportError, KeyError):
+        return False
+    return gid == me.pw_gid and g.gr_name == me.pw_name and all(m == me.pw_name for m in g.gr_mem)
+
+
+def folder_problem(folder):
+    """Why nothing may be written in this existing, resolved folder, or ""."""
+    try:
+        st = folder.stat()
+    except OSError:
+        return f"its folder {folder} cannot be read"
+    if not inside(folder):
+        return f"{folder} is outside the home and config folders"
+    if st.st_uid != os.getuid():
+        return f"its folder {folder} belongs to someone else"
+    # group write is fine only for the user's own group (a umask of 002)
+    if st.st_mode & stat.S_IWOTH or (st.st_mode & stat.S_IWGRP and not private_group(st.st_gid)):
+        return f"others can write its folder {folder}"
+    return ""
+
+
+def strict_target(conf):
+    """target for a caller with stricter rules: (file, why), the file really written (a symlink's target) and why it
+    must not be, or ""."""
+    target = Path(os.path.realpath(conf))
+    # the folder that holds the name and the folder that holds the file: a link in a folder others can write could
+    # be swapped, and the backup and the temporary file are made beside the target
+    for folder in (Path(os.path.realpath(conf.parent)), target.parent):
+        why = folder_problem(folder)
+        if why:
+            return target, why
+    for f in (conf, target):
+        try:
+            if f.lstat().st_uid != os.getuid():
+                return target, f"{f} belongs to someone else"
+        except FileNotFoundError:
+            pass
+    return target, ""
+
+
+def create_problem(conf):
+    """Why --create must not make the file or its folder here, or "": checked before any folder is made."""
+    real = Path(os.path.realpath(conf.parent))  # the part that exists resolved, the rest as written
+    if not inside(real):
+        return f"{conf} is outside the home and config folders"
+    existing = real
+    while not existing.exists():
+        existing = existing.parent
+    return folder_problem(existing)
 
 
 def copy_new(src, dest):
@@ -53,12 +125,13 @@ def backup(path, stamp="%Y%m%d-%H%M%S"):
             dest = Path(f"{name}-{n}")
 
 
-def replace(real, text):
-    """Put text (str or bytes) in place of the file real, whole or not at all. An existing file keeps its mode, a new
-    one gets 0644 less the umask. real is not followed when it is a link: the caller has resolved it."""
+def replace(real, text, widest=0o777):
+    """Put text (str or bytes) in place of the file real, whole or not at all. An existing file keeps the bits of its
+    mode that are in widest, a new one gets 0644 less the umask. real is not followed when it is a link: the caller has
+    resolved it."""
     data = text.encode() if isinstance(text, str) else text
     try:
-        mode = real.stat().st_mode & 0o777
+        mode = real.stat().st_mode & widest
     except FileNotFoundError:
         mode = None
     # beside the file, the only folder where the rename is atomic, under a name nobody can have planted
