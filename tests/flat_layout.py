@@ -6,14 +6,12 @@ Asks the services for their paths, headless, with a made-up config folder for ea
     python3 tests/flat_layout.py
 """
 import json
-import os
-import shutil
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _headless import Shell, tagged
 PARTS = ("nightlight", "sleepybinds", "binds")
 CASES = {
     "modules/": ("".join(f'require("modules.{p}")\n' for p in PARTS), "modules/"),
@@ -25,30 +23,22 @@ CASES = {
 
 def main():
     failed = 0
-    with tempfile.TemporaryDirectory(prefix="flat-") as tmp:
-        tmp = Path(tmp)
-        shell = tmp / "shell"
-        shutil.copytree(ROOT, shell, ignore=shutil.ignore_patterns(".git", "assets", "gallery"))
-        shutil.copy(ROOT / "tests" / "flat_layout.qml", shell / "flat_layout.qml")
+    with Shell("flat_layout.qml") as shell:
         for name, (text, folder) in CASES.items():
-            home = tmp / name.replace("/", "").replace(" ", "-")
+            own = name.replace("/", "").replace(" ", "-")
+            home = Path(shell.env(home=own)["HOME"])
             hypr = home / ".config" / "hypr"
             hypr.mkdir(parents=True)
-            (home / "run").mkdir(mode=0o700)
             if text is not None:
                 (hypr / "hyprland.lua").write_text(text)
-            env = {"PATH": os.environ["PATH"], "HOME": str(home), "XDG_RUNTIME_DIR": str(home / "run"),
-                   "QT_QPA_PLATFORM": "offscreen", "SLEEPYSHELL_SETTINGS": str(home / "settings.toml")}
-            out = subprocess.run(["qs", "-p", str(shell / "flat_layout.qml")], env=env, capture_output=True, text=True,
-                                 timeout=15)
-            lines = [x.split("LAYOUT ", 1)[1] for x in (out.stdout + out.stderr).splitlines() if "LAYOUT " in x]
-            got = json.loads(lines[0].replace("\x1b[0m", "")) if lines else out.stderr[-800:]
+            env = {"SLEEPYSHELL_SETTINGS": str(home / "settings.toml")}
+            out = shell.run(env=env, home=own, timeout=15)
+            lines = tagged(out, "LAYOUT ")
+            got = json.loads(lines[0].removeprefix("LAYOUT ").replace("\x1b[0m", "")) if lines else out[-800:]
             ok = got == [f"{hypr}/{folder}{p}.lua" for p in PARTS]
             if name == "modules/" and ok:  # the user flattens the config while the shell runs
                 env["FLAT_MOVE"] = 'require("nightlight")\n'
-                out = subprocess.run(["qs", "-p", str(shell / "flat_layout.qml")], env=env, capture_output=True, text=True,
-                                     timeout=15)
-                ok = f"MOVED {hypr}/nightlight.lua" in out.stdout + out.stderr
+                ok = f"MOVED {hypr}/nightlight.lua" in shell.run(env=env, home=own, timeout=15)
             print(f"flat_layout: {name}: {'PASS' if ok else f'FAIL {got}'}")
             failed |= not ok
     return failed

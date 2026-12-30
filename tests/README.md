@@ -21,6 +21,8 @@ with Shell("x.qml", "sleepybar") as shell:  # services, components, themes, scri
 Leaving the block ends what the Shell started and removes the folder, also after a failure.
 
 - `timeout` only fails the test: the harness waits for signals. `late` is then the last line of the output.
+- `SETTINGS_WINDOW`: the folders a harness with the Sleepysettings window adds. `script_errors(out)`: the lines where
+  a script broke.
 - `wrap=PRIVATE_BUS` gives the run a session bus of its own. `wrap` takes any command that runs the command given
   to it.
 - `shell.stand_in(name, script)`: a program that the Shell finds before the real one.
