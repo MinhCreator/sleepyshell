@@ -57,6 +57,15 @@ LAST = xdgdirs.cache_home() / "theme-last-source"
 IMAGES = {".png", ".jpg", ".jpeg", ".webp"}
 # a settings file that does not parse: nothing is changed (the defaults would be applied)
 EXIT_BROKEN = 9
+# the other failures with a known cause; services/ThemeFailure.js says each in plain words
+EXIT_NO_PICTURES = 3    # none in the wallpaper folder, nor Hyprland's own
+EXIT_NO_WALLPAPER = 4   # --palette with no wallpaper on screen
+EXIT_UNREADABLE = 5     # no such picture, or no colours in it
+EXIT_ANIMATED = 6       # an animated WebP; this script notifies the user itself
+EXIT_MATUGEN = 7
+EXIT_TEMPLATES = 10     # a preset met a template or an output file it cannot use
+EXIT_NOT_SHOWN = 11     # the colours are made, but the wallpaper program did not take the picture
+EXIT_NO_ANSWER = 124    # matugen ran out of time
 # seconds the outside programs get, generous for a slow computer: the point is that a hung one does not stay for ever
 MAGICK_TIMEOUT = 120
 QUERY_TIMEOUT = 15      # awww query
@@ -464,7 +473,7 @@ def apply_preset(spec, cfg, dry):
     templates, custom = matugen_setup(MATUGEN_CONFIG)
     if not templates:
         print(f"theme: no templates in {MATUGEN_CONFIG}", file=sys.stderr)
-        return 1
+        return EXIT_TEMPLATES
     jobs, problems = [], []
     for name, src, dest in templates:
         try:
@@ -499,7 +508,7 @@ def apply_preset(spec, cfg, dry):
         print("theme: nothing written:", file=sys.stderr)
         for p in problems:
             print("  " + p, file=sys.stderr)
-        return 1
+        return EXIT_TEMPLATES
     print(f"preset: {fam}:{var} ({len(roles)} colours, {len(templates)} templates)")
     if dry:
         tmp = Path(tempfile.mkdtemp(prefix="theme-dry-"))
@@ -600,7 +609,7 @@ def run_wallpaper(argv):
         wall = next_wallpaper(folder, now) if cfg["order"] == "name" else random_wallpaper(folder, now)
         if not wall:
             print(f"theme: no images in {folder}", file=sys.stderr)
-            return 1
+            return EXIT_NO_PICTURES
     else:
         wall = on_screen(cfg["main"]) if keep else (argv[0] if argv else None)
     # absolute, so a file name starting with "-" never reaches magick or awww as an option
@@ -608,53 +617,57 @@ def run_wallpaper(argv):
     # --palette is for the wallpaper on screen; a random one would not match it
     if keep and not wall:
         print("theme: no wallpaper on screen", file=sys.stderr)
-        return 1
+        return EXIT_NO_WALLPAPER
     if not wall:
         wall = random_wallpaper(cfg["dir"], on_screen(cfg["main"]))
     if not wall:
         print(f"theme: no images in {cfg['dir']}", file=sys.stderr)
-        return 1
+        return EXIT_NO_PICTURES
     # checked before anything runs: a wrong path must not blank the wallpaper first
     if not os.path.isfile(wall):
         print(f"theme: no such file: {wall}", file=sys.stderr)
-        return 1
+        return EXIT_UNREADABLE
 
     if animated_webp(wall):
         print(f"theme: an animated WebP cannot be the wallpaper: {wall}", file=sys.stderr)
         notify("The wallpaper wasn't changed", "An animated WebP can't be the wallpaper. Pick a still picture.")
-        return 1
+        return EXIT_ANIMATED
 
     # wallpaper first, so the screen changes at once; the palette follows a moment later
     # (awww-daemon runs from autostart; the wallpaper picker and SUPER+SHIFT+W call this script)
     daemon = wallpaper_daemon()
+    shown = 0
     if not keep and daemon:
         try:
-            subprocess.run([daemon, "img", wall, "-t", "fade", "--transition-duration", "0.6",
+            done = subprocess.run([daemon, "img", wall, "-t", "fade", "--transition-duration", "0.6",
                             "--transition-fps", "60"], timeout=IMG_TIMEOUT)
+            shown = EXIT_NOT_SHOWN if done.returncode else 0
         except subprocess.TimeoutExpired:
             # the colours do not need the daemon
+            shown = EXIT_NOT_SHOWN
             print(f"theme: the wallpaper was not set: no answer in {IMG_TIMEOUT} s", file=sys.stderr)
 
     # a community theme keeps its colours when the wallpaper changes: render it again (the templates may
     # have changed) and leave matugen alone; --palette is the way back to matugen's colours
     if cfg["preset"] and not keep:
         print(f"wallpaper: {wall}")
-        return apply_preset(cfg["preset"], cfg, False)
+        return apply_preset(cfg["preset"], cfg, False) or shown
 
     src = seed_source(wall)
     if not src:
         print(f"theme: no colours read from {wall}", file=sys.stderr)
-        return 1
+        return EXIT_UNREADABLE
     seed = fold_cool(src) if cfg["cool"] else src.upper()
 
     print(f"wallpaper: {wall}")
     print(f"source: {src} -> seed: {seed} ({cfg['scheme']}, {cfg['mode']}, contrast {cfg['contrast']})")
     try:
-        return subprocess.run(["matugen", "--type", cfg["scheme"], "--mode", cfg["mode"],
-                               f"--contrast={cfg['contrast']}", "color", "hex", seed], timeout=MATUGEN_TIMEOUT).returncode
+        done = subprocess.run(["matugen", "--type", cfg["scheme"], "--mode", cfg["mode"],
+                               f"--contrast={cfg['contrast']}", "color", "hex", seed], timeout=MATUGEN_TIMEOUT)
     except subprocess.TimeoutExpired:
         print(f"theme: matugen did not finish in {MATUGEN_TIMEOUT} s", file=sys.stderr)
-        return 124
+        return EXIT_NO_ANSWER
+    return EXIT_MATUGEN if done.returncode else shown
 
 
 if __name__ == "__main__":

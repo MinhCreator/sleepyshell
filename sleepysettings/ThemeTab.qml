@@ -6,6 +6,7 @@ import qs
 import qs.components
 import qs.services
 import "Customs.js" as Customs
+import "../services/ThemeFailure.js" as ThemeFailure
 import qs.sleepysettings.components
 
 // One "Theme" list. The first entry, Sleepytheme, makes its colours from the wallpaper (matugen, a new
@@ -172,7 +173,7 @@ TabPage {
         }
     }
 
-    // why the last Apply ran nothing, shown until the next one ("" for none)
+    // why the last run failed or never started, shown until the next one ("" for none)
     property string error: ""
 
     // the scripts read the saved file, so they run only once the bar said the keys are saved; if the bar went
@@ -212,8 +213,10 @@ TabPage {
 
     Process {
         id: runner
-        onExited: {
+        onExited: (code, status) => {
             tab.running = false;
+            // a killed run has a signal number for a code, none of the script's own
+            tab.error = code === 0 && status === 0 ? "" : ThemeFailure.text(status === 0 ? code : 1);
             query.running = true;
             // the first run makes colors.json (FileChecks offers it while the file is missing)
             FileChecks.refresh();
@@ -432,6 +435,7 @@ TabPage {
     // ---- sections --------------------------------------------------------------------------------------------------------
 
     SmallText {
+        objectName: "runError"
         visible: tab.error !== ""
         text: tab.error
         color: Theme.urgentFg
