@@ -134,6 +134,7 @@ Python standard library only. `discover` reads files, writes nothing, starts not
 import argparse
 import bisect
 import difflib
+import functools
 import glob
 import hashlib
 import json
@@ -153,7 +154,10 @@ import xdgdirs  # noqa: E402
 MAX_LOOP = 10000  # iterations of one numeric for loop that are expanded
 # what a file may cost to read, far above any real config: nothing of it is run, but it could still hang or fill the memory
 MAX_LOOP_WORK = 1_000_000  # characters scanned in expanded loops, all loops together
-MAX_STRING = 100_000       # a value made by .. or $variables
+MAX_STRING = 100_000       # a value made by .. or $variables, or a table with all that is in it
+MAX_TABLES = 20            # tables inside tables
+MAX_ANSWER = 10_000_000    # the whole answer, and all the text that .. and $variables make
+ENTRY_SIZE = 40            # what one entry of a table or list adds to the answer at most, besides its text
 MAX_DEPTH = 100            # expressions inside expressions
 MAX_NESTING = 50           # loops, functions and files inside each other
 MAX_ERRORS = 500           # lines of an imported file that are reported one by one
@@ -177,6 +181,37 @@ class Action:
     def __init__(self, name, args):
         self.name = name
         self.args = args
+
+
+def size_of(v):
+    """About how many characters v takes in the answer."""
+    if isinstance(v, str):
+        return len(v)
+    if isinstance(v, Table):
+        return v.size
+    if isinstance(v, dict):
+        return sum(ENTRY_SIZE + size_of(k) + size_of(x) for k, x in v.items())
+    if isinstance(v, list):
+        return sum(ENTRY_SIZE + size_of(x) for x in v)
+    return ENTRY_SIZE
+
+
+class Table(dict):
+    """A Lua table value. It keeps its size, with every table inside it counted as often as it appears: a = { a, a } a few
+    times over is one small table here, but endless text in the answer."""
+
+    def __init__(self, entries):
+        super().__init__(entries)
+        self.size = sum(ENTRY_SIZE + size_of(k) + size_of(x) for k, x in entries.items())
+        self.depth = 1 + max((x.depth for x in entries.values() if isinstance(x, Table)), default=0)
+        if self.size > MAX_STRING or self.depth > MAX_TABLES:
+            raise Unresolved("the table is too big")
+
+
+def table_key(v):
+    if not isinstance(v, (str, int, float)):
+        raise Unresolved("a table key that is not a plain value")
+    return v
 
 
 # ---- Lua text helpers ---------------------------------------------------------------------------
@@ -252,11 +287,12 @@ def is_field_name(text, start):
     return (prev == "." and two != "..") or (prev == ":" and two != "::")
 
 
-def find_block_end(text, i, pending_do=0):
-    """text[i] is just after a block opener (function, for, while, if, do); the index of its `end`.
-    pending_do is 1 after `for`/`while`, whose `do` belongs to the header. -1 if there is no end."""
-    depth, pend = 1, pending_do
-    n = len(text)
+@functools.lru_cache(maxsize=4)
+def block_ends(text):
+    """{index just after a block opener (function, if, repeat, for, while, do): index of its `end` or `until`}. The whole
+    text is read once: a search for each opener on its own takes far too long in a file full of openers that never end."""
+    ends, blocks = {}, []  # blocks: [index after the opener, whether its own `do` is still to come]
+    i, n = 0, len(text)
     while i < n:
         c = text[i]
         if c in "\"'" or (c == "[" and long_bracket(text, i)):
@@ -270,20 +306,13 @@ def find_block_end(text, i, pending_do=0):
         i = m.end()
         if is_field_name(text, start):
             continue
-        if w in ("function", "if", "repeat"):
-            depth += 1
-        elif w in ("for", "while"):
-            pend += 1
-        elif w == "do":
-            if pend:
-                pend -= 1
-            else:
-                depth += 1
-        elif w in ("end", "until"):
-            depth -= 1
-            if depth == 0:
-                return start
-    return -1
+        if w == "do" and blocks and blocks[-1][1]:
+            blocks[-1][1] = False
+        elif w in ("function", "if", "repeat", "for", "while", "do"):
+            blocks.append([i, w in ("for", "while")])
+        elif w in ("end", "until") and blocks:
+            ends[blocks.pop()[0]] = start
+    return ends
 
 
 def fmt_number(v):
@@ -295,7 +324,7 @@ def fmt_number(v):
 # ---- Lua expression parser ----------------------------------------------------------------------
 
 TOKEN_OPS = ["...", "..", "==", "~=", "<=", ">=", "//", "<<", ">>", "::"]
-NUMBER = re.compile(r"0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
+NUMBER = re.compile(r"0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", re.ASCII)
 KEYWORDS = {"end", "then", "do", "else", "elseif", "until", "local", "return", "if", "for", "while", "repeat", "break", "goto", "in"}
 # (left, right) binding power, as in Lua's own parser
 BIN_PRIO = {
@@ -327,8 +356,8 @@ def unescape(s):
         elif d == "x" and re.match(r"[0-9a-fA-F]{2}", s[i + 2:i + 4]):
             out.append(chr(int(s[i + 2:i + 4], 16)))
             i += 4
-        elif d.isdigit():
-            digits = re.match(r"\d{1,3}", s[i + 1:]).group()
+        elif d in "0123456789":
+            digits = re.match(r"[0-9]{1,3}", s[i + 1:i + 4]).group()
             out.append(chr(min(int(digits), 255)))
             i += 1 + len(digits)
         elif d == "z":
@@ -371,8 +400,8 @@ class Parser:
         m = IDENT.match(t, i)
         if m:
             return ("name", m.group(), m.end())
-        if c.isdigit() or (c == "." and i + 1 < n and t[i + 1].isdigit()):
-            m = NUMBER.match(t, i)
+        m = NUMBER.match(t, i)
+        if m:
             s = m.group()
             try:
                 if s[:2].lower() == "0x":
@@ -441,7 +470,7 @@ class Parser:
             self.pos = end
             return ("lit", {"true": True, "false": False, "nil": None}[val])
         if kind == "name" and val == "function":
-            stop = find_block_end(self.t, end)
+            stop = block_ends(self.t).get(end, -1)
             if stop < 0:
                 raise ParseError("function without end")
             self.pos = stop + 3
@@ -593,10 +622,22 @@ def arith(op, a, b):
 class Evaluator:
     def __init__(self, loader):
         self.loader = loader  # callable(module name) -> the table the module returns, or None
+        self.made = 0
+
+    def spend(self, size):
+        """Counts text that a value is made of; Unresolved when a config makes too much of it."""
+        self.made += size
+        if self.made > MAX_ANSWER:
+            raise Unresolved("the config makes too much text")
 
     def ev(self, node, env):
         try:
-            return self.value(node, env)
+            v = self.value(node, env)
+            # past 64 bits, infinite or not real: Lua counts on in its own way, and JSON has no word for some of them
+            if isinstance(v, complex) or (isinstance(v, int) and not -2**63 <= v < 2**63) or \
+                    (isinstance(v, float) and not math.isfinite(v)):
+                raise Unresolved("a number out of range")
+            return v
         except (TypeError, ValueError, OverflowError, RecursionError):
             raise Unresolved("a value this parser cannot work out")
 
@@ -621,7 +662,7 @@ class Evaluator:
                 return base[key]
             raise Unresolved("unknown table entry")
         if k == "table":
-            return {self.ev(key, env): self.ev(val, env) for key, val in node[1]}
+            return Table({table_key(self.ev(key, env)): self.ev(val, env) for key, val in node[1]})
         if k == "func":
             return LuaFunction()
         if k == "un":
@@ -647,7 +688,7 @@ class Evaluator:
         out, bad = {}, []
         for key, val in node[1]:
             try:
-                kv = self.ev(key, env)
+                kv = table_key(self.ev(key, env))
             except Unresolved:
                 bad.append("?")
                 continue
@@ -670,6 +711,7 @@ class Evaluator:
             a, b = to_str(a), to_str(b)
             if len(a) + len(b) > MAX_STRING:
                 raise Unresolved("the string is too long")
+            self.spend(len(a) + len(b))
             return a + b
         if op == "==":
             return lua_eq(a, b)
@@ -772,7 +814,7 @@ def describe_action(act):
         if verb in fixed:
             return fixed[verb]
         if verb == "float":
-            return {"enable": "Float window", "disable": "Tile window"}.get(tab.get("action"), "Toggle floating")
+            return {"enable": "Float window", "disable": "Tile window"}.get(str(tab.get("action")), "Toggle floating")
         if verb == "resize":
             return "Resize window" + (" " + option_text(tab) if tab else "")
         if verb == "move":
@@ -820,9 +862,21 @@ class Discovery:
         self.loop_work = MAX_LOOP_WORK
         # inside hl.on("hyprland.start", function() ... end): run once when Hyprland starts (the usual place for autostart lines)
         self.at_start = False
+        self.room = MAX_ANSWER
+
+    def put(self, found, rec):
+        """Adds rec to one list of the answer. When the answer is full the rest is left out, and one entry says so."""
+        if self.room <= 0:
+            return
+        self.room -= size_of(rec)
+        if self.room <= 0:
+            self.unreadable.append({"file": rec.get("file") or rec["path"][:MAX_STRING], "line": rec["line"], "raw": "",
+                                    "reason": "the config is too big: what follows is not listed"})
+            return
+        found.append(rec)
 
     def add_file(self, path, missing=False, frm=None, line=None):
-        self.files.append({"path": str(path), "missing": missing, "from": str(frm) if frm else None, "line": line})
+        self.put(self.files, {"path": str(path), "missing": missing, "from": str(frm) if frm else None, "line": line})
 
     def cur(self):
         return self.stack[-1]
@@ -857,7 +911,8 @@ class Discovery:
             self.unreadable.append({"file": str(path), "line": 0, "raw": "", "reason": "cannot read file: " + str(e.strerror)})
             return
         clean = blank_comments(text)
-        self.stack.append({"path": str(path), "text": text, "nl": [m.start() for m in re.finditer("\n", text)], "pos": 0})
+        self.stack.append({"path": str(path), "text": text, "nl": [m.start() for m in re.finditer("\n", text)], "pos": 0,
+                           "lines": text.split("\n"), "docs": {}})
         try:
             self.last_return = None
             ret = self.scan(clean, 0, len(clean), {}, False, None)
@@ -874,7 +929,9 @@ class Discovery:
         says the bind is for (the Keybinds window shows its first sentence). Only `--` lines count; a blank
         line, code or a block comment ends it. Commented-out code inside the block is skipped, and a block
         that reaches the top of the file is the file's header, not the bind's: "" then."""
-        lines = self.cur()["text"].split("\n")
+        lines, docs = self.cur()["lines"], self.cur()["docs"]
+        if line in docs:
+            return docs[line]
         out = []
         i = line - 2
         while 0 <= i < len(lines):
@@ -883,16 +940,17 @@ class Discovery:
                 break
             body = s.lstrip("-").strip()
             if not re.match(r"(hl\.|local\s|require\b|return\b|[A-Za-z_][\w.]*\s*=[^=])", body):
-                out.insert(0, body)
+                out.append(body)
             i -= 1
-        if i < 0:
-            return ""
-        return " ".join(x for x in out if x)
+        docs[line] = "" if i < 0 else " ".join(x for x in out[::-1] if x)
+        return docs[line]
 
     def bad(self, start, end, reason):
-        self.unreadable.append({"file": self.cur()["path"], "line": self.line_of(start), "raw": self.raw_of(start, end), "reason": reason})
+        self.put(self.unreadable, {"file": self.cur()["path"], "line": self.line_of(start), "raw": self.raw_of(start, end), "reason": reason})
 
     def record_call(self, kind, node, start, end, env, in_loop):
+        if self.room <= 0:
+            return
         f, line, raw, args = self.cur()["path"], self.line_of(start), self.raw_of(start, end), node[2]
         try:
             if kind == "hl.bind":
@@ -909,9 +967,9 @@ class Discovery:
                 text = describe_action(act)
                 opts = self.ev.table_partial(args[2], env)[0] if len(args) > 2 else {}
                 mods, key = split_keys(keys)
-                self.binds.append({"file": f, "line": line, "mods": mods, "key": key, "action": text, "raw": raw,
-                                   "flags": [k for k, v in opts.items() if isinstance(k, str) and v is True],
-                                   "from_loop": in_loop, "doc": self.doc_above(line)})
+                self.put(self.binds, {"file": f, "line": line, "mods": mods, "key": key, "action": text, "raw": raw,
+                                      "flags": [k for k, v in opts.items() if isinstance(k, str) and v is True],
+                                      "from_loop": in_loop, "doc": self.doc_above(line)})
             elif kind == "hl.exec_cmd":
                 if not args:
                     raise Unresolved("exec_cmd without a command")
@@ -928,7 +986,7 @@ class Discovery:
                 rest = {k: v for k, v in opts.items() if k != "workspace"}
                 if rest:
                     rec["options"] = rest
-                self.execs.append(rec)
+                self.put(self.execs, rec)
             elif kind == "hl.window_rule":
                 if not args:
                     raise Unresolved("window rule without arguments")
@@ -936,9 +994,9 @@ class Discovery:
                 if "workspace" not in rule:
                     return  # only the rules that place a window on a workspace are reported
                 match = rule.get("match") if isinstance(rule.get("match"), dict) else {}
-                self.window_rules.append({"file": f, "line": line, "name": to_str(rule.get("name", "")),
-                                          "match": {k: to_str(v) for k, v in match.items() if isinstance(k, str)},
-                                          "workspace": to_str(rule["workspace"]), "raw": raw})
+                self.put(self.window_rules, {"file": f, "line": line, "name": to_str(rule.get("name", "")),
+                                             "match": {k: to_str(v) for k, v in match.items() if isinstance(k, str)},
+                                             "workspace": to_str(rule["workspace"]), "raw": raw})
             elif kind == "hl.workspace_rule":
                 if not args:
                     raise Unresolved("workspace rule without arguments")
@@ -949,7 +1007,7 @@ class Discovery:
                 rec = {"file": f, "line": line, "workspace": to_str(rule["workspace"]), "rules": rest, "raw": raw}
                 if bad:
                     rec["unresolved"] = bad
-                self.workspace_rules.append(rec)
+                self.put(self.workspace_rules, rec)
             else:
                 cfg, bad = {}, []
                 if args:
@@ -961,7 +1019,7 @@ class Discovery:
                 rec = {"file": f, "line": line, "raw": raw, "config": cfg}
                 if bad:
                     rec["unresolved"] = bad
-                self.monitors.append(rec)
+                self.put(self.monitors, rec)
         except Unresolved as e:
             self.bad(start, end, str(e))
 
@@ -1011,7 +1069,7 @@ class Discovery:
             if word == "for":
                 i = self.do_for(text, i, env, ctx)
             elif word == "function":
-                stop = find_block_end(text, i)
+                stop = block_ends(text).get(i, -1)
                 if stop < 0:
                     return ret
                 # the start-up callback runs once, with nothing passed in: its calls count like the file's own (an autostart
@@ -1099,7 +1157,7 @@ class Discovery:
 
     def do_for(self, text, i, env, ctx):
         """text[i] is just after `for`. Returns the index after the loop's `end`."""
-        end = find_block_end(text, i, 1)
+        end = block_ends(text).get(i, -1)
         if end < 0:
             return i
         header = re.compile(r"\s*([A-Za-z_]\w*)\s*=(?!=)").match(text, i)
@@ -1134,7 +1192,7 @@ class Discovery:
                     v += st_v
                     if len(values) > MAX_LOOP:
                         raise Unresolved("loop runs more than %d times" % MAX_LOOP)
-                cost = len(values) * (end - body_start + 10)
+                cost = len(values) * (end - body_start + len(env) + 10)
                 if cost > self.loop_work:
                     self.loop_work = 0
                     raise Unresolved("the loops are too big to expand")
@@ -1244,7 +1302,7 @@ def discover_conf(main, root):
         try:
             lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError as e:
-            d.unreadable.append({"file": key, "line": 0, "raw": "", "reason": "cannot read file: " + str(e.strerror)})
+            d.put(d.unreadable, {"file": key, "line": 0, "raw": "", "reason": "cannot read file: " + str(e.strerror)})
             return
         depth, submap = 0, ""
         for no, orig in enumerate(lines, 1):
@@ -1264,16 +1322,19 @@ def discover_conf(main, root):
             raw = re.sub(r"\s+", " ", orig.strip())
             try:
                 if k.startswith("$"):
-                    variables[k[1:]] = expand_vars(v, variables)
+                    v = expand_vars(v, variables)
+                    d.ev.spend(len(v))
+                    variables[k[1:]] = v
                     continue
                 if depth:
                     continue
                 v = expand_vars(v, variables)
+                d.ev.spend(len(v))
             except Unresolved as e:
-                d.unreadable.append({"file": key, "line": no, "raw": clip(raw), "reason": str(e)})
+                d.put(d.unreadable, {"file": key, "line": no, "raw": clip(raw), "reason": str(e)})
                 continue
             if k == "source" and nesting >= MAX_NESTING:
-                d.unreadable.append({"file": key, "line": no, "raw": raw, "reason": "files sourced too deeply"})
+                d.put(d.unreadable, {"file": key, "line": no, "raw": raw, "reason": "files sourced too deeply"})
             elif k == "source":
                 target = os.path.expanduser(v)
                 if not os.path.isabs(target):
@@ -1291,36 +1352,36 @@ def discover_conf(main, root):
                 cfg.update(zip(("mode", "position", "scale"), parts[1:4]))
                 if len(parts) > 4:
                     cfg["extra"] = parts[4:]
-                d.monitors.append({"file": key, "line": no, "raw": raw, "config": cfg})
+                d.put(d.monitors, {"file": key, "line": no, "raw": raw, "config": cfg})
             elif k == "workspace":
                 parts = [x.strip() for x in v.split(",")]
                 rules = {}
                 for p in parts[1:]:
                     rk, sep, rv = p.partition(":")
                     rules[rk.strip()] = {"true": True, "false": False}.get(rv.strip(), rv.strip()) if sep else True
-                d.workspace_rules.append({"file": key, "line": no, "workspace": parts[0], "rules": rules, "raw": raw})
+                d.put(d.workspace_rules, {"file": key, "line": no, "workspace": parts[0], "rules": rules, "raw": raw})
             elif re.fullmatch(r"bind[a-z]*", k):
                 letters = k[4:]
                 if any(ch not in CONF_FLAGS and ch != "d" for ch in letters):
-                    d.unreadable.append({"file": key, "line": no, "raw": raw, "reason": "unknown bind flag in " + k})
+                    d.put(d.unreadable, {"file": key, "line": no, "raw": raw, "reason": "unknown bind flag in " + k})
                     continue
                 size = 5 if "d" in letters else 4  # mods, key, [description,] dispatcher, argument
                 fields = [x.strip() for x in v.split(",", size - 1)]
                 if len(fields) < size - 1:
-                    d.unreadable.append({"file": key, "line": no, "raw": raw, "reason": "too few fields in bind"})
+                    d.put(d.unreadable, {"file": key, "line": no, "raw": raw, "reason": "too few fields in bind"})
                     continue
                 fields += [""] * (size - len(fields))
                 flags = [CONF_FLAGS[ch] for ch in letters if ch in CONF_FLAGS]
                 try:
                     action = conf_action(fields[size - 2], fields[size - 1], "m" in letters)
                 except Unresolved as e:
-                    d.unreadable.append({"file": key, "line": no, "raw": raw, "reason": str(e)})
+                    d.put(d.unreadable, {"file": key, "line": no, "raw": raw, "reason": str(e)})
                     continue
                 rec = {"file": key, "line": no, "mods": [x.upper() for x in re.split(r"[\s_+]+", fields[0]) if x],
                        "key": fields[1], "action": action, "raw": raw, "flags": flags, "from_loop": False}
                 if submap:
                     rec["submap"] = submap
-                d.binds.append(rec)
+                d.put(d.binds, rec)
 
     read(main)
     return d
@@ -2490,7 +2551,7 @@ def main():
         sys.stdout.write("\n")
         return 0 if result["ok"] else 1
     if args.cmd == "programs":
-        json.dump(programs(args.root), sys.stdout, ensure_ascii=False)
+        json.dump(programs(args.root), sys.stdout, ensure_ascii=False, default=str)
         sys.stdout.write("\n")
         return 0
     result = discover(args.root)
