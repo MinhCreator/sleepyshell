@@ -12,6 +12,7 @@ CODE is a VCP code in hex or decimal: 0x10 brightness, 0x12 contrast, 0x60 input
 0x14 colour preset. Python standard library only: it speaks DDC/CI itself on /dev/i2c-N
 (needs the i2c-dev module and access to the display buses, see CLAUDE.md), so no ddcutil.
 """
+import contextlib
 import fcntl
 import json
 import os
@@ -24,6 +25,7 @@ DDC_ADDR = 0x37
 HOST = 0x51       # source address of the host in a DDC/CI message
 DEST = 0x6E       # the monitor's write address (0x37 << 1), part of every checksum
 REPLY_SRC = 0x50  # used for the reply checksum
+WAIT = 10         # seconds behind another command, below the 20 that the shell gives one command
 
 
 def checksum(first, data):
@@ -31,6 +33,33 @@ def checksum(first, data):
     for b in data:
         c ^= b
     return c
+
+
+@contextlib.contextmanager
+def one_at_a_time(n):
+    """Wait for the command that has this bus: a bus handles one request at a time, and the Shell and Sleepysettings both
+    send. Without a usable lock, or behind a command that hangs, this one goes on: a garbled answer is the worst that can
+    come of it."""
+    folder, fd = os.environ.get("XDG_RUNTIME_DIR") or "", None
+    try:
+        # only a folder of this user alone, so that nobody else can hold the lock
+        st = os.stat(folder) if os.path.isabs(folder) else None
+        if st and st.st_uid == os.getuid() and not st.st_mode & 0o022:
+            fd = os.open(f"{folder}/sleepyshell-ddc-{n}.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+            end = time.monotonic() + WAIT
+            while time.monotonic() < end:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    time.sleep(0.02)
+    except OSError as e:
+        print(f"ddc: no lock ({e}); running without it", file=sys.stderr)
+    try:
+        yield
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 
 class Bus:
@@ -192,21 +221,18 @@ def main(argv):
     if cmd not in ("get", "set", "caps"):
         print(f"ddc: unknown command {cmd}", file=sys.stderr)
         return 2
-    bus = None
     try:
-        bus = Bus(int(args[0]))
-        if cmd == "get":
-            print(json.dumps(bus.get(int(args[1], 0))))
-        elif cmd == "set":
-            bus.set(int(args[1], 0), int(args[2], 0))
-        elif cmd == "caps":
-            print(json.dumps(parse_caps(bus.caps())))
+        n = int(args[0])
+        with one_at_a_time(n), contextlib.closing(Bus(n)) as bus:
+            if cmd == "get":
+                print(json.dumps(bus.get(int(args[1], 0))))
+            elif cmd == "set":
+                bus.set(int(args[1], 0), int(args[2], 0))
+            elif cmd == "caps":
+                print(json.dumps(parse_caps(bus.caps())))
     except (OSError, ValueError, IndexError) as e:
         print(json.dumps({"error": str(e)}))
         return 1
-    finally:
-        if bus:
-            bus.close()
     return 0
 
 

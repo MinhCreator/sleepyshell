@@ -7,13 +7,12 @@ import Quickshell.Services.SystemTray
 import qs
 import qs.components
 import qs.services
-import "../../../services/LocalImage.js" as LocalImage
 
 // StatusNotifier tray. Quickshell registers org.kde.StatusNotifierWatcher itself,
 // so the gdbus wait in autostart.lua keeps working. Left: activate, middle: secondary,
 // right: the item's menu, drawn themed by TrayMenu. An icon that cannot be shown locally (a URL, a
 // theme icon that does not exist, a file that fails to load) draws the generic app glyph instead of
-// Quickshell's checkerboard; nothing is ever fetched (iconSource).
+// Quickshell's checkerboard; nothing is ever fetched (ImageGate).
 RowLayout {
     id: root
     required property var bar
@@ -189,35 +188,8 @@ RowLayout {
         }
     }
 
-    // what the tray's image loads: a file only as its checked copy
+    // what the tray's image loads: null while a file is checked, "" for the glyph
     function shownIcon(icon) {
-        return ImageGate.url(root.iconSource(icon)); // qmllint disable unqualified
-    }
-
-    // A tray icon as a local source only (LocalImage.js), else "" (the glyph shows). Quickshell gives
-    // "image://icon/<name>", "image://icon/<name>?path=<dir>" (the app's own icon folder) or its pixmap
-    // provider. A bare name is the theme icon only when the theme has it, a path or file: URL loads as a
-    // file, and anything else (a web address) never loads: the same rules as Notifs.localIcon, kept here
-    // so the tray does not start the notification server. For a folder the theme icon wins, else the
-    // file in that folder when the folder is an absolute path.
-    function iconSource(icon) {
-        const s = String(icon ?? "");
-        if (!s.includes("?path=")) {
-            if (!s.startsWith("image://icon/"))
-                return LocalImage.only(s);
-            const name = s.slice("image://icon/".length);
-            if (name.startsWith("/"))
-                return LocalImage.fileUrl(name);
-            if (name.startsWith("file:"))
-                return LocalImage.fromFileUrl(name);
-            // no slash: "../.." walks out of the icon theme (Notifs.localIcon)
-            if (name === "" || name.includes(":") || name.includes("?") || name.includes("/"))
-                return "";
-            return Quickshell.iconPath(name, true);
-        }
-        const [name, path] = s.split("?path=");
-        const file = name.slice(name.lastIndexOf("/") + 1);
-        // no folder is longer than PATH_MAX, and the pattern takes the square of a long run of slashes
-        return Quickshell.iconPath(file, true) || (path.length > 4096 ? "" : LocalImage.fileUrl(path.replace(/\/+$/, "") + "/" + file));
+        return ImageGate.safe(icon, "tray"); // qmllint disable unqualified
     }
 }
