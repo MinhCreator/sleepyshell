@@ -9,6 +9,8 @@
   theme.py --preset ... --dry-run      render into a temp dir and print the paths, change nothing
   theme.py --auto                      the automatic wallpaper changer's step: the next wallpaper by the Theme tab's order
                                        (random or by name), never the one on screen; does nothing while the session is locked
+  theme.py --write-palette FILE        the palette on stdin (JSON, {"role": "#rrggbb"}) into FILE's [palette] section,
+                                       every other byte kept; nothing calls it yet
 
 With a community theme chosen (settings key themePreset, "family:variant"; "" is Sleepytheme) a new
 wallpaper only sets the wallpaper and renders the preset again; matugen is not run. `--palette` always
@@ -28,7 +30,7 @@ dark/light mode. An unknown placeholder, or an output_path that is a link to a m
 anything is written. The shell's palette goes to the file the shell reads (settings key pathColors), from a built-in list
 of roles when no template writes that file. A pathColors other than the default must be a full path to a palette file
 or to no file yet, else nothing is written. THEME_SETTINGS (a .toml, or a .json by its suffix) and THEME_MATUGEN_CONFIG point it at other files (tests).
-A settings file that exists but does not parse stops every run but --list-presets (exit 9, with a notification
+A settings file that exists but does not parse stops every theme run but --list-presets (exit 9, with a notification
 saying why): the wallpaper and the colours would otherwise come from the defaults.
 """
 import colorsys
@@ -493,6 +495,78 @@ def apply_preset(spec, cfg, dry):
     return 0
 
 
+# the line above a [palette] section the writer adds
+PALETTE_NOTE = "# The theme's colours, written by sleepyshell: the next theme run replaces edits made by hand"
+
+
+def with_palette(text, palette):
+    """text with `palette` ({role: "#rrggbb"}) as its [palette] section, every other byte as it was. The section starts and
+    ends where Settings.paletteText has it: a `[` at the start of a line is always a header, and the comment lines right
+    above the next one are that section's. The header line and the comment above it stay, so the note is never doubled."""
+    nl = "\r\n" if "\r\n" in text else "\n"
+    lines = re.split(r"(?<=\n)", text)
+    body = "".join(f'{role} = "{colour}"{nl}' for role, colour in palette.items())
+    header = next((i for i, l in enumerate(lines) if re.match(r"\ufeff?\s*\[\s*palette\s*\]", l)), None)
+    if header is None:
+        if text and not text.endswith("\n"):
+            text += nl
+        return f"{text}{nl if text else ''}{PALETTE_NOTE}{nl}[palette]{nl}{body}"
+    if not lines[header].endswith("\n"):
+        lines[header] += nl
+    end = next((i for i in range(header + 1, len(lines)) if re.match(r"\s*\[", lines[i])), None)
+    if end is None:
+        end = len(lines)
+    else:
+        while re.match(r"\s*#", lines[end - 1]):
+            end -= 1
+    while not lines[end - 1].strip():
+        end -= 1
+    return "".join(lines[:header + 1]) + body + "".join(lines[end:])
+
+
+def write_palette(path):
+    """--write-palette: the palette on stdin into the [palette] section of this settings file. A file that is not there is
+    not made: an old settings.json beside it would no longer be read."""
+    def refuse(why):
+        print(f"theme: palette not written: {why}", file=sys.stderr)
+        return 1
+
+    try:
+        palette = json.loads(sys.stdin.buffer.read())
+    except (ValueError, RecursionError):
+        return refuse("the colours are not JSON")
+    if not isinstance(palette, dict) or not palette:
+        return refuse('the colours are not a list of roles like {"surface": "#1a2b3c"}')
+    for role, colour in palette.items():
+        if not re.fullmatch(r"[A-Za-z0-9_]+", role):
+            return refuse(f"{role!r} is not a role name")
+        if not (isinstance(colour, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", colour)):
+            return refuse(f"'{role}' is not a colour like \"#1a2b3c\"")
+    path = Path(path)
+    try:
+        # bytes, so that line ends and a byte order mark stay as they are
+        text = path.read_bytes().decode()
+        before = tomllib.loads(text.removeprefix("\ufeff"))
+    except OSError as exc:
+        return refuse(f"{path} cannot be read ({exc.strerror})")
+    except (ValueError, RecursionError):
+        return refuse(f"{path} does not parse")
+    new = with_palette(text, palette)
+    # the lines were found by their look: read the result and hold it against the file
+    try:
+        after = tomllib.loads(new.removeprefix("\ufeff"))
+    except (ValueError, RecursionError):
+        after = {}
+    before.pop("palette", None)
+    if after.pop("palette", None) != palette or after != before:
+        return refuse(f"{path} would change outside [palette], or [palette] would not hold just these colours")
+    try:
+        write_atomic(path, new)
+    except OSError as exc:
+        return refuse(f"{path} cannot be written ({exc.strerror or exc})")
+    return 0
+
+
 def notify(title, text):
     if shutil.which("notify-send"):
         subprocess.run(["notify-send", "-a", "Sleepy Shell", title, text],
@@ -503,6 +577,8 @@ def main(argv):
     if argv and argv[0] in ("-h", "--help"):
         print(__doc__.strip())
         return 0
+    if len(argv) == 2 and argv[0] == "--write-palette":
+        return write_palette(argv[1])
     if "--list-presets" in argv:
         print(json.dumps(list_presets(), indent=2, ensure_ascii=False))
         return 0
