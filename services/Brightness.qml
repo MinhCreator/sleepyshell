@@ -12,12 +12,10 @@ import Quickshell.Io
 // so the value is read again every few seconds while a backlight exists.
 //
 // External monitors over DDC/CI, through scripts/ddc.py: `list` once at start and on every
-// screen change, `get` on demand (the control centre opening calls readDdc), `set` throttled per bus: one
-// write in flight, the latest value wins, 150 ms between writes (DDC is slow, about a second per write).
+// screen change, `get` on demand (the control centre opening calls readDdc), `set` for a slider. Reads and
+// writes go through MonitorQueue, which spaces them out and keeps the latest value.
 // Per output the level is 0..100 (ddcLevel, -1 until read); `rows` is what the control centre draws: the
 // laptop backlight (when present) and one entry per DDC monitor, with `ok`/`reason` for the greyed ones.
-// `ddcCommand` is the command prefix that is run with list/get/set appended; tests point it at a fake
-// script, so nothing real is written.
 Singleton {
     id: root
 
@@ -64,7 +62,7 @@ Singleton {
         writeGap.restart();
     }
 
-    // the backlight write; DDC outputs have their own queue (workers below)
+    // the backlight write; DDC outputs go through MonitorQueue
     function write(kind, id, value) {
         if (kind === "backlight")
             Quickshell.execDetached(["busctl", "call", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session", "SetBrightness", "ssu", "backlight", id, String(value)]);
@@ -78,17 +76,11 @@ Singleton {
     }
 
     // ---- external monitors over DDC/CI ----
-    property var ddcCommand: ["python3", "-I", Quickshell.shellPath("scripts/ddc.py")]
-    // pause between two writes to one bus
-    property int ddcSpacing: 150
-    readonly property string ddcCode: "0x10"
+    readonly property int ddcCode: 0x10
     readonly property bool ddcUsable: Deps.has("python3")
 
     // [{ output: "DP-1", bus: 5, model: "...", access: true, pct: -1..100, max: 100, error: "" }]
     property var ddc: []
-    // the buses that get a worker (a write queue each), changed only when the set changes
-    property var ddcBuses: []
-    property var workers: ({})
 
     function refreshDdc() {
         if (root.ddcUsable && !lister.running)
@@ -119,9 +111,6 @@ Singleton {
         });
         if (JSON.stringify(next) !== JSON.stringify(old))
             root.ddc = next;
-        const buses = next.filter(m => m.access).map(m => m.bus);
-        if (JSON.stringify(buses) !== JSON.stringify(root.ddcBuses))
-            root.ddcBuses = buses;
     }
 
     // change fields of one monitor's entry (a new array, so bindings update)
@@ -131,8 +120,21 @@ Singleton {
 
     // read every reachable monitor's level, now (the control centre opened)
     function readDdc() {
-        for (const b of root.ddcBuses)
-            root.workers[b]?.read();
+        for (const m of root.ddc) {
+            if (m.access && !MonitorQueue.has("set", m.bus, root.ddcCode) && !MonitorQueue.has("get", m.bus, root.ddcCode))
+                MonitorQueue.add({ kind: "get", bus: m.bus, code: root.ddcCode, done: r => root.gotLevel(m.bus, r) });
+        }
+    }
+
+    // a monitor's answer: { current, max }, in its own range (0 to 100 on nearly all)
+    function gotLevel(bus, r) {
+        // a value still on its way out is newer than this reading
+        if (MonitorQueue.has("set", bus, root.ddcCode))
+            return;
+        if (r && typeof r.current === "number" && r.max > 0)
+            root.patchDdc(bus, { pct: Math.round(r.current / r.max * 100), max: r.max, error: "" });
+        else
+            root.patchDdc(bus, { error: "The monitor does not answer" });
     }
 
     // 0..100, -1 while unknown
@@ -146,7 +148,7 @@ Singleton {
             return;
         const v = Math.max(0, Math.min(100, Math.round(pct)));
         root.patchDdc(m.bus, { pct: v });
-        root.workers[m.bus]?.request(v);
+        MonitorQueue.add({ kind: "set", bus: m.bus, code: root.ddcCode, value: Math.round(v / 100 * m.max) });
     }
 
     // the label of a monitor: its EDID model, else the output name; the output is added when two share a model
@@ -186,7 +188,7 @@ Singleton {
 
     Process {
         id: lister
-        command: root.ddcCommand.concat(["list"])
+        command: MonitorQueue.command.concat(["list"])
         stdout: StdioCollector {
             onStreamFinished: root.gotList(text)
         }
@@ -205,82 +207,6 @@ Singleton {
         onTriggered: root.refreshDdc()
     }
     Component.onCompleted: root.refreshDdc()
-
-    // one worker per reachable bus: its reads and its throttled writes
-    Variants {
-        model: root.ddcBuses
-
-        QtObject {
-            id: w
-            required property int modelData
-            readonly property int bus: w.modelData
-            property int queued: -1
-            property bool waiting: false
-
-            // the monitor's own 0..max range (100 on nearly all)
-            function maxOf() {
-                return root.ddc.find(m => m.bus === w.bus)?.max ?? 100;
-            }
-
-            function busy() {
-                return setter.running || gap.running || w.waiting;
-            }
-
-            function read() {
-                if (!getter.running && !w.busy())
-                    getter.running = true;
-            }
-
-            // a slider drag makes dozens of these: one write goes out, the rest collapse to the latest
-            function request(pct) {
-                w.queued = pct;
-                if (setter.running || gap.running)
-                    w.waiting = true;
-                else
-                    w.flush();
-            }
-
-            function flush() {
-                w.waiting = false;
-                setter.command = root.ddcCommand.concat(["set", String(w.bus), root.ddcCode, String(Math.round(w.queued / 100 * w.maxOf()))]);
-                setter.running = true;
-            }
-
-            function gotLevel(text) {
-                // a value still on its way out is newer than this reading
-                if (w.busy())
-                    return;
-                let r = null;
-                try {
-                    r = JSON.parse(text);
-                } catch (e) {
-                    r = null;
-                }
-                if (r && typeof r.current === "number" && r.max > 0)
-                    root.patchDdc(w.bus, { pct: Math.round(r.current / r.max * 100), max: r.max, error: "" });
-                else
-                    root.patchDdc(w.bus, { error: "The monitor does not answer" });
-            }
-
-            Component.onCompleted: root.workers[w.bus] = w
-            Component.onDestruction: delete root.workers[w.bus]
-
-            property Process getter: Process {
-                command: root.ddcCommand.concat(["get", String(w.bus), root.ddcCode])
-                stdout: StdioCollector {
-                    onStreamFinished: w.gotLevel(text)
-                }
-            }
-            property Process setter: Process {
-                onExited: gap.restart()
-            }
-            property Timer gap: Timer {
-                interval: root.ddcSpacing
-                onTriggered: if (w.waiting)
-                    w.flush()
-            }
-        }
-    }
 
     // ---- reading sysfs ----
     Process {

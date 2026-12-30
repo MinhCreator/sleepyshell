@@ -221,8 +221,8 @@ named under `hypridle.conf`.
   the default only when it is a full path to a palette file or to no file yet.
 - Over DDC/CI, only VCP codes on an allow-list (brightness, contrast, colour preset, input source) and only
   values the monitor lists in its capabilities. Factory reset and power mode are refused twice, once when asked
-  and once before the write leaves the queue. The udev rule that grants access to the display buses is shown
-  for the user to install and never installed by the shell.
+  and once before the write leaves the queue (`services/MonitorQueue.qml`). The udev rule that grants access to the
+  display buses is shown for the user to install and never installed by the shell.
 
 ## What the installer does
 

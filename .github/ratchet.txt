@@ -37,7 +37,7 @@
 1 unqualified services/InputShow.qml
 32 missing-property services/LowBattery.qml
 1 incompatible-type services/MonitorCtl.qml
-15 missing-property services/MonitorCtl.qml
+11 missing-property services/MonitorCtl.qml
 3 missing-property services/MonitorPolicy.qml
 1 unqualified services/MonitorPolicy.qml
 2 missing-property services/Net.qml
