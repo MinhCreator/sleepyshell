@@ -8,11 +8,12 @@ import qs.sleepybar.components
 
 // Bell with the number of waiting notifications; click: dropdown with the list (the bar is the
 // notification daemon, see services/Notifs.qml). Only on the bar while something is waiting
-// (the rule for right-island widgets that matter sometimes, like the updater).
+// (the rule for right-island widgets that matter sometimes, like the updater), or while a program is muted, so
+// that the mute can be seen and ended.
 BarButton {
     id: root
     required property var bar
-    readonly property bool shown: Notifs.count > 0
+    readonly property bool shown: Notifs.count > 0 || Notifs.mutedList.length > 0 // qmllint disable unqualified
     inset: true
 
     glyph: Notifs.dnd ? 0xF009B : 0xF009A
@@ -25,8 +26,12 @@ BarButton {
     Connections {
         target: Notifs
         function onCountChanged() {
-            if (Notifs.count === 0)
-                pop.open = false;
+            if (!root.shown)
+                pop.open = false; // qmllint disable missing-property
+        }
+        function onMutedListChanged() {
+            if (!root.shown)
+                pop.open = false; // qmllint disable missing-property
         }
     }
 
@@ -145,6 +150,38 @@ BarButton {
             Layout.margins: 4
             implicitHeight: 1
             color: Theme.containerHighest
+        }
+
+        // the muted programs (Notifs.mute)
+        Repeater {
+            model: Notifs.mutedList // qmllint disable unqualified
+
+            RowLayout {
+                id: mutedRow
+                required property var modelData
+                Layout.fillWidth: true
+                Layout.leftMargin: 8
+                Layout.rightMargin: 4
+                spacing: 8
+
+                Text {
+                    Layout.fillWidth: true
+                    text: mutedRow.modelData.name + " muted until " + Qt.formatTime(new Date(mutedRow.modelData.until), "HH:mm")
+                    // app text, never markup
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    font.family: Theme.font // qmllint disable unqualified
+                    font.pixelSize: Theme.fontSize - 1 // qmllint disable unqualified
+                    color: Theme.fgMuted // qmllint disable unqualified
+                }
+
+                BarButton {
+                    text: "Unmute"
+                    hpad: 8
+                    glued: false
+                    onClicked: Notifs.unmute(mutedRow.modelData.program) // qmllint disable unqualified
+                }
+            }
         }
 
         // room around the cards for their hover lift and tilt: the list clips, and a card scaled to

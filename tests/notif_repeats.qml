@@ -166,6 +166,47 @@ ShellRoot {
         Notifs.dismissSwiped(Notifs.groupedList[0]);
         check(Notifs.count === 1 && !Notifs.clearing, "Clear all left " + Notifs.count);
 
+        // ---- mute, on a clock of the test's own ----
+        Notifs.clearAll();
+        let now = 1000000;
+        Notifs.clock = () => now;
+        yield send("Spam", "Ping", "again");
+        card.notif = Notifs.groupedList[0];
+        card.active = true;
+        check(find(card.item, "mute") === null, "one Notification alone offers a mute");
+        yield send("Spam", "Ping", "again");
+        card.notif = Notifs.groupedList[0];
+        check(find(card.item, "mute")?.text === "Mute Spam for 10 min", "no mute button on repeats");
+        find(card.item, "mute").clicked(null);
+        card.active = false;
+        check(Notifs.mutedList.length === 1 && Notifs.mutedList[0].until === now + 600000, "not muted for 10 min");
+        check(Notifs.popups.length === 0, "the muted program's toast stayed");
+        yield send("Spam", "Ping", "again");
+        yield send("Spam", "News", "another text");
+        check(Notifs.popups.length === 0, "a muted program made a toast");
+        check(Notifs.count === 4, "a muted program's are not listed: " + Notifs.count);
+        yield send("Calm", "Ping", "again");
+        check(Notifs.popups.length === 1, "another program is muted too");
+        yield send("Spam", "Fire", "critical", { critical: true });
+        yield send("Spam", "Fire", "critical", { critical: true });
+        check(Notifs.popups.length === 2, "a critical one of a muted program made no toast");
+        check(!Notifs.canMute(Notifs.list[0]), "a critical one offers a mute");
+
+        now += 599999;
+        yield send("Spam", "Late", "still muted");
+        check(Notifs.popups.length === 2, "the mute ended early");
+        now += 1;
+        yield send("Spam", "Later", "not muted");
+        check(Notifs.popups.length === 3, "the mute did not end after 10 minutes");
+        Notifs.pruneMutes();
+        check(Notifs.mutedList.length === 0, "an ended mute is still listed");
+
+        // ended early by hand
+        Notifs.mute(Notifs.list[0]);
+        Notifs.unmute(Notifs.mutedList[0].program);
+        yield send("Spam", "Back", "unmuted");
+        check(Notifs.popups.some(p => p.summary === "Back"), "unmute did not end the mute");
+
         // ---- two requests that each wait for an answer are two cards ----
         Notifs.clearAll();
         const approve = "['default', 'Open', 'approve', 'Approve', 'deny', 'Deny']";
@@ -207,6 +248,13 @@ ShellRoot {
         yield send("Flood", "f", "two", { critical: true, replaces: again });
         check(Notifs.groupedList.length === 2 && Notifs.countOf(Notifs.list[0]) + Notifs.countOf(Notifs.list[2]) === 3,
               "an update kept its old key: " + Notifs.groupedList.length);
+
+        // ---- a name of spaces is no name ----
+        Notifs.clearAll();
+        yield send("   ", "blank", "x");
+        check(!Notifs.canMute(Notifs.list[0]), "a sender of spaces can be muted: '" + Notifs.programName(Notifs.list[0]) + "'");
+        yield send(" \u200b ", "blank", "y", { entry: "org.example.quiet" });
+        check(Notifs.programName(Notifs.list[0]) === "org.example.quiet", "muted as '" + Notifs.programName(Notifs.list[0]) + "'");
     }
 
     Component.onCompleted: {

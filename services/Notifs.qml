@@ -18,6 +18,10 @@ import qs.services
 // Opening the bell's list sends the normal toasts into it (listOpen); one updated by its app (replaces_id) pops up again.
 // Repeats (NotifGroups.js) show as one with a count. All of them stay tracked; the card shows and acts on the newest,
 // and dismissing it dismisses them all. One with buttons is never grouped.
+// A card with repeats offers to mute its program for muteMinutes: no toast, still listed. Urgent ones are never
+// muted. A program is known by the names it sends (desktop entry and app name), which any program on the session
+// bus can copy: muting a copy mutes the original too, and the dropdown names what is muted. Not saved: a restart
+// or reload of the bar ends every mute.
 Singleton {
     id: root
 
@@ -139,6 +143,49 @@ Singleton {
     function countOf(n) {
         return root.membersOf(n).length;
     }
+    // ---- mute ----
+    readonly property int muteMinutes: 10
+    // a test sets its own
+    property var clock: () => Date.now()
+    property var mutes: ({})
+    // for the dropdown: [{ program, name, until }]
+    readonly property var mutedList: Object.keys(mutes).map(p => ({ program: p, name: mutes[p].name, until: mutes[p].until }))
+    function programOf(n) {
+        return n ? NotifGroups.program(NotifText.name(n.desktopEntry), NotifText.name(n.appName)) : "";
+    }
+    function programName(n) {
+        return (NotifGroups.shown(root.appLabel(n)) || NotifGroups.shown(n?.desktopEntry)).slice(0, 40);
+    }
+    function isMuted(n) {
+        return NotifGroups.muted(root.mutes, root.programOf(n), root.clock());
+    }
+    function canMute(n) {
+        return root.programOf(n) !== "" && !root.isUrgent(n) && !root.isMuted(n);
+    }
+    // its toasts go at once; urgent ones stay
+    function mute(n) {
+        if (!canMute(n))
+            return;
+        const program = programOf(n);
+        mutes = NotifGroups.withMute(mutes, program, programName(n), clock() + muteMinutes * 60000);
+        for (const p of popups.filter(p => !isUrgent(p) && programOf(p) === program))
+            unpop(p);
+    }
+    function unmute(program) {
+        mutes = NotifGroups.without(mutes, program);
+    }
+    // drops the ended ones from the dropdown; a mute ends on time without this (isMuted reads the clock)
+    function pruneMutes() {
+        mutes = NotifGroups.running(mutes, clock());
+    }
+    // ticks against the clock, not one long wait: that would run late after a suspend
+    Timer {
+        interval: 5000
+        repeat: true
+        running: root.mutedList.length > 0
+        onTriggered: root.pruneMutes()
+    }
+
     // stored in Settings
     readonly property bool dnd: Settings.dnd
     // notifications currently shown as toasts, newest first, one for each group of repeats. A repeat does not
@@ -231,11 +278,11 @@ Singleton {
         root.rung[n.id] = urgent;
     }
 
-    // A toast for n, unless do not disturb holds it back or the list is open (it shows there already);
-    // urgent ones pop up under both. Returns whether n is urgent.
+    // A toast for n, unless do not disturb or a mute holds it back or the list is open (it shows there
+    // already); urgent ones pop up under all three. Returns whether n is urgent.
     function pop(n) {
         const urgent = root.isUrgent(n);
-        if ((root.dnd || root.listOpen) && !urgent)
+        if (!urgent && (root.dnd || root.listOpen || root.isMuted(n)))
             return urgent;
         const others = root.popups.filter(p => p !== n);
         const shown = others.find(p => root.sameGroup(p, n));

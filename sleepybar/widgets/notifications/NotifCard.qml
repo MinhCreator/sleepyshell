@@ -37,6 +37,8 @@ Item {
     readonly property var previewSource: previewPath !== "" ? ImageGate.url(Notifs.fileUrl(previewPath)) : "" // qmllint disable unqualified
     // "Copied to clipboard" for a moment after a click on a screenshot, then the card goes
     property bool copied: false
+    // a card with repeats offers to mute its program (Notifs.canMute: not for urgent or unnamed ones)
+    readonly property bool offerMute: Notifs.countOf(notif) > 1 && Notifs.canMute(notif) // qmllint disable unqualified
     readonly property var extraActions: Notifs.buttonsOf(notif) // qmllint disable unqualified
     // the hover lean in degrees: 4 in the dropdown, less on the toasts (NotifPopups)
     property real tiltMax: 4
@@ -334,7 +336,7 @@ Item {
                 Flow {
                     Layout.fillWidth: true
                     Layout.topMargin: 4
-                    visible: root.extraActions.length > 0 || root.shotPath !== ""
+                    visible: root.extraActions.length > 0 || root.shotPath !== "" || root.offerMute
                     spacing: 6
 
                     // a screenshot's own actions: the click copies, these open
@@ -377,6 +379,23 @@ Item {
                             bg: Theme.tileBg
                             // invoking closes a non-resident notification by itself; a dismiss on top logged a warning
                             onClicked: modelData.invoke()
+                        }
+                    }
+
+                    Repeater {
+                        model: root.offerMute ? 1 : 0
+
+                        BarButton {
+                            objectName: "mute"
+                            onHoveredChanged: root.buttonHovers += hovered ? 1 : -1 // qmllint disable unqualified
+                            Component.onDestruction: if (hovered) // qmllint disable unqualified
+                                root.buttonHovers -= 1
+                            text: "Mute " + Notifs.programName(root.notif) + " for " + Notifs.muteMinutes + " min" // qmllint disable unqualified
+                            glyph: 0xF009B
+                            glued: false
+                            hpad: 10
+                            bg: Theme.tileBg // qmllint disable unqualified
+                            onClicked: Notifs.mute(root.notif) // qmllint disable unqualified
                         }
                     }
                 }

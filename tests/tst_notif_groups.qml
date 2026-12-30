@@ -32,4 +32,37 @@ TestCase {
     function test_parts_are_kept_apart() {
         verify(NotifGroups.key("", "ab", "c", "", "", false) !== NotifGroups.key("", "a", "bc", "", "", false));
     }
+
+    function test_program_needs_a_name() {
+        compare(NotifGroups.program("", ""), "");
+        compare(NotifGroups.program(undefined, "notify-send"), "");
+        verify(NotifGroups.program("e", "") !== "");
+        verify(NotifGroups.program("", "A") !== "");
+        verify(NotifGroups.program("e", "A") !== NotifGroups.program("", "A"));
+    }
+
+    function test_mute_ends_on_time_and_holds_one_program() {
+        const a = NotifGroups.program("", "A");
+        const b = NotifGroups.program("", "B");
+        const mutes = NotifGroups.withMute({}, a, "A", 1000);
+        verify(NotifGroups.muted(mutes, a, 0));
+        verify(NotifGroups.muted(mutes, a, 999));
+        verify(!NotifGroups.muted(mutes, a, 1000));
+        verify(!NotifGroups.muted(mutes, b, 0));
+        verify(!NotifGroups.muted(mutes, "", 0));
+    }
+
+    function test_a_name_of_spaces_is_none() {
+        compare(NotifGroups.program("", "  \u200b\t "), "");
+        compare(NotifGroups.program(" ", " notify-send "), "");
+        compare(NotifGroups.shown("  Mail\n app "), "Mail app");
+    }
+
+    function test_ended_mutes_are_dropped() {
+        const mutes = NotifGroups.withMute(NotifGroups.withMute({}, "a", "A", 1000), "b", "B", 2000);
+        verify(NotifGroups.running(mutes, 999) === mutes);
+        compare(Object.keys(NotifGroups.running(mutes, 1000)), ["b"]);
+        compare(Object.keys(NotifGroups.running(mutes, 2000)), []);
+        compare(Object.keys(NotifGroups.without(mutes, "a")), ["b"]);
+    }
 }
