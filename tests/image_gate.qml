@@ -18,6 +18,8 @@ ShellRoot {
     property bool done: false
     // files that were ready without having been loading: decoded on the thread that draws
     property var blocking: []
+    // files that are decoded as large as their sender likes
+    property var unbounded: []
 
     FloatingWindow {
         implicitWidth: 500
@@ -91,6 +93,8 @@ ShellRoot {
             let loading = "";
             const see = () => {
                 const source = String(item.source);
+                if (source.startsWith("file:") && !(item.sourceSize.width > 0 && item.sourceSize.height > 0))
+                    t.unbounded.push(source);
                 if (item.status === Image.Loading)
                     loading = source;
                 else if (source.startsWith("file:") && item.status !== Image.Null && loading !== source)
@@ -123,7 +127,7 @@ ShellRoot {
         }
         t.done = true;
         const ready = found.filter(i => i.status === Image.Ready).map(i => String(i.source));
-        console.log("GATETEST " + JSON.stringify(ready) + (t.blocking.length ? "BLOCKED" : ""));
+        console.log("GATETEST " + JSON.stringify(ready) + (t.unbounded.length ? "UNBOUNDED" : "") + (t.blocking.length ? "BLOCKED" : ""));
         Qt.quit();
     }
 
@@ -158,6 +162,8 @@ ShellRoot {
         case "card-traversal": make(card, { appIcon: "../../../../../../../../../.." + t.dir + "/fifo" }); break;
         case "card-preview": make(card, { appName: "hyprshot", image: file("fifo.png") }); break;
         case "card-good": make(card, { appName: "hyprshot", image: file("good%20%23.png") }); break;
+        // a drawing named like a screenshot: the icon, but no large preview
+        case "card-drawing-good": make(card, { appName: "hyprshot", image: file("drawing.png") }); break;
         case "toast-good": make(toast, { appIcon: t.dir + "/good #.png" }); break;
         case "tray-fifo": inTray("image://icon/fifo.png?path=" + t.dir); break;
         case "tray-file": inTray(file("fifo.png")); break;
