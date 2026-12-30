@@ -147,7 +147,7 @@ def read_desktop(desktop_id):
 
 def xdg_default(mime):
     try:
-        r = subprocess.run(["xdg-mime", "query", "default", mime], capture_output=True, text=True, timeout=5)
+        r = subprocess.run(["xdg-mime", "query", "default", mime], capture_output=True, text=True, errors="replace", timeout=5)
     except (OSError, subprocess.SubprocessError):
         return ""
     return r.stdout.strip() if r.returncode == 0 else ""
@@ -227,7 +227,7 @@ def apply(pairs):
         before = len(errors)
         for cmd in cmds:
             try:
-                r = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+                r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=15)
                 if r.returncode != 0:
                     errors.append(cmd[0] + " failed for " + desktop + ": " + (r.stderr.strip() or str(r.returncode)))
             except (OSError, subprocess.SubprocessError) as e:
@@ -312,4 +312,6 @@ def main():
 
 
 if __name__ == "__main__":
+    # a name that is not UTF-8 is printed with "?" instead of emptying the whole answer
+    sys.stdout.reconfigure(errors="replace")
     sys.exit(main())

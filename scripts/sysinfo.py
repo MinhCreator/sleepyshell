@@ -15,7 +15,8 @@ import subprocess
 
 def read(path, default=""):
     try:
-        with open(path) as f:
+        # a mount's name need not be UTF-8: kept as it is, so the folder is still found
+        with open(path, errors="surrogateescape") as f:
             return f.read().strip()
     except OSError:
         return default
@@ -25,7 +26,7 @@ def run(cmd):
     if not shutil.which(cmd[0]):
         return ""
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=3).stdout.strip()
+        return subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=3).stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         return ""
 
@@ -83,8 +84,9 @@ def memory():
 
 def disks():
     seen, out = set(), []
-    for line in read("/proc/mounts").splitlines():
-        dev, mnt, fs = line.split()[:3]
+    # only "\n" and " " separate here: another user's mount name can hold any other character that Python splits at
+    for line in read("/proc/mounts").split("\n"):
+        dev, mnt, fs = (line.split(" ") + ["", ""])[:3]
         if not dev.startswith("/dev/") or fs not in {"ext4", "btrfs", "xfs", "f2fs", "bcachefs", "zfs", "ntfs3", "exfat"}:
             continue
         mnt = mnt.replace("\\040", " ")

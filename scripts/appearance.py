@@ -91,7 +91,7 @@ def out(obj, code=0):
 def run(name, *args):
     """(returncode, stdout) of one of the outside programs; (127, "") when it is not there."""
     try:
-        p = subprocess.run([BIN[name], *args], capture_output=True, text=True, timeout=20)
+        p = subprocess.run([BIN[name], *args], capture_output=True, text=True, errors="replace", timeout=20)
     except (OSError, subprocess.SubprocessError):
         return 127, ""
     return p.returncode, p.stdout
@@ -217,6 +217,9 @@ def icon_themes():
             continue
         for t in subs:
             if t.name in found or t.name in ("hicolor", OVERLAY) or not t.is_dir():
+                continue
+            # the settings file is UTF-8, so a folder name that is not could never be chosen
+            if any("\ud800" <= c <= "\udfff" for c in t.name):
                 continue
             idx = parse_index(t / "index.theme").get("Icon Theme", {})
             if not idx.get("Directories") or idx.get("Hidden", "").lower() == "true":
@@ -497,4 +500,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    # a path that is not UTF-8 is printed with "?" instead of emptying the whole answer
+    sys.stdout.reconfigure(errors="replace")
     sys.exit(main(sys.argv[1:]))

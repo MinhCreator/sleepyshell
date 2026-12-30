@@ -131,7 +131,8 @@ def on_screen(main=""):
     if not daemon:
         return None
     try:
-        out = subprocess.run([daemon, "query"], capture_output=True, text=True, timeout=QUERY_TIMEOUT).stdout
+        out = subprocess.run([daemon, "query"], capture_output=True, text=True, errors="surrogateescape",
+                             timeout=QUERY_TIMEOUT).stdout
     except subprocess.TimeoutExpired:
         print(f"theme: the wallpaper daemon gave no answer in {QUERY_TIMEOUT} s", file=sys.stderr)
         return None
@@ -244,7 +245,8 @@ def seed_source(wall):
                                   "-limit", "memory", "1GiB", "-limit", "map", "2GiB", "-limit", "disk", "2GiB",
                                   f"{fmt}:-[0]", "-resize", "400x400", "-colors", "16", "-depth", "8",
                                   "-format", "%c", "histogram:info:"],
-                                 stdin=f, capture_output=True, text=True, timeout=MAGICK_TIMEOUT).stdout
+                                 stdin=f, capture_output=True, text=True, errors="replace",
+                                 timeout=MAGICK_TIMEOUT).stdout
     except (OSError, subprocess.TimeoutExpired) as exc:
         print(f"theme: cannot read {wall}: {exc}", file=sys.stderr)
         return None
@@ -697,4 +699,6 @@ def run_wallpaper(argv):
 
 
 if __name__ == "__main__":
+    # a file name that is not UTF-8 is printed with "?" instead of ending the run
+    sys.stdout.reconfigure(errors="replace")
     sys.exit(main(sys.argv[1:]))
