@@ -48,12 +48,15 @@ function trimRight(s) {
 
 function parse(input) {
     var text = String(input === undefined || input === null ? "" : input).replace(/\r\n?/g, "\n");
-    if (text.charCodeAt(0) === 0xFEFF)
-        text = text.slice(1);
     var n = text.length;
+    // not even in a comment: the scripts' reader (scripts/settingsfile.py) refuses such a file too
+    var control = text.search(/[\u0000-\u0008\u000B-\u001F\u007F]/);
+    if (control >= 0)
+        return fail(text, control, "there is an invisible control character in this line");
     var p = 0;
     var sections = [{ name: "", entries: [] }];
-    var seenSections = { "": true };
+    // no prototype, so "constructor" or "__proto__" is a name like any other
+    var seenSections = Object.create(null);
     var cur = sections[0];
     var comments = [];
     var lineStart = true;
@@ -61,8 +64,9 @@ function parse(input) {
     // take time with the square of its length, and the bar froze while it read one
     var lineNo = 1;
     var counted = 0;
-    // the keys seen in the current section; no prototype, so "constructor" or "__proto__" is a key like any other
+    // the keys seen in the current section, and those above the first one
     var keys = Object.create(null);
+    var topKeys = keys;
 
     function skipSpace() {
         while (p < n && isSpace(text.charAt(p)))
@@ -75,11 +79,12 @@ function parse(input) {
             var s = parseString();
             return s;
         }
-        var m = /^[A-Za-z0-9_-]+/.exec(text.slice(p, p + 200));
-        if (!m)
+        var start = p;
+        while (p < n && BARE.test(text.charAt(p)))
+            p++;
+        if (p === start)
             throw new Failure(p, "expected a key name");
-        p += m[0].length;
-        return m[0];
+        return text.slice(start, p);
     }
 
     function parseString() {
@@ -117,8 +122,6 @@ function parse(input) {
                 }
                 continue;
             }
-            if (q === '"' && c < " " && c !== "\t")
-                throw new Failure(p, "a control character in a string must be escaped");
             out += c;
             p++;
         }
@@ -239,11 +242,15 @@ function parse(input) {
                 var nl = text.indexOf("\n", p);
                 if (close < 0 || (nl >= 0 && close > nl))
                     throw new Failure(p, "the section header is not closed");
-                var name = text.slice(p + 1, close).trim();
-                if (!BARE.test(name))
-                    throw new Failure(p, name.indexOf(".") >= 0 ? "dotted section names are not supported" : "a section name is letters, digits, _ and - only");
+                var inside = text.slice(p + 1, close);
+                var header = /^[ \t]*([A-Za-z0-9_-]+)[ \t]*$/.exec(inside);
+                if (!header)
+                    throw new Failure(p, inside.indexOf(".") >= 0 ? "dotted section names are not supported" : "a section name is letters, digits, _ and - only");
+                var name = header[1];
                 if (seenSections[name])
                     throw new Failure(p, "the section [" + name + "] appears twice");
+                if (topKeys[name])
+                    throw new Failure(p, "the name " + name + " is a key above the first section already");
                 seenSections[name] = true;
                 p = close + 1;
                 endOfLine();

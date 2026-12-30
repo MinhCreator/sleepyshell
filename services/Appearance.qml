@@ -25,7 +25,7 @@ Singleton {
     // the folder icons' templates: { templates, configured, missing, overlay, overlayBase, config }
     property var folders: ({})
     property bool foldersLoaded: false
-    // five folder icons in the colours of the shown theme: { name: svg path }
+    // the folder icons in the colours of the shown theme: { name: svg path }
     property var folderPreview: ({})
     // an apply or a set-up in progress, and what the last one said
     property bool applying: false

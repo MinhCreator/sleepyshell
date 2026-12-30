@@ -6,7 +6,6 @@ import qs
 import qs.components
 import qs.services
 import qs.sleepybar.components
-import "../../../services/LocalImage.js" as LocalImage
 import "../../../services/NotifText.js" as NotifText
 
 // Themed tray menu: the entries of a tray item's DBus menu drawn in an IslandDropdown instead of the
@@ -65,15 +64,9 @@ IslandDropdown {
         onObjectRemoved: root.pickLevel()
     }
 
-    // only icons the theme actually has (a missing one would draw Quickshell's placeholder), and only
-    // local sources (LocalImage.js): an entry's image data comes through Quickshell's pixmap provider
+    // an entry's icon, "" for none and while a file is checked
     function iconSource(ic) {
-        const s = String(ic ?? "");
-        // no slash in a theme name: the lookup itself would open a path
-        if (s.startsWith("image://icon/"))
-            return !s.slice(13).includes("/") && Quickshell.iconPath(s.slice(13), true) ? s : "";
-        // a file only as its checked copy (ImageGate)
-        return ImageGate.url(LocalImage.only(s)) ?? ""; // qmllint disable unqualified
+        return ImageGate.safe(ic, "menu") ?? ""; // qmllint disable unqualified
     }
 
     function visibleEntries(all) {

@@ -4,9 +4,10 @@ import Quickshell
 import Quickshell.Io
 import "LocalImage.js" as LocalImage
 
-// The only way a file another program named (a notification's image or icon, a tray icon) reaches an Image:
-// scripts/imagegate.py looks at it off the UI thread and answers with a private copy, or with nothing. See the
-// script for why. One helper process answers for as long as the shell runs, so an answer takes milliseconds.
+// The only way a picture another program named (a notification's image or icon, a tray icon) reaches an Image:
+// LocalImage.js says which local source it may be, and for a file scripts/imagegate.py looks at it off the UI thread and
+// answers with a private copy, or with nothing. See the script for why. One helper process answers for as long as the shell runs, so
+// an answer takes milliseconds.
 Singleton {
     id: root
 
@@ -15,13 +16,23 @@ Singleton {
     // asked and not answered yet. Not watched: written while a binding reads url()
     readonly property var waiting: new Set()
 
-    // What an Image may load for this source: a file:// URL becomes its copy, "" when refused, null until the
+    // What another program named, as a local source, else "": see LocalImage.local for the places
+    function local(source, place) {
+        return LocalImage.local(source, place, name => Quickshell.iconPath(name, true));
+    }
+
+    // The same, checked: what an Image may load, "" for nothing, null while a file is checked
+    function safe(source, place) {
+        return root.url(root.local(source, place));
+    }
+
+    // What an Image may load for this local source: a file:// URL becomes its copy, "" when refused, null until the
     // answer is in (show nothing then, not a stand-in). Sources that are no file (the icon theme, image data
     // held in memory) pass as they are. Used in bindings: they run again when the answer arrives.
     function url(source) {
         const s = String(source ?? "");
         if (!s.startsWith("file:"))
-            return s;
+            return LocalImage.only(s);
         // longer than any path (PATH_MAX, each byte written as %XX): not worth keeping or asking about
         if (s.length > 12300)
             return "";

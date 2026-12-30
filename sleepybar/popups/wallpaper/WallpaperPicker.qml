@@ -49,16 +49,12 @@ PanelWindow {
 
     function pick(path) {
         open = false;
-        if (!Settings.okToRun("The wallpaper wasn't changed"))
-            return;
-        Quickshell.execDetached([Quickshell.shellPath("scripts/theme.py"), path]);
+        ThemeRun.start([path], false);
     }
 
     function shuffle() {
         open = false;
-        if (!Settings.okToRun("The wallpaper wasn't changed"))
-            return;
-        Quickshell.execDetached([Quickshell.shellPath("scripts/theme.py")]);
+        ThemeRun.start([], false);
     }
 
     function setFiles(out) {

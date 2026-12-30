@@ -1,16 +1,14 @@
 import QtQuick
 import QtQuick.Layouts
-import Quickshell
-import Quickshell.Io
 import qs
 import qs.services
 import qs.sleepysettings.components
 
 // Settings tab: what happens when the machine sits idle: dim the screens,
 // lock, suspend, and lock before any sleep, for the plugged-in set and (on a laptop) the on-battery set. The keys are staged like every tab; Apply saves them
-// and then runs scripts/idle.py, which writes ~/.config/hypr/hypridle.conf from sleepysettings.toml and
+// and then has Hypridle run scripts/idle.py, which writes ~/.config/hypr/hypridle.conf from sleepysettings.toml and
 // restarts hypridle.service if it is running. Same order as the Theme tab: the script reads the
-// file, so it waits for Settings.committed (the keys are on disk) before it starts.
+// file, so it waits until the keys are on disk (TabPage.afterSave) before it starts.
 // A hypridle.conf the shell did not write (no idle.py header) is never replaced silently: Apply asks first,
 // naming the file, and on yes idle.py --replace keeps a dated backup beside it; Cancel keeps the saved keys
 // and leaves the file as it is.
@@ -27,12 +25,8 @@ TabPage {
     // the folder of hypridle.conf must exist and the file be writable, else the tab greys out under a notice (FileChecks)
     fileIds: ["hypridle"]
     files: [Settings.tilde(Settings.path), Settings.tilde(FileChecks.idlePath)]
-    busy: tab.running
     // the plugged-in set and (on a laptop) the on-battery set are both here
     note: "Apply saves and rewrites hypridle.conf"
-
-    property bool running: false
-    property bool awaitingCommit: false
 
     // the minutes of the step before this one that is switched on, 0 for none
     readonly property bool dimOn: Settings.get("idleDim")
@@ -48,102 +42,22 @@ TabPage {
         return on && before > 0 && min <= before ? "Later than " + what + " (" + before + " min), or this step never comes first." : "";
     }
 
-    // once the keys are in sleepysettings.toml (the bar writes the file; the script reads it): ask idle.py whether
-    // the file is the shell's own, then write it, or ask before replacing someone else's
-    function run() {
-        ownership.running = true;
-    }
-
     // one power source for what the question shows and what is written, read once per Apply
     property string source: "--ac"
-    // why the last write did not happen, shown above the timers until the next Apply ("" for none)
-    property string error: ""
 
-    // replace: the user said yes to replacing info.path (and the file it leads to); idle.py writes nothing if the
-    // file is another by then
-    function write(replace, info) {
-        const args = [tab.source];
-        if (replace)
-            args.push("--replace", "--expect", info.path, "--expect-target", info.target ?? "");
-        runner.command = [Quickshell.shellPath("scripts/idle.py")].concat(args);
-        tab.running = true;
-        runner.running = true;
+    // once the keys are in sleepysettings.toml (the bar writes the file; the script reads it)
+    function run() {
+        Hypridle.apply(tab.source);
     }
 
-    // idle.py's exit codes, in words
-    function failure(code) {
-        switch (code) {
-        case 3:
-            return "hypridle.conf wasn't changed: Sleepy Shell didn't write it. Apply again to be asked about replacing it.";
-        case 4:
-            return "hypridle.conf isn't set up yet: Create it in Config.";
-        case 6:
-            return "Nothing was written: the file to write changed after you confirmed. Apply again.";
-        case 7:
-            return "Nothing was written: the file is in a place Sleepy Shell doesn't write to (outside your home folder, or in a folder others can write).";
-        case 8:
-            return "Nothing was written: the lock that keeps two writes apart couldn't be used.";
-        case 9:
-            return "hypridle.conf wasn't changed: your settings file has a mistake. Fix the file, then Apply again.";
+    Connections {
+        target: Hypridle
+        function onApplyBusy(busy) {
+            tab.running = busy; // qmllint disable missing-property
         }
-        return "Writing hypridle.conf failed (exit " + code + ").";
-    }
-
-    // the file asked about, while the new content is fetched for the question
-    property var asking: null
-
-    function decide(info) {
-        if (!info || info.owned) {
-            tab.write(false, null);
-            return;
-        }
-        // the dialog's Cancel runs nothing, so the tab is not busy while it asks
-        tab.running = false;
-        if (!tab.confirm) {
-            console.warn("idle: " + info.path + " was not written by sleepyshell; it was left as it is");
-            return;
-        }
-        // show what would replace it: the content first, then the question
-        tab.asking = info;
-        printer.running = true;
-    }
-
-    function askReplace(content) {
-        const info = tab.asking;
-        tab.asking = null;
-        if (!info)
-            return;
-        // no content to show: no question, so nothing is replaced unseen
-        if (content === "") {
-            tab.error = "The new hypridle.conf couldn't be prepared, so nothing was replaced.";
-            return;
-        }
-        const name = String(info.path).split("/").pop();
-        tab.confirm.askLine("Replace " + name + "?", "Sleepy Shell did not write " + Settings.tilde(info.path) + ", so it may hold your own idle setup. Apply replaces all of it with the lines below; a backup is kept beside it (" + name + ".bak-<date-time>). Cancel keeps your settings saved and leaves the file as it is.", content, () => tab.write(true, info), "Replace");
-    }
-
-    Process {
-        id: printer
-        command: [Quickshell.shellPath("scripts/idle.py"), "--print", tab.source]
-        stdout: StdioCollector {
-            onStreamFinished: tab.askReplace(text.trim())
-        }
-    }
-
-    Process {
-        id: ownership
-        command: [Quickshell.shellPath("scripts/idle.py"), "--owned"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                let info = null;
-                try {
-                    info = JSON.parse(text);
-                } catch (e) {
-                    // no answer: treat the file as the user's, so nothing is replaced without a question
-                    info = { path: FileChecks.idlePath, target: "", owned: false };
-                }
-                tab.decide(info);
-            }
+        function onApplied(error) {
+            tab.running = false; // qmllint disable missing-property
+            tab.runError = error; // qmllint disable missing-property
         }
     }
 
@@ -151,66 +65,9 @@ TabPage {
         // greyed out (hypridle or python3 missing, or the config file cannot be written): Apply only saves the keys, it runs nothing
         if (tab.needsText !== "" || tab.fileText !== "")
             return;
-        tab.error = "";
-        tab.source = Battery.onBattery ? "--battery" : "--ac";
-        tab.running = true;
-        tab.awaitingCommit = true;
-        ackWait.restart();
-    }
-
-    function afterCommit() {
-        tab.awaitingCommit = false;
-        ackWait.stop();
-        tab.error = "";
-        tab.run();
-    }
-
-    // idle.py reads the saved file, so it runs only once the bar said the keys are saved; if the bar went away
-    // first or refused them they are still unapplied, the tab says why (TabPage.unsaved) and nothing runs on the old file
-    Connections {
-        target: Settings
-        function onCommitted(keys) {
-            if (tab.awaitingCommit && keys.some(k => tab.keys.includes(k)))
-                tab.afterCommit();
-        }
-        function onUnsaved(keys) {
-            if (!tab.awaitingCommit || !keys.some(k => tab.keys.includes(k)))
-                return;
-            tab.awaitingCommit = false;
-            ackWait.stop();
-            tab.running = false;
-            tab.error = "";
-        }
-    }
-
-    // no word from the bar in 15 s (it hangs): the tab stops being busy so the window can close, and still runs
-    // idle.py if the answer comes later
-    Timer {
-        id: ackWait
-        interval: 15000
-        onTriggered: {
-            if (!tab.awaitingCommit)
-                return;
-            console.warn("idle: no word from the bar that the idle settings were saved yet");
-            tab.running = false;
-            tab.error = "Still waiting for Sleepy Shell's bar to save your idle settings. hypridle.conf is updated once it has; keep this window open until then.";
-        }
-    }
-
-    Process {
-        id: runner
-        onExited: code => {
-            tab.running = false;
-            tab.error = code === 0 ? "" : tab.failure(code);
-            // a replaced file is the shell's now: the notices follow
-            FileChecks.refresh();
-        }
-    }
-
-    SmallText {
-        visible: tab.error !== ""
-        text: tab.error
-        color: Theme.urgentFg
+        tab.source = Hypridle.powerSource();
+        // idle.py reads the saved file
+        tab.afterSave(tab.keys.filter(k => Settings.pending.hasOwnProperty(k)), "Still waiting for Sleepy Shell's bar to save your idle settings. hypridle.conf is updated once it has; keep this window open until then.", tab.run);
     }
 
     // each step's switch sits beside its minutes (PairRow). All the

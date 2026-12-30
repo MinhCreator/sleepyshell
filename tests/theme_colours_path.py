@@ -86,7 +86,7 @@ def refused(label, path_colors, target, before):
             put(tmp / target, before)
         home, done = run(tmp, path_colors, "other.out")
         kept = (tmp / target).read_text() == before if before is not None else not (tmp / target).exists()
-        return check(label, done.returncode == 1 and kept and not (home / "other.out").exists(),
+        return check(label, done.returncode == 10 and kept and not (home / "other.out").exists(),
                      f"exit {done.returncode}, kept {kept} {done.stdout}{done.stderr}")
 
 

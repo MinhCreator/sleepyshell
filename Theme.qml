@@ -5,9 +5,10 @@ import Quickshell.Io
 import qs.services
 
 // Palette and geometry shared by every bar component.
-// matugen writes colors.json from ~/.config/matugen/templates/quickshell/colors.json;
-// the FileView below re-reads it whenever it changes, so a theme run recolours the bar live.
-// The role names: roleMap below (what the theme reads) and PALETTE_ROLES in scripts/theme.py (what the file carries).
+// The colours come from [palette] in sleepysettings.toml (Settings.palette) and, for each role it does not give, from
+// colors.json, which matugen writes from ~/.config/matugen/templates/quickshell/colors.json. Both are read again when
+// they change, so a theme run recolours the bar live.
+// The role names: defaultColours below (what the theme reads) and PALETTE_ROLES in scripts/theme.py (what the file carries).
 // The sizes the user can change (bar height, opacity, font and icon size, icon nudge) come from
 // the Settings singleton (settings.json, edited in the settings panel) and also apply live.
 Singleton {
@@ -17,17 +18,47 @@ Singleton {
     // (the default until Settings has loaded: at start-up the key read as undefined for a moment)
     readonly property string colorsPath: Settings.pathColors || Quickshell.env("HOME") + "/.local/state/quickshell/colors.json"
 
-    // Defaults are a rendered matugen palette; colors.json overrides them.
-    property color surface: "#0d141c"
-    property color container: "#1a2028"
-    property color containerHigh: "#242a33"
-    property color containerHighest: "#2f353e"
-    property color fg: "#dde3ee"
-    property color accent: "#00497b"        // primary_container
-    property color accentFg: "#d0e4ff"      // on_primary_container
-    property color urgent: "#93000a"        // error_container
-    property color urgentFg: "#ffdad6"      // on_error_container
-    property color primary: "#9dcaff"       // slider fills, active list rows
+    // The colour roles the theme reads, each with its built-in colour (a rendered matugen palette). The names of all the
+    // roles a palette carries are listed once for the scripts, PALETTE_ROLES in scripts/theme.py; the roles missing here
+    // are written but not used by the shell yet.
+    readonly property var defaultColours: ({
+            surface: "#0d141c",
+            surface_container: "#1a2028",
+            surface_container_high: "#242a33",
+            surface_container_highest: "#2f353e",
+            on_surface: "#dde3ee",
+            primary_container: "#00497b",
+            on_primary_container: "#d0e4ff",
+            error_container: "#93000a",
+            on_error_container: "#ffdad6",
+            primary: "#9dcaff",
+            on_primary: "#003258"
+        })
+    property var fileColours: ({})   // what colors.json gave, by role
+    readonly property var palette: Settings.palette ?? null
+    // the roles [palette] should give and does not
+    readonly property string unusable: palette === null ? "" : Object.keys(defaultColours).filter(role => !isHex(palette[role])).join(", ")
+    onUnusableChanged: if (unusable !== "")
+        console.warn("Theme: [palette] in sleepysettings.toml has no #rrggbb colour for these, so the older ones are used: " + unusable)
+
+    function isHex(v) {
+        return typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v);
+    }
+    function colour(role) {
+        return isHex(palette?.[role]) ? palette[role] : fileColours[role] ?? defaultColours[role];
+    }
+
+    readonly property color surface: colour("surface")
+    readonly property color container: colour("surface_container")
+    readonly property color containerHigh: colour("surface_container_high")
+    readonly property color containerHighest: colour("surface_container_highest")
+    readonly property color fg: colour("on_surface")
+    readonly property color accent: colour("primary_container")
+    readonly property color accentFg: colour("on_primary_container")
+    readonly property color urgent: colour("error_container")
+    readonly property color urgentFg: colour("on_error_container")
+    readonly property color primary: colour("primary")       // slider fills, active list rows
+    readonly property color primaryFg: colour("on_primary")  // the folder icons' marks (the Theme tab's preview)
 
     // derived tones for interactive surfaces (light overlays read on the frosted islands;
     // container_high did not, it is darker than the island fill)
@@ -129,8 +160,9 @@ Singleton {
     // island's extension and its dropdown's growth. "standard" is the curves the islands had
     // before the setting: the centre grows in-out, a side island and its dropdown slide out.
     readonly property int islandMs: Settings.islandAnimMs
-    readonly property int islandEaseGrow: ({ smooth: Easing.InOutSine, snappy: Easing.OutQuint, linear: Easing.Linear })[Settings.islandEasing] ?? Easing.InOutCubic
-    readonly property int islandEaseSlide: ({ smooth: Easing.InOutSine, snappy: Easing.OutQuint, linear: Easing.Linear })[Settings.islandEasing] ?? Easing.OutCubic
+    readonly property string islandEasing: Settings.islandEasing
+    readonly property int islandEaseGrow: ({ smooth: Easing.InOutSine, snappy: Easing.OutQuint, linear: Easing.Linear })[islandEasing] ?? Easing.InOutCubic
+    readonly property int islandEaseSlide: ({ smooth: Easing.InOutSine, snappy: Easing.OutQuint, linear: Easing.Linear })[islandEasing] ?? Easing.OutCubic
 
     readonly property int marginBottom: islandRadius + 2
     readonly property int reserved: marginTop + barHeight + marginBottom   // bar window height (room for the side fillets)
@@ -155,31 +187,17 @@ Singleton {
     readonly property real barOpacity: Settings.barOpacity
     readonly property color barBg: Qt.alpha(containerHighest, barOpacity)
 
-    // The colour roles the theme reads, and the property each one sets: the one map every colour goes through
-    // (the names of all the roles the palette file carries are listed once for the scripts, PALETTE_ROLES in
-    // scripts/theme.py; the roles missing here are written but not used by the shell yet). Later sources of
-    // colours add to this map and to that list, not to apply().
-    readonly property var roleMap: ({
-            surface: "surface",
-            surface_container: "container",
-            surface_container_high: "containerHigh",
-            surface_container_highest: "containerHighest",
-            on_surface: "fg",
-            primary_container: "accent",
-            on_primary_container: "accentFg",
-            error_container: "urgent",
-            on_error_container: "urgentFg",
-            primary: "primary"
-        })
-
     function apply(json) {
         const c = JSON.parse(json);
-        const map = roleMap;
-        for (const key in map) {
-            const v = c[key];
-            if (typeof v === "string" && v.startsWith("#"))
-                root[map[key]] = v;
+        // a role the file leaves out keeps the colour it has
+        const found = Object.assign({}, fileColours);
+        for (const role in defaultColours) {
+            const v = c[role];
+            // the lengths of a # colour Qt knows; any other text would draw black
+            if (typeof v === "string" && /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8}|[0-9a-f]{9}|[0-9a-f]{12})$/i.test(v))
+                found[role] = v;
         }
+        fileColours = found;
     }
 
     FileView {

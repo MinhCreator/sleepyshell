@@ -39,3 +39,50 @@ function fromFileUrl(u) {
         return "";
     return only("file://" + rest);
 }
+
+// One icon as an app names it: a theme icon, a path or a file: URL. The theme lookup answers "" for a name it lacks
+// (Quickshell draws a magenta checkerboard for one).
+function icon(name, lookup) {
+    if (name.startsWith("/"))
+        return fileUrl(name);
+    if (name.startsWith("file:"))
+        return fromFileUrl(name);
+    // a theme icon's name has no slash: "../.." would walk out of the theme to a file of the sender's
+    // choosing, which the lookup itself opens
+    if (name === "" || name.includes(":") || name.includes("?") || name.includes("/"))
+        return "";
+    return lookup(name);
+}
+
+// What another program named, as a local source, else "". `place` says who names it, and each may name no more than it
+// needs:
+//   "appIcon"  a Notification's icon, as the app sent it (icon)
+//   "image"    a Notification's image. Quickshell hands it over as image data, a file: URL, or "image://icon/" + whatever
+//              the app sent; a path there loads as a file
+//   "tray"     a Tray icon: the same, and "image://icon/<name>?path=<folder>" for the app's own icon folder
+//   "menu"     an icon in a Tray menu: a theme icon, image data or a file
+function local(source, place, lookup) {
+    const s = String(source ?? "");
+    if (place === "appIcon")
+        return icon(s, lookup);
+    if (place === "tray" && s.includes("?path="))
+        return s.startsWith("image://icon/") ? inFolder(s.slice("image://icon/".length), lookup) : "";
+    // only an image comes as the app wrote it ("file:/a.png")
+    if (place !== "image" && !isLocal(s))
+        return "";
+    if (s.startsWith("file:"))
+        return fromFileUrl(s);
+    if (!s.startsWith("image://icon/"))
+        return only(s);
+    const name = s.slice("image://icon/".length);
+    return place === "menu" && name.includes("/") ? "" : icon(name, lookup);
+}
+
+// "<name>?path=<folder>": the theme icon wins, else the file in that folder when the folder is a full path
+function inFolder(s, lookup) {
+    const [name, path] = s.split("?path=");
+    const file = name.slice(name.lastIndexOf("/") + 1);
+    // no folder is longer than PATH_MAX, and the pattern takes the square of a long run of slashes
+    const usable = path.startsWith("/") && path.length <= 4096;
+    return lookup(file) || (usable ? fileUrl(path.replace(/\/+$/, "") + "/" + file) : "");
+}

@@ -3,17 +3,10 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 
-// Monitor controls over DDC/CI for the Display tab: everything beyond brightness. The monitors, the
-// brightness reading and its throttled writes are Brightness.qml's (`Brightness.ddc`, `Brightness.setDdc`,
-// `Brightness.ddcCommand`); this file adds, per monitor, the capabilities (`ddc.py caps BUS`, read once and cached),
-// the current values of contrast, input source, colour preset, red/green/blue gain, volume and mute, and their writes.
-// Every command goes through ONE queue, one at a time with `Brightness.ddcSpacing` between them (DDC is slow and a
-// bus handles one request at a time); a write that waits in the queue is replaced by a newer write of the same
-// feature, so a slider drag makes one write per pause, the last value always. A job on a bus that
-// Brightness's own worker is using waits for it.
-//
-// Only the codes in `allowed` can ever be written. Factory reset (0x04, 0x05, 0x08) and power mode (0xD6) are not
-// in it, so no caller can send them (never expose them).
+// Monitor controls over DDC/CI for the Display tab: everything beyond brightness. The monitors and their
+// brightness are Brightness.qml's (`Brightness.ddc`, `Brightness.setDdc`); this file adds, per monitor, the capabilities
+// (`ddc.py caps BUS`, read once and cached), the current values of contrast, input source and colour preset, and their writes.
+// All of them go through MonitorQueue.
 //
 // What the setup guide needs is here too: `stateOf(monitor)` says why a monitor cannot be controlled ("nomodule":
 // no /dev/i2c-N at all; "noaccess": the nodes exist but this user cannot open them; "off": it opens but the monitor
@@ -25,8 +18,7 @@ Singleton {
     // true while the Display tab is open: nothing talks to a monitor before that
     property bool active: false
 
-    // the features that may be written, by VCP code; brightness (0x10) is written by Brightness
-    // (the red, green and blue gains 0x16, 0x18 and 0x1A are not offered: the Custom colour preset uses the values saved in the monitor)
+    // what this file writes, by VCP code; brightness (0x10) is written by Brightness, and MonitorQueue has the last word
     readonly property var allowed: [0x12, 0x14, 0x60]
     // read once when the capabilities arrive
     readonly property var readCodes: [0x10, 0x12, 0x14, 0x60]
@@ -89,9 +81,6 @@ Singleton {
         else
             root.setValue(output, code, b.current);
     }
-    // a short log of what was sent, for the tests: "set 7 0x12 40"
-    property var sent: []
-
     function mon(output) {
         return root.mons[output] ?? null;
     }
@@ -158,7 +147,7 @@ Singleton {
             v = Math.max(0, Math.min(cur ? cur.max : 100, v));
         }
         root.setVal(output, code, { current: v, max: cur ? cur.max : 100 });
-        root.enqueue({ kind: "set", bus: m.bus, output: output, code: code, value: v });
+        MonitorQueue.add({ kind: "set", bus: m.bus, code: code, value: v, done: r => root.noteResult(output, m.bus, !r?.error) }); // qmllint disable missing-property
         return true;
     }
 
@@ -168,108 +157,50 @@ Singleton {
         return root.setValue(output, code, Math.max(0, Math.min(1, f)) * (cur ? cur.max : 100));
     }
 
-    // ---- the queue ----
-    property var jobs: []
-    property var current: null
-
-    function enqueue(job) {
-        if (job.kind === "set")
-            root.jobs = root.jobs.filter(j => !(j.kind === "set" && j.bus === job.bus && j.code === job.code));
-        root.jobs = root.jobs.concat([job]);
-        root.pump();
-    }
-
-    function hex(code) {
-        return "0x" + code.toString(16).toUpperCase().padStart(2, "0");
-    }
-
-    function pump() {
-        if (root.current || runner.running || gap.running || root.jobs.length === 0)
-            return;
-        const j = root.jobs[0];
-        // brightness has its own worker on the same bus; wait for it
-        if (Brightness.workers[j.bus]?.busy()) {
-            retry.restart();
-            return;
-        }
-        root.jobs = root.jobs.slice(1);
-        // the last guard: a write of a code that is not allowed never leaves
-        if (j.kind === "set" && !root.allowed.includes(j.code)) {
-            root.pump();
-            return;
-        }
-        root.current = j;
-        const c = Brightness.ddcCommand;
-        let cmd;
-        if (j.kind === "caps")
-            cmd = c.concat(["caps", String(j.bus)]);
-        else if (j.kind === "get")
-            cmd = c.concat(["get", String(j.bus), root.hex(j.code)]);
-        else
-            cmd = c.concat(["set", String(j.bus), root.hex(j.code), String(j.value)]);
-        if (j.kind === "set")
-            root.sent = root.sent.concat(["set " + j.bus + " " + root.hex(j.code) + " " + j.value]);
-        runner.command = cmd;
-        runner.running = true;
-        watchdog.restart();
-    }
-
-    function finished(text) {
-        watchdog.stop();
-        const j = root.current;
-        if (!j)
-            return;
-        root.current = null;
-        root.handle(j, text);
-        gap.restart();
-    }
-
+    // ---- the answers ----
     // consecutive failed reads and writes per monitor: two in a row mean DDC/CI was switched off in the monitor's menu
     // (one dropped message is normal on a slow bus and is not shown as a fault)
     property var fails: ({})
-    function noteResult(output, good) {
+    function noteResult(output, bus, good) {
         const n = good ? 0 : (root.fails[output] ?? 0) + 1;
         root.fails[output] = n;
         if (n >= 2 && root.mons[output]?.state === "ok") {
-            root.jobs = root.jobs.filter(x => x.output !== output);
+            MonitorQueue.clear(bus); // qmllint disable missing-property
             root.setMon(output, { state: "off" });
         }
     }
 
-    function handle(j, text) {
-        let r = null;
-        try {
-            r = JSON.parse(text);
-        } catch (e) {
-            r = null;
+    // the capabilities of one monitor; `key` is the monitor they were asked for (ensure)
+    function gotCaps(output, bus, key, r) {
+        if (root.mons[output]?.key !== key)
+            return;
+        if (!r || r.error || !r.features || Object.keys(r.features).length === 0) {
+            root.setMon(output, { state: "off", features: {} });
+            return;
         }
-        if (j.kind !== "caps")
-            root.noteResult(j.output, j.kind === "get" ? !!r && typeof r.current === "number" : !(r && r.error));
-        if (j.kind === "caps") {
-            if (root.mons[j.output]?.key !== j.key)
-                return;
-            if (!r || r.error || !r.features || Object.keys(r.features).length === 0) {
-                root.setMon(j.output, { state: "off", features: {} });
-                return;
-            }
-            root.setMon(j.output, { state: "ok", features: r.features });
-            for (const code of root.readCodes)
-                if (String(code) in r.features)
-                    root.enqueue({ kind: "get", bus: j.bus, output: j.output, code: code });
-        } else if (j.kind === "get") {
-            if (!r || typeof r.current !== "number" || !(r.max > 0))
-                return;
-            root.setVal(j.output, j.code, { current: r.current, max: r.max });
-            if (!root.base(j.output, j.code)) {
-                const all = Object.assign({}, root.baseline);
-                all[j.output] = Object.assign({}, all[j.output] ?? {});
-                all[j.output][String(j.code)] = { current: r.current, max: r.max };
-                root.baseline = all;
-            }
-            // the control centre's brightness reads this entry
-            if (j.code === 0x10)
-                Brightness.patchDdc(j.bus, { pct: Math.round(r.current / r.max * 100), max: r.max, error: "" });
+        root.setMon(output, { state: "ok", features: r.features });
+        for (const code of root.readCodes)
+            if (String(code) in r.features)
+                MonitorQueue.add({ kind: "get", bus: bus, code: code, done: v => root.gotValue(output, bus, code, v) }); // qmllint disable missing-property
+    }
+
+    function gotValue(output, bus, code, r) {
+        const good = !!r && typeof r.current === "number";
+        root.noteResult(output, bus, good);
+        if (!good || !(r.max > 0))
+            return;
+        // a value still on its way out is newer than this reading, which then tells only the range
+        const newer = MonitorQueue.has("set", bus, code) ? root.val(output, code) : null; // qmllint disable missing-property
+        root.setVal(output, code, { current: newer ? newer.current : r.current, max: r.max });
+        if (!root.base(output, code)) {
+            const all = Object.assign({}, root.baseline);
+            all[output] = Object.assign({}, all[output] ?? {});
+            all[output][String(code)] = { current: r.current, max: r.max };
+            root.baseline = all;
         }
+        // the brightness slider reads Brightness
+        if (code === 0x10)
+            Brightness.gotLevel(bus, r);
     }
 
     // read the capabilities of every reachable monitor not yet read (cached by output, bus and model)
@@ -285,7 +216,7 @@ Singleton {
             if (root.mons[m.output]?.key === key)
                 continue;
             root.setMon(m.output, { key: key, state: "loading", features: {} });
-            root.enqueue({ kind: "caps", bus: m.bus, output: m.output, key: key });
+            MonitorQueue.add({ kind: "caps", bus: m.bus, done: r => root.gotCaps(m.output, m.bus, key, r) }); // qmllint disable missing-property
         }
     }
 
@@ -391,42 +322,16 @@ Singleton {
     }
 
     Process {
-        id: runner
-        stdout: StdioCollector {
-            onStreamFinished: root.finished(text)
-        }
-    }
-
-    Process {
         id: prober
-        command: Brightness.ddcCommand.concat(["probe"])
+        command: MonitorQueue.command.concat(["probe"]) // qmllint disable missing-property
         stdout: StdioCollector {
             onStreamFinished: root.gotProbe(text)
         }
     }
 
     Timer {
-        id: gap
-        interval: Brightness.ddcSpacing
-        onTriggered: root.pump()
-    }
-    Timer {
-        id: retry
-        interval: 100
-        onTriggered: root.pump()
-    }
-    Timer {
         id: settle
         interval: 900
         onTriggered: root.ensure()
-    }
-    // a monitor that never answers must not hold the queue
-    Timer {
-        id: watchdog
-        interval: 20000
-        onTriggered: {
-            runner.running = false;
-            root.finished("");
-        }
     }
 }

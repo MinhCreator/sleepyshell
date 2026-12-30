@@ -111,7 +111,7 @@ TabPage {
                     SettingRow {
                         visible: Brightness.available
                         label: "Screen brightness"
-                        // the backlight is written through logind with busctl (Brightness.write)
+                        // the backlight is written through logind with busctl (Brightness.flush)
                         requires: ["busctl"]
                         info: "Changes at once, like the control centre's slider; nothing is staged."
                         tags: "backlight display dim"

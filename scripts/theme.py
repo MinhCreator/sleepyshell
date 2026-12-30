@@ -9,13 +9,14 @@
   theme.py --preset ... --dry-run      render into a temp dir and print the paths, change nothing
   theme.py --auto                      the automatic wallpaper changer's step: the next wallpaper by the Theme tab's order
                                        (random or by name), never the one on screen; does nothing while the session is locked
+  theme.py --write-palette FILE        the palette on stdin (JSON, {"role": "#rrggbb"}) into FILE's [palette] section,
+                                       every other byte kept; nothing calls it yet
 
 With a community theme chosen (settings key themePreset, "family:variant"; "" is Sleepytheme) a new
 wallpaper only sets the wallpaper and renders the preset again; matugen is not run. `--palette` always
 means a new matugen palette (the Theme tab shows its Shuffle button only for Sleepytheme).
 
-Settings come from sleepysettings.toml beside this folder (read with tomllib; one [section] per settings tab, the Theme
-and Right island tabs matter here; settings.json is read instead until the shell has migrated it): wallpaper
+Settings come from sleepysettings.toml beside this folder (read by settingsfile.py): wallpaper
 folder, matugen scheme, dark/light mode, contrast, and whether the seed colour is pulled into cool
 hues. A missing file or key falls back to the defaults. Python only, standard library (so sleepyshell
 needs no fish); it runs magick,
@@ -29,7 +30,7 @@ dark/light mode. An unknown placeholder, or an output_path that is a link to a m
 anything is written. The shell's palette goes to the file the shell reads (settings key pathColors), from a built-in list
 of roles when no template writes that file. A pathColors other than the default must be a full path to a palette file
 or to no file yet, else nothing is written. THEME_SETTINGS (a .toml, or a .json by its suffix) and THEME_MATUGEN_CONFIG point it at other files (tests).
-A settings file that exists but does not parse stops every run but --list-presets (exit 9, with a notification
+A settings file that exists but does not parse stops every theme run but --list-presets (exit 9, with a notification
 saying why): the wallpaper and the colours would otherwise come from the defaults.
 """
 import colorsys
@@ -47,7 +48,9 @@ import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import settingsfile  # noqa: E402
 import xdgdirs  # noqa: E402
+from settingsfile import SettingsBroken  # noqa: E402
 
 SETTINGS = Path(os.environ.get("THEME_SETTINGS") or Path(__file__).resolve().parent.parent / "sleepysettings.toml")
 PRESETS = Path(__file__).resolve().parent.parent / "themes"
@@ -57,6 +60,16 @@ LAST = xdgdirs.cache_home() / "theme-last-source"
 IMAGES = {".png", ".jpg", ".jpeg", ".webp"}
 # a settings file that does not parse: nothing is changed (the defaults would be applied)
 EXIT_BROKEN = 9
+# the other failures with a known cause; services/ThemeFailure.js says each in plain words
+EXIT_NO_PICTURES = 3    # none in the wallpaper folder, nor Hyprland's own
+EXIT_NO_WALLPAPER = 4   # --palette with no wallpaper on screen
+EXIT_UNREADABLE = 5     # no such picture, or no colours in it
+EXIT_ANIMATED = 6       # an animated WebP; this script notifies the user itself
+EXIT_MATUGEN = 7
+EXIT_TEMPLATES = 10     # a preset met a template or an output file it cannot use
+EXIT_NOT_SHOWN = 11     # the colours are made, but the wallpaper program did not take the picture
+EXIT_LOCKED = 12        # --auto while the screen is locked: nothing was tried
+EXIT_NO_ANSWER = 124    # matugen ran out of time
 # seconds the outside programs get, generous for a slow computer: the point is that a hung one does not stay for ever
 MAGICK_TIMEOUT = 120
 QUERY_TIMEOUT = 15      # awww query
@@ -66,38 +79,7 @@ MATUGEN_TIMEOUT = 300   # matugen runs the user's post hooks too
 # installed with Hyprland, so they are there without shipping any here
 FALLBACK = Path("/usr/share/hypr")
 # the shell's palette file while pathColors is empty (Theme.qml, colorsPath)
-COLORS_DEFAULT = "~/.local/state/quickshell/colors.json"
-
-
-class SettingsBroken(Exception):
-    """The settings file exists but does not parse: a run would use the defaults, so nothing is applied."""
-
-
-def read_settings():
-    """Every key of the settings file as one flat dict ({} when it is missing: the defaults apply; SettingsBroken when
-    it exists but does not parse or cannot be read: nothing is themed from the defaults then).
-    sleepysettings.toml has one [section] per settings tab, a key counts wherever it sits; a .json path (the shell's old file,
-    read while sleepysettings.toml does not exist yet) is plain JSON."""
-    paths = [SETTINGS]
-    if SETTINGS.suffix == ".toml" and not SETTINGS.exists():
-        paths.append(SETTINGS.with_name("settings.json"))   # the old file keeps its own name
-    for p in paths:
-        try:
-            if p.suffix == ".json":
-                d = json.loads(p.read_text())
-                return d if isinstance(d, dict) else {}
-            flat = {}
-            for k, v in tomllib.loads(p.read_text()).items():
-                if isinstance(v, dict):
-                    flat.update(v)
-                else:
-                    flat[k] = v
-            return flat
-        except FileNotFoundError:
-            continue
-        except (OSError, ValueError) as exc:
-            raise SettingsBroken(str(exc)) from None
-    return {}
+COLORS_DEFAULT = settingsfile.DEFAULTS["pathColors"]
 
 
 def broken_text(why):
@@ -109,23 +91,23 @@ def broken_text(why):
 
 
 def raw_settings():
-    """The settings as one flat dict: the one place that reads the settings file (appearance.py imports it)."""
-    return read_settings()
+    """The settings as one flat dict (appearance.py imports it)."""
+    return settingsfile.read(SETTINGS)
 
 
 def settings():
     d = raw_settings()
     return {
         # "" is Sleepytheme (matugen); "family:variant" is a community theme from ../themes
-        "preset": str(d.get("themePreset", "") or ""),
-        "order": d.get("wallpaperOrder", "random"),
-        "dir": Path(os.path.expanduser(d.get("wallpaperDir", "~/Pictures/Wallpapers"))),
-        "scheme": d.get("themeScheme", "scheme-vibrant"),
-        "mode": d.get("themeMode", "dark"),
-        "contrast": d.get("themeContrast", 0),
-        "cool": d.get("themeCoolHues", True),
-        "main": d.get("mainMonitor") or "",
-        "colors": shell_path(d.get("pathColors") or COLORS_DEFAULT),
+        "preset": d["themePreset"],
+        "order": d["wallpaperOrder"],
+        "dir": Path(os.path.expanduser(d["wallpaperDir"])),
+        "scheme": d["themeScheme"],
+        "mode": d["themeMode"],
+        "contrast": d["themeContrast"],
+        "cool": d["themeCoolHues"],
+        "main": d["mainMonitor"],
+        "colors": shell_path(d["pathColors"] or COLORS_DEFAULT),
     }
 
 
@@ -342,7 +324,7 @@ def pick_preset(spec, mode):
 
 
 # The colour roles the shell's palette file (colors.json) carries, listed once here; the template
-# templates/quickshell/colors.json has the same names, and Theme.qml's roleMap reads a part of them
+# templates/quickshell/colors.json has the same names, and Theme.qml's defaultColours reads a part of them
 # (keep the three in step). corner_radius is the one optional extra.
 PALETTE_ROLES = (
     "surface", "surface_container", "surface_container_high", "surface_container_highest",
@@ -407,6 +389,22 @@ def render(text, roles, custom, where):
     return out, problems
 
 
+def draw_folders(templates, roles, dest):
+    """Every folder icon of `templates` in the colours of the palette `roles`, written into `dest`: {name: path}, without
+    matugen. All are rendered before the first is written, so a palette that lacks a role writes nothing (ValueError)."""
+    jobs, problems = {}, []
+    for src in sorted(templates.glob("*.svg")):
+        text, errs = render(src.read_text(), roles, {}, src.name)
+        jobs[src.stem] = (dest / src.name, text)
+        problems += errs
+    if problems:
+        raise ValueError("; ".join(problems))
+    for path, text in jobs.values():
+        if not path.is_file() or path.read_text() != text:
+            write_atomic(path, text)
+    return {name: str(path) for name, (path, _) in jobs.items()}
+
+
 class LinkNowhere(OSError):
     """A write refused because its path is a link to a file that does not exist."""
 
@@ -464,7 +462,7 @@ def apply_preset(spec, cfg, dry):
     templates, custom = matugen_setup(MATUGEN_CONFIG)
     if not templates:
         print(f"theme: no templates in {MATUGEN_CONFIG}", file=sys.stderr)
-        return 1
+        return EXIT_TEMPLATES
     jobs, problems = [], []
     for name, src, dest in templates:
         try:
@@ -499,7 +497,7 @@ def apply_preset(spec, cfg, dry):
         print("theme: nothing written:", file=sys.stderr)
         for p in problems:
             print("  " + p, file=sys.stderr)
-        return 1
+        return EXIT_TEMPLATES
     print(f"preset: {fam}:{var} ({len(roles)} colours, {len(templates)} templates)")
     if dry:
         tmp = Path(tempfile.mkdtemp(prefix="theme-dry-"))
@@ -514,6 +512,74 @@ def apply_preset(spec, cfg, dry):
     return 0
 
 
+# the line above a [palette] section the writer adds
+PALETTE_NOTE = "# The theme's colours, written by sleepyshell: the next theme run replaces edits made by hand"
+
+
+def with_palette(text, palette):
+    """text with `palette` ({role: "#rrggbb"}) as its [palette] section, every other byte as it was. A `[` at the start of
+    a line is always a header, as in Settings.paletteText. The section ends with its last colour: comments below that stay.
+    The header line and the comment above it stay, so the note is never doubled."""
+    nl = "\r\n" if "\r\n" in text else "\n"
+    lines = re.split(r"(?<=\n)", text)
+    body = "".join(f'{role} = "{colour}"{nl}' for role, colour in palette.items())
+    header = next((i for i, l in enumerate(lines) if re.match(r"\ufeff?\s*\[\s*palette\s*\]", l)), None)
+    if header is None:
+        if text and not text.endswith("\n"):
+            text += nl
+        return f"{text}{nl if text else ''}{PALETTE_NOTE}{nl}[palette]{nl}{body}"
+    if not lines[header].endswith("\n"):
+        lines[header] += nl
+    end = next((i for i in range(header + 1, len(lines)) if re.match(r"\s*\[", lines[i])), None)
+    end = len(lines) if end is None else end
+    while end > header + 1 and re.match(r"\s*(#|$)", lines[end - 1]):
+        end -= 1
+    return "".join(lines[:header + 1]) + body + "".join(lines[end:])
+
+
+def write_palette(path):
+    """--write-palette: the palette on stdin into the [palette] section of this settings file. A file that is not there is
+    not made: an old settings.json beside it would no longer be read."""
+    def refuse(why):
+        print(f"theme: palette not written: {why}", file=sys.stderr)
+        return 1
+
+    try:
+        palette = json.loads(sys.stdin.buffer.read())
+    except (ValueError, RecursionError):
+        return refuse("the colours are not JSON")
+    if not isinstance(palette, dict) or not palette:
+        return refuse('the colours are not a list of roles like {"surface": "#1a2b3c"}')
+    for role, colour in palette.items():
+        if not re.fullmatch(r"[A-Za-z0-9_]+", role):
+            return refuse(f"{role!r} is not a role name")
+        if not (isinstance(colour, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", colour)):
+            return refuse(f"'{role}' is not a colour like \"#1a2b3c\"")
+    path = Path(path)
+    try:
+        # bytes, so that line ends and a byte order mark stay as they are
+        text = path.read_bytes().decode()
+        before = tomllib.loads(text.removeprefix("\ufeff"))
+    except OSError as exc:
+        return refuse(f"{path} cannot be read ({exc.strerror})")
+    except (ValueError, RecursionError):
+        return refuse(f"{path} does not parse")
+    new = with_palette(text, palette)
+    # the lines were found by their look: read the result and hold it against the file
+    try:
+        after = tomllib.loads(new.removeprefix("\ufeff"))
+    except (ValueError, RecursionError):
+        after = {}
+    before.pop("palette", None)
+    if after.pop("palette", None) != palette or after != before:
+        return refuse(f"{path} would change outside [palette], or [palette] would not hold just these colours")
+    try:
+        write_atomic(path, new)
+    except OSError as exc:
+        return refuse(f"{path} cannot be written ({exc.strerror or exc})")
+    return 0
+
+
 def notify(title, text):
     if shutil.which("notify-send"):
         subprocess.run(["notify-send", "-a", "Sleepy Shell", title, text],
@@ -524,6 +590,8 @@ def main(argv):
     if argv and argv[0] in ("-h", "--help"):
         print(__doc__.strip())
         return 0
+    if len(argv) == 2 and argv[0] == "--write-palette":
+        return write_palette(argv[1])
     if "--list-presets" in argv:
         print(json.dumps(list_presets(), indent=2, ensure_ascii=False))
         return 0
@@ -594,13 +662,13 @@ def run_wallpaper(argv):
         # the changer's step: never while locked (the screen is not seen, and the lock may hold the display)
         if session_locked():
             print("theme: locked, wallpaper not changed")
-            return 0
+            return EXIT_LOCKED
         folder = cfg["dir"]
         now = on_screen(cfg["main"])
         wall = next_wallpaper(folder, now) if cfg["order"] == "name" else random_wallpaper(folder, now)
         if not wall:
             print(f"theme: no images in {folder}", file=sys.stderr)
-            return 1
+            return EXIT_NO_PICTURES
     else:
         wall = on_screen(cfg["main"]) if keep else (argv[0] if argv else None)
     # absolute, so a file name starting with "-" never reaches magick or awww as an option
@@ -608,53 +676,57 @@ def run_wallpaper(argv):
     # --palette is for the wallpaper on screen; a random one would not match it
     if keep and not wall:
         print("theme: no wallpaper on screen", file=sys.stderr)
-        return 1
+        return EXIT_NO_WALLPAPER
     if not wall:
         wall = random_wallpaper(cfg["dir"], on_screen(cfg["main"]))
     if not wall:
         print(f"theme: no images in {cfg['dir']}", file=sys.stderr)
-        return 1
+        return EXIT_NO_PICTURES
     # checked before anything runs: a wrong path must not blank the wallpaper first
     if not os.path.isfile(wall):
         print(f"theme: no such file: {wall}", file=sys.stderr)
-        return 1
+        return EXIT_UNREADABLE
 
     if animated_webp(wall):
         print(f"theme: an animated WebP cannot be the wallpaper: {wall}", file=sys.stderr)
         notify("The wallpaper wasn't changed", "An animated WebP can't be the wallpaper. Pick a still picture.")
-        return 1
+        return EXIT_ANIMATED
 
     # wallpaper first, so the screen changes at once; the palette follows a moment later
     # (awww-daemon runs from autostart; the wallpaper picker and SUPER+SHIFT+W call this script)
     daemon = wallpaper_daemon()
+    shown = 0
     if not keep and daemon:
         try:
-            subprocess.run([daemon, "img", wall, "-t", "fade", "--transition-duration", "0.6",
+            done = subprocess.run([daemon, "img", wall, "-t", "fade", "--transition-duration", "0.6",
                             "--transition-fps", "60"], timeout=IMG_TIMEOUT)
+            shown = EXIT_NOT_SHOWN if done.returncode else 0
         except subprocess.TimeoutExpired:
             # the colours do not need the daemon
+            shown = EXIT_NOT_SHOWN
             print(f"theme: the wallpaper was not set: no answer in {IMG_TIMEOUT} s", file=sys.stderr)
 
     # a community theme keeps its colours when the wallpaper changes: render it again (the templates may
     # have changed) and leave matugen alone; --palette is the way back to matugen's colours
     if cfg["preset"] and not keep:
         print(f"wallpaper: {wall}")
-        return apply_preset(cfg["preset"], cfg, False)
+        return apply_preset(cfg["preset"], cfg, False) or shown
 
     src = seed_source(wall)
     if not src:
         print(f"theme: no colours read from {wall}", file=sys.stderr)
-        return 1
+        return EXIT_UNREADABLE
     seed = fold_cool(src) if cfg["cool"] else src.upper()
 
     print(f"wallpaper: {wall}")
     print(f"source: {src} -> seed: {seed} ({cfg['scheme']}, {cfg['mode']}, contrast {cfg['contrast']})")
     try:
-        return subprocess.run(["matugen", "--type", cfg["scheme"], "--mode", cfg["mode"],
-                               f"--contrast={cfg['contrast']}", "color", "hex", seed], timeout=MATUGEN_TIMEOUT).returncode
+        done = subprocess.run(["matugen", "--type", cfg["scheme"], "--mode", cfg["mode"],
+                               f"--contrast={cfg['contrast']}", "color", "hex", seed], timeout=MATUGEN_TIMEOUT)
     except subprocess.TimeoutExpired:
         print(f"theme: matugen did not finish in {MATUGEN_TIMEOUT} s", file=sys.stderr)
-        return 124
+        return EXIT_NO_ANSWER
+    return EXIT_MATUGEN if done.returncode else shown
 
 
 if __name__ == "__main__":

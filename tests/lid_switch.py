@@ -11,12 +11,14 @@ Exits 0 when every step passes.
 import json
 import os
 import select
-import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _headless import Shell
 
 ROOT = Path(__file__).resolve().parent.parent
 EVENT = "sleepyshell:lid:closed"
@@ -43,10 +45,9 @@ def check(ok, what):
         failures.append(what)
 
 
-def first_answer(shell, env):
+def first_answer(shell, env, home):
     """(the running shell, what it says about the lid first, or "" after 20 s)"""
-    qs = subprocess.Popen(["qs", "--no-color", "-p", str(shell / "shell.qml")], env=env, stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT)
+    qs = shell.start(env, home)
     seen = b""
     while select.select([qs.stdout], [], [], 20)[0]:
         chunk = os.read(qs.stdout.fileno(), 65536)
@@ -58,18 +59,7 @@ def first_answer(shell, env):
     return qs, ""
 
 
-def bar(tmp):
-    shell = tmp / "shell"
-    shell.mkdir()
-    for name in ("services", "components", "themes", "scripts", "sleepybar"):
-        shutil.copytree(ROOT / name, shell / name)
-    shutil.copy(ROOT / "Theme.qml", shell / "Theme.qml")
-    shutil.copy(ROOT / "tests" / "lid_switch.qml", shell / "shell.qml")
-    (tmp / "bin").mkdir()
-    (tmp / "bin" / "systemd-inhibit").write_text(INHIBIT)
-    (tmp / "bin" / "systemd-inhibit").chmod(0o755)
-    (tmp / "bin" / "hyprctl").write_text(HYPRCTL)
-    (tmp / "bin" / "hyprctl").chmod(0o755)
+def bar(shell):
     tablet = "switch:on:Tablet Mode Switch"
     # the config, the keybinds Hyprland has (None: it does not answer), who must handle the lid
     cases = {
@@ -93,20 +83,15 @@ def bar(tmp):
         "in-a-submap": ("submap = x\nbindl = , " + KEY + ", event, " + EVENT + "\nsubmap = reset\n", [live(submap="x")], "unbound"),
     }
     for case, (config, binds, wanted) in cases.items():
-        home = tmp / case
-        # nothing of the running session: no display, no bus, its own home and runtime folder
-        env = {"PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "LANG": "C.UTF-8", "QT_QPA_PLATFORM": "offscreen",
-               "HELD": str(home / "held"), "BINDS": str(home / "binds"), "HOME": str(home)}
-        for var, name in (("XDG_RUNTIME_DIR", "run"), ("XDG_CONFIG_HOME", "config"), ("XDG_CACHE_HOME", "cache"),
-                          ("XDG_STATE_HOME", "state"), ("XDG_DATA_HOME", "data")):
-            (home / name).mkdir(mode=0o700, parents=True)
-            env[var] = str(home / name)
+        home = shell.dir / case
+        env = {"HELD": str(home / "held"), "BINDS": str(home / "binds")}
+        hypr = Path(shell.env(home=case)["XDG_CONFIG_HOME"]) / "hypr"
         if config is not None:
-            (home / "config" / "hypr").mkdir()
-            (home / "config" / "hypr" / ("hyprland.conf" if "bindl = " in config else "hyprland.lua")).write_text(config)
+            hypr.mkdir()
+            (hypr / ("hyprland.conf" if "bindl = " in config else "hyprland.lua")).write_text(config)
         if binds is not None:
             (home / "binds").write_text(json.dumps(binds))
-        qs, answer = first_answer(shell, env)
+        qs, answer = first_answer(shell, env, case)
         holder = None
         try:
             check(answer == wanted, f"{case}: the lid is handled by {answer or 'nobody known'}, wanted {wanted}")
@@ -125,19 +110,17 @@ def bar(tmp):
             os.close(holder)
 
 
-def installer(tmp):
-    home = tmp / "installer"
-    (home / ".config" / "hypr" / "modules").mkdir(parents=True)
-    (home / ".config" / "hypr" / "hyprland.lua").write_text('require("modules.sleepyshell")\n')
-    (home / "bin").mkdir()
-    (home / "bin" / "hyprctl").write_text(HYPRCTL)
-    (home / "bin" / "hyprctl").chmod(0o755)
+def installer(shell):
+    folder = shell.dir / "installer"
+    env = shell.env({"BINDS": str(folder / "binds")}, home="installer")
+    modules = Path(env["XDG_CONFIG_HOME"]) / "hypr" / "modules"
+    modules.mkdir(parents=True)
+    (modules.parent / "hyprland.lua").write_text('require("modules.sleepyshell")\n')
     opens = "switch:off:Lid Switch"
-    (home / "binds").write_text(json.dumps([live(), live(opens)]))
-    env = {"PATH": f"{home / 'bin'}:{os.environ['PATH']}", "LANG": "C.UTF-8", "HOME": str(home), "BINDS": str(home / "binds")}
+    (folder / "binds").write_text(json.dumps([live(), live(opens)]))
     code = f"import sys; sys.path.insert(0, {str(ROOT / 'tools')!r}); import install; print(install.plan(False)['module']['text'])"
     text = subprocess.run([sys.executable, "-I", "-B", "-c", code], env=env, capture_output=True, text=True, timeout=60).stdout
-    (home / ".config" / "hypr" / "modules" / "sleepyshell.lua").write_text(text)
+    (modules / "sleepyshell.lua").write_text(text)
     for key, event in ((KEY, EVENT), (opens, "sleepyshell:lid:open")):
         found = subprocess.run([sys.executable, "-I", "-B", str(ROOT / "scripts" / "hyprconf.py"), "has-switch", key, event],
                                env=env, capture_output=True, timeout=60).returncode
@@ -145,14 +128,13 @@ def installer(tmp):
 
 
 def main():
-    tmp = Path(tempfile.mkdtemp(prefix="lidtest-"))
-    try:
-        installer(tmp)
-        bar(tmp)
-        print(f"lid_switch: {len(failures)} failures")
-        return 1 if failures else 0
-    finally:
-        shutil.rmtree(tmp)
+    with Shell("lid_switch.qml", "sleepybar") as shell:
+        shell.stand_in("systemd-inhibit", INHIBIT)
+        shell.stand_in("hyprctl", HYPRCTL)
+        installer(shell)
+        bar(shell)
+    print(f"lid_switch: {len(failures)} failures")
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":

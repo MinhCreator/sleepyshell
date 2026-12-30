@@ -37,7 +37,7 @@
 1 unqualified services/InputShow.qml
 32 missing-property services/LowBattery.qml
 1 incompatible-type services/MonitorCtl.qml
-15 missing-property services/MonitorCtl.qml
+11 missing-property services/MonitorCtl.qml
 3 missing-property services/MonitorPolicy.qml
 1 unqualified services/MonitorPolicy.qml
 2 missing-property services/Net.qml
@@ -206,7 +206,7 @@
 1 missing-property sleepysettings/FileRow.qml
 154 unqualified sleepysettings/FileRow.qml
 2 unresolved-type sleepysettings/FileRow.qml
-26 unqualified sleepysettings/IdleTab.qml
+24 unqualified sleepysettings/IdleTab.qml
 8 unqualified sleepysettings/KeyCapture.qml
 1 missing-property sleepysettings/KeybindList.qml
 53 unqualified sleepysettings/KeybindList.qml
@@ -228,7 +228,7 @@
 19 unresolved-type sleepysettings/Sleepysettings.qml
 12 required sleepysettings/SystemTab.qml
 7 unqualified sleepysettings/SystemTab.qml
-143 unqualified sleepysettings/ThemeTab.qml
+142 unqualified sleepysettings/ThemeTab.qml
 3 unqualified sleepysettings/ToolEditor.qml
 3 unresolved-type sleepysettings/ToolEditor.qml
 153 unqualified sleepysettings/ToolsGridEditor.qml

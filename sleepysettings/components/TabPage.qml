@@ -80,7 +80,11 @@ ColumnLayout {
     readonly property var keys: (page.group !== "" ? Settings.groups[page.group] : []).concat(page.extraKeys)
     readonly property int changes: page.keys.filter(k => Settings.pending.hasOwnProperty(k)).length
     property bool dirty: page.changes > 0
-    property bool busy: false
+    property bool busy: page.running
+    // a script this tab started after Apply is at work, or waits for the keys to be saved
+    property bool running: false
+    // why the last run failed or never started, shown until the next one ("" for none)
+    property string runError: ""
     property string dirtyText: page.changes === 1 ? "1 unapplied change" : page.changes > 1 ? page.changes + " unapplied changes" : "Unapplied changes"
     // a keep-or-revert countdown runs (Display): the Apply bar shows Revert and Keep, and leaving
     // the tab asks Keep or Revert, since the change would otherwise revert unseen
@@ -108,6 +112,54 @@ ColumnLayout {
         }
     }
 
+    // For a tab whose script reads the settings file, called from applying(): `run` is called once the Shell has saved
+    // `keys`, the ones of this Apply the script is for. When the Shell refuses them or goes away first they are still
+    // unapplied, `unsaved` says why, and nothing runs on the old file. `lateText` is shown when the Shell takes too long.
+    property var waiting: null
+    function afterSave(keys, lateText, run) {
+        page.running = true;
+        page.waiting = { keys: keys, lateText: lateText, run: run };
+        saveWait.restart();
+    }
+
+    // the Shell's answer to the Apply that waits, or null: an answer to an older Apply of the same keys does not count
+    function answered(keys) {
+        const w = page.waiting;
+        if (!w || !keys.some(k => w.keys.includes(k)) || w.keys.some(k => Settings.inflight.hasOwnProperty(k))) // qmllint disable unqualified
+            return null;
+        page.waiting = null;
+        saveWait.stop();
+        page.runError = "";
+        return w;
+    }
+
+    Connections {
+        target: Settings // qmllint disable unqualified
+        function onCommitted(keys) {
+            const w = page.answered(keys);
+            if (!w)
+                return;
+            page.running = true;
+            w.run();
+        }
+        function onUnsaved(keys) {
+            if (page.answered(keys))
+                page.running = false;
+        }
+    }
+
+    // no word from the Shell (it hangs): the tab stops being busy so the window can close, and the script still runs if
+    // the answer comes later
+    Timer {
+        id: saveWait
+        interval: 15000
+        onTriggered: {
+            console.warn(page.key + ": no word from the bar yet that the settings were saved");
+            page.running = false;
+            page.runError = page.waiting.lateText;
+        }
+    }
+
     signal applying()
     signal discarding()
     signal keeping()
@@ -132,6 +184,7 @@ ColumnLayout {
 
     function apply() {
         page.unsaved = "";
+        page.runError = "";
         page.applying();
         if (page.keys.length > 0)
             Settings.commit(page.keys);
@@ -172,6 +225,13 @@ ColumnLayout {
         objectName: "unsavedNote"
         visible: page.unsaved !== ""
         text: page.unsaved
+        color: Theme.urgentFg // qmllint disable unqualified
+    }
+
+    SmallText {
+        objectName: "runError"
+        visible: page.runError !== ""
+        text: page.runError
         color: Theme.urgentFg // qmllint disable unqualified
     }
 

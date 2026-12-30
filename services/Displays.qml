@@ -18,6 +18,8 @@ Singleton {
 
     // the file the Config tab names (pathMonitors, applied); the usual place until it is changed
     readonly property string path: Settings.pathMonitors
+    // its name alone, for messages
+    readonly property string fileName: path.replace(/^.*\//, "")
     readonly property int revertSeconds: 15
 
     // connected outputs from hyprctl: {name, model, modes, running, scale}
@@ -350,7 +352,7 @@ Singleton {
         const bs = blocks(fileText);
         const adds = monitors.some(m => draft[m.name] && JSON.stringify(draft[m.name]) !== JSON.stringify(configured(m.name)) && !bs.some(b => b.output === m.name));
         if (adds && Lua.endsInReturn(code))
-            return path.replace(/^.*\//, "") + " ends in a return, and Lua allows nothing after it, so a monitor can't be added here. Open the file and add it by hand above the return. Your changes are still there to apply.";
+            return fileName + " ends in a return, and Lua allows nothing after it, so a monitor can't be added here. Open the file and add it by hand above the return. Your changes are still there to apply.";
         return "";
     }
 
@@ -402,7 +404,7 @@ Singleton {
             write(back.text);
         resetDraft();
         if (back.left.length > 0)
-            writeError = path.replace(/^.*\//, "") + " was changed by hand during the countdown, so the new values of " + back.left.join(", ") + " were not taken back. Open the file and check them.";
+            writeError = fileName + " was changed by hand during the countdown, so the new values of " + back.left.join(", ") + " were not taken back. Open the file and check them.";
     }
 
     // `text` with every block that is still as Apply wrote it put back to what it was before; `left`: the outputs whose block is not

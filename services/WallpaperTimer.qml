@@ -14,15 +14,13 @@ QtObject {
 
     // the shell's dim state (shell.qml binds it)
     property bool dimmed: false
-    // what the last step did: "", "ran", "dimmed", "off"
+    // what the last step did: "", "ran", "dimmed", "off", "broken"
     property string last: ""
     property int ran: 0
     readonly property bool on: Settings.wallpaperAuto
     readonly property int intervalMs: Settings.wallpaperMinutes * 60000
     // seconds between the shell's start and the login step
     property int loginDelayMs: 8000
-
-    readonly property var command: [Quickshell.shellPath("scripts/theme.py"), "--auto"]
 
     // one step; the result is also in `last`
     function tick() {
@@ -31,12 +29,10 @@ QtObject {
             r = "off";
         else if (root.dimmed)
             r = "dimmed";
-        else if (!Settings.okToRun("The wallpaper wasn't changed"))
+        else if (!ThemeRun.start(["--auto"], true)) // qmllint disable unqualified
             r = "broken";
-        else {
+        else
             root.ran++;
-            Quickshell.execDetached(root.command);
-        }
         root.last = r;
         return r;
     }
