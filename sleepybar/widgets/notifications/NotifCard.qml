@@ -40,6 +40,8 @@ Item {
     readonly property var previewSource: /\.svgz?$/.test(previewCopy ?? "") ? "" : previewCopy
     // "Copied to clipboard" for a moment after a click on a screenshot, then the card goes
     property bool copied: false
+    // a card with repeats offers to mute its program (Notifs.canMute: not for urgent or unnamed ones)
+    readonly property bool offerMute: Notifs.countOf(notif) > 1 && Notifs.canMute(notif) // qmllint disable unqualified
     readonly property var extraActions: Notifs.buttonsOf(notif) // qmllint disable unqualified
     // the hover lean in degrees: 4 in the dropdown, less on the toasts (NotifPopups)
     property real tiltMax: 4
@@ -67,7 +69,7 @@ Item {
             // one scrolled out above the view (the list moved during the clear) goes at once, as the
             // dropdown drops those at the start: swiped there it slid out unseen
             if (root.y + root.height <= v.contentY + 4) {
-                n.dismiss();
+                Notifs.dismissSwiped(n); // qmllint disable unqualified
                 return;
             }
             swipe.start();
@@ -92,7 +94,7 @@ Item {
             }
         }
         ScriptAction {
-            script: root.notif?.dismiss()
+            script: Notifs.dismissSwiped(root.notif) // qmllint disable unqualified
         }
     }
 
@@ -164,7 +166,7 @@ Item {
         interval: 900
         onTriggered: {
             if (!root.notif?.resident)
-                root.notif?.dismiss();
+                Notifs.dismiss(root.notif); // qmllint disable unqualified
             root.activated();
         }
     }
@@ -227,13 +229,14 @@ Item {
 
                     BarButton {
                         id: closeButton
+                        objectName: "close"
                         glyph: 0xF0156
                         glued: false
                         hpad: 4
                         implicitHeight: 22
                         fg: Theme.fgMuted
                         hoverFg: Theme.fg
-                        onClicked: Notifs.dismiss(root.notif)
+                        onClicked: Notifs.dismiss(root.notif) // qmllint disable unqualified
                     }
                 }
 
@@ -273,8 +276,9 @@ Item {
                     }
 
                     Text {
+                        objectName: "sender"
                         Layout.fillWidth: true
-                        text: [Notifs.appLabel(root.notif), Notifs.ago(root.notif)].filter(t => t !== "").join("  ·  ")
+                        text: [Notifs.countLabel(root.notif), Notifs.ago(root.notif)].filter(t => t !== "").join("  ·  ")
                         textFormat: Text.PlainText
                         font.family: Theme.font
                         font.pixelSize: Theme.fontSize + 1
@@ -337,7 +341,7 @@ Item {
                 Flow {
                     Layout.fillWidth: true
                     Layout.topMargin: 4
-                    visible: root.extraActions.length > 0 || root.shotPath !== ""
+                    visible: root.extraActions.length > 0 || root.shotPath !== "" || root.offerMute
                     spacing: 6
 
                     // a screenshot's own actions: the click copies, these open
@@ -360,7 +364,7 @@ Item {
                                 else
                                     Notifs.revealFile(root.shotPath);
                                 if (!root.notif?.resident)
-                                    root.notif?.dismiss();
+                                    Notifs.dismiss(root.notif); // qmllint disable unqualified
                             }
                         }
                     }
@@ -380,6 +384,23 @@ Item {
                             bg: Theme.tileBg
                             // invoking closes a non-resident notification by itself; a dismiss on top logged a warning
                             onClicked: modelData.invoke()
+                        }
+                    }
+
+                    Repeater {
+                        model: root.offerMute ? 1 : 0
+
+                        BarButton {
+                            objectName: "mute"
+                            onHoveredChanged: root.buttonHovers += hovered ? 1 : -1 // qmllint disable unqualified
+                            Component.onDestruction: if (hovered) // qmllint disable unqualified
+                                root.buttonHovers -= 1
+                            text: "Mute " + Notifs.programName(root.notif) + " for " + Notifs.muteMinutes + " min" // qmllint disable unqualified
+                            glyph: 0xF009B
+                            glued: false
+                            hpad: 10
+                            bg: Theme.tileBg // qmllint disable unqualified
+                            onClicked: Notifs.mute(root.notif) // qmllint disable unqualified
                         }
                     }
                 }
