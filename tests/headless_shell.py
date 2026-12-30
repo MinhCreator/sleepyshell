@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _headless import Shell, tagged
+from _headless import PRIVATE_BUS, Shell, tagged
 
 LATE = "PROBETEST late"
 failures = []
@@ -37,6 +37,16 @@ def reach():
             check(got.get(name) == wanted, f"{name}: {got.get(name)}, wanted {wanted}")
         if failures:
             print("--- full output ---\n" + out)
+
+
+def private_bus():
+    """a session bus of the run's own, and still no system bus"""
+    os.environ["DBUS_SESSION_BUS_ADDRESS"] = "/leaked"
+    with Shell("headless_shell.qml") as shell:
+        out = shell.run(env={"PROBE": "reach"}, wrap=PRIVATE_BUS)
+        got = dict(line.split(" ", 1)[1].rsplit(" ", 1) for line in tagged(out, "PROBETEST"))
+        for name, wanted in (("system bus", "refused"), ("user bus", "reached")):
+            check(got.get(name) == wanted, f"private bus, {name}: {got.get(name)}, wanted {wanted}")
 
 
 def hang():
@@ -71,6 +81,7 @@ def failed():
 
 def main():
     reach()
+    private_bus()
     hang()
     failed()
     print(f"headless_shell: {len(failures)} failures")

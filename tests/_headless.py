@@ -12,6 +12,11 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# what the Sleepysettings window needs beyond what comes always
+SETTINGS_WINDOW = ("sleepysettings", "assets", "data", "templates")
+
+# for a Shell that serves or asks on a session bus, one of the run's own: shell.run(wrap=PRIVATE_BUS)
+PRIVATE_BUS = ("dbus-run-session", "--")
 
 # a test that is told to stop must still clean up
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
@@ -20,6 +25,11 @@ signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
 def tagged(out, tag):
     """The harness's own lines: each from its tag on."""
     return [line[line.index(tag):] for line in out.splitlines() if tag in line]
+
+
+def script_errors(out, *more):
+    """The lines where a script broke, which ends the harness's checks early. `more`: other words that fail a test."""
+    return [line for line in out.splitlines() if any(w in line for w in ("TypeError", "ReferenceError", *more))]
 
 
 class Shell:
@@ -69,18 +79,19 @@ class Shell:
             env[var] = str(base / name)
         return env | (extra or {})
 
-    def start(self, env=None, home=""):
-        """The running Shell, its output in .stdout, for a test that reads it while it runs."""
+    def start(self, env=None, home="", wrap=()):
+        """The running Shell, its output in .stdout, for a test that reads it while it runs. `wrap`: a command that runs
+        the qs command given to it as arguments."""
         env = self.env(env, home)
         # a group of its own, so what the Shell starts can be ended with it
-        qs = subprocess.Popen([shutil.which("qs"), "--no-color", "-p", str(self.root / "shell.qml")], env=env,
+        qs = subprocess.Popen([*wrap, shutil.which("qs"), "--no-color", "-p", str(self.root / "shell.qml")], env=env,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, process_group=0)
         self._started.append(qs)
         return qs
 
-    def run(self, env=None, home="", timeout=30, late="timed out"):
+    def run(self, env=None, home="", timeout=30, late="timed out", wrap=()):
         """Run the Shell to its end and return its output. Past `timeout` seconds it is ended, and `late` is the last line."""
-        qs = self.start(env, home)
+        qs = self.start(env, home, wrap)
         try:
             return qs.communicate(timeout=timeout)[0].decode(errors="replace")
         except subprocess.TimeoutExpired:

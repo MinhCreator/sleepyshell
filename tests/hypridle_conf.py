@@ -6,14 +6,13 @@ for idle.py that notes its arguments and ends as the step's plan says. Needs qs.
 
     python3 tests/hypridle_conf.py
 """
-import os
-import shutil
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _headless import SETTINGS_WINDOW, Shell, script_errors, tagged
+
 IDLE = """#!/usr/bin/env python3
 import json, os, sys
 conf = os.environ["XDG_CONFIG_HOME"] + "/hypr/hypridle.conf"
@@ -39,45 +38,21 @@ else:
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix="hypridleconf-") as tmp:
-        tmp = Path(tmp)
-        shell = tmp / "shell"
-        for name in ("services", "components", "themes", "scripts", "sleepysettings", "assets", "data", "templates"):
-            shutil.copytree(ROOT / name, shell / name)
-        shutil.copy(ROOT / "Theme.qml", shell / "Theme.qml")
-        shutil.copy(ROOT / "tests" / "hypridle_conf.qml", shell / "shell.qml")
-        (shell / "scripts" / "idle.py").write_text(IDLE)
-        (tmp / "calls").touch()
-        (tmp / "bin").mkdir()
+    with Shell("hypridle_conf.qml", *SETTINGS_WINDOW) as shell:
+        (shell.root / "scripts" / "idle.py").write_text(IDLE)
+        (shell.dir / "calls").touch()
         for name in ("awww", "swww", "magick", "matugen", "hypridle"):
-            (tmp / "bin" / name).write_text("#!/bin/sh\nexit 0\n")
-            (tmp / "bin" / name).chmod(0o755)
+            shell.stand_in(name, "#!/bin/sh\nexit 0\n")
+        (shell.home / ".config" / "hypr").mkdir(parents=True)
+        out = shell.run(env={"TEST": str(shell.dir)}, timeout=60, late="HYPRIDLE FAIL timed out")
 
-        # nothing of the running session: no display, no bus, its own home and runtime folder
-        env = {"PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "LANG": "C.UTF-8", "QT_QPA_PLATFORM": "offscreen",
-               "TEST": str(tmp), "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={tmp}/no-bus"}
-        for var, name in (("HOME", "home"), ("XDG_RUNTIME_DIR", "run"), ("XDG_CONFIG_HOME", "home/config"),
-                          ("XDG_CACHE_HOME", "home/cache"), ("XDG_STATE_HOME", "home/state"),
-                          ("XDG_DATA_HOME", "home/data")):
-            (tmp / name).mkdir(mode=0o700, parents=True, exist_ok=True)
-            env[var] = str(tmp / name)
-        (tmp / "home/config/hypr").mkdir()
-
-        try:
-            # the timeout only fails the test
-            out = subprocess.run(["qs", "--no-color", "-p", str(shell / "shell.qml")], env=env, timeout=60,
-                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
-        except subprocess.TimeoutExpired as e:
-            out = (e.stdout or b"").decode(errors="replace") + "\nHYPRIDLE FAIL timed out\n"
-
-        lines = [line[line.index("HYPRIDLE"):] for line in out.splitlines() if "HYPRIDLE" in line]
-        # a script error ends the checks early, so it fails the run too
-        errors = [line for line in out.splitlines() if "TypeError" in line or "ReferenceError" in line]
-        passed = "HYPRIDLE PASS" in lines and not errors
-        print("\n".join(lines + errors))
-        if not passed:
-            print("--- full output ---\n" + out)
-        return 0 if passed else 1
+    lines = tagged(out, "HYPRIDLE")
+    errors = script_errors(out)
+    passed = "HYPRIDLE PASS" in lines and not errors
+    print("\n".join(lines + errors))
+    if not passed:
+        print("--- full output ---\n" + out)
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":

@@ -11,15 +11,12 @@ and notify-send first on PATH: nothing sleeps and nothing is locked. Needs qs. E
 """
 import os
 import select
-import shutil
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _headless import Shell, tagged
+from _headless import Shell
 # each writes one line: its parent (the shell that waits for it), its name and its arguments
 FAKE = '#!/bin/sh\necho "$PPID ${0##*/} $*" >"$SEEN"\n'
 STAND_IN = """pragma Singleton

@@ -9,14 +9,12 @@ The texts of each one are counted once, not again at every arrival, and again wh
     python3 tests/notif_memory.py
 """
 import json
-import os
-import shutil
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _headless import PRIVATE_BUS, Shell
 SEND = """
 gdbus wait --session --timeout 30 org.freedesktop.Notifications || exit 1
 send() {
@@ -55,16 +53,9 @@ send END "" '{}'
 
 
 def main():
-    tmp = Path(tempfile.mkdtemp(prefix="memtest-"))
-    try:
-        shell = tmp / "shell"
-        shell.mkdir()
-        for name in ("services", "components", "themes", "scripts"):
-            shutil.copytree(ROOT / name, shell / name)
-        shutil.copy(ROOT / "Theme.qml", shell / "Theme.qml")
-        shutil.copy(ROOT / "tests" / "notif_memory.qml", shell / "shell.qml")
+    with Shell("notif_memory.qml") as shell:
         # the copy says how often the hints were read for the count of the texts
-        notifs = shell / "services" / "Notifs.qml"
+        notifs = shell.root / "services" / "Notifs.qml"
         code = notifs.read_text()
         for old, new in (("    id: root\n", "    id: root\n    property int reads: 0\n"),
                          ("(n.hints ?? {})", "((++root.reads, n.hints) ?? {})")):
@@ -72,23 +63,10 @@ def main():
             code = code.replace(old, new)
         notifs.write_text(code)
         # the player of the chime: none is heard, and it need not be installed
-        (tmp / "bin").mkdir()
-        (tmp / "bin" / "pw-play").write_text("#!/bin/sh\n")
-        (tmp / "bin" / "pw-play").chmod(0o755)
-        # nothing of the running session: no display, its own bus, home and runtime folder
-        env = {"PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "LANG": "C.UTF-8", "QT_QPA_PLATFORM": "offscreen", "SEND": SEND,
-               "SHELL_QML": str(shell / "shell.qml")}
-        for var, name in (("HOME", "home"), ("XDG_RUNTIME_DIR", "run"), ("XDG_CONFIG_HOME", "home/config"),
-                          ("XDG_CACHE_HOME", "home/cache"), ("XDG_STATE_HOME", "home/state"),
-                          ("XDG_DATA_HOME", "home/data")):
-            (tmp / name).mkdir(mode=0o700, parents=True, exist_ok=True)
-            env[var] = str(tmp / name)
-        # the timeout only fails the test: the harness ends by itself
-        out = subprocess.run(["dbus-run-session", "--", "sh", "-c",
-                              'sh -c "$SEND" & timeout 60 qs --no-color -p "$SHELL_QML"; wait'],
-                             env=env, timeout=90, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
-    finally:
-        shutil.rmtree(tmp)
+        shell.stand_in("pw-play", "#!/bin/sh\n")
+        # the sender runs beside the Shell, on the same bus. the timeout only fails the test: the harness ends by itself
+        beside = ("sh", "-c", 'sh -c "$SEND" & "$@"; wait', "sh")
+        out = shell.run(env={"SEND": SEND}, wrap=(*PRIVATE_BUS, *beside), timeout=60)
     said = [line.split("MEMTEST ", 1)[1] for line in out.splitlines() if "MEMTEST " in line]
     want = {"pictures": 30, "texts": 3, "small": 1, "shrunk": 1, "grown": 0, "once": True, "stored": True, "click": "ok", "chimes": 1}
     ok = bool(said) and json.loads(said[0]) == want
