@@ -10,7 +10,7 @@ import "KeyNames.js" as KeyNames
 // require and reads the hl.bind calls of all of them, with the variables, app.* from programs.lua and numeric loops resolved. Each
 // bind carries its file and line; the tab shows the file on hover and opens it. The old parser below (binds.lua only) stays as the
 // fallback for when hyprconf.py cannot run (no python3, no hyprland.lua). Binds added in the tab go to the sleepybinds file (Config
-// tab), edited in place by hyprconf.py (a removed bind's line is deleted, an added one appended, everything else in the file is left
+// tab), edited in place by this file (a removed bind's line is deleted, an added one appended, everything else in the file is left
 // alone); it counts as "added here" and is not listed again among the built-in ones. Hyprland reloads it on save, if it loads it.
 Singleton {
     id: root
@@ -58,7 +58,7 @@ Singleton {
     readonly property var fileCustom: parse(customText, true)
     // added and removed binds wait here until Apply (null: nothing staged)
     property var staged: null
-    // the file's binds the draft removes (their `id`); Apply takes out only these
+    // the file's binds the draft removes (their `id`); Apply deletes only these, so a line written meanwhile by hand stays
     property var removed: []
     readonly property bool dirty: staged !== null
     readonly property var custom: staged === null ? fileCustom : staged.map((b, i) => ({
@@ -323,7 +323,7 @@ Singleton {
             const flags = ["locked", "repeating", "mouse", "release"].filter(f => opts[f] === "true");
             const end = lineEnd < 0 ? text.length : lineEnd;
             const src = text.slice(lineStart, end);
-            // the same line can be in the file more than once: its number tells them apart
+            // the same line can be in the file more than once: its number tells them apart, also after an edit elsewhere
             const nth = (seen.get(src) ?? 0) + 1;
             seen.set(src, nth);
             out.push({
@@ -338,9 +338,11 @@ Singleton {
                 file: isCustom ? customPath : fallbackBindsPath,
                 line: lineNo,
                 index: out.length,
-                // the bind's own line(s) in the file, what goes when it is removed
+                // the bind's own line(s) in the file and their place, what writeCustom deletes when it is removed
                 src: src,
-                nth: nth,
+                id: nth + ":" + src,
+                start: lineStart,
+                end: lineEnd < 0 ? end : end + 1,
                 // nothing but the bind is on its line(s): no other code, and no comment or string that goes on past them; and
                 // the code on the lines before and after does not belong to it
                 alone: depth === 0 && (lineStart === 0 || code[lineStart - 1] === "\n") && (lineEnd < 0 || code[lineEnd] === "\n")
@@ -350,9 +352,6 @@ Singleton {
             });
             re.lastIndex = i;
         }
-        // how hyprconf.py edit-binds finds the bind again; with `of` it notices that a line like it came or went
-        for (const b of out)
-            b.id = JSON.stringify({ text: b.src, nth: b.nth, of: seen.get(b.src) });
         return out;
     }
 
@@ -402,15 +401,40 @@ Singleton {
         return Lua.str(s);
     }
 
-    // hyprconf.py edit-binds changes the file as it is now, in place, with a backup first: `edit` names the binds to take out
-    // ({remove, add}); everything else in the file is left alone, so a hand edit that was not read here yet stays.
+    // Edit sleepybinds.lua in place: the line of every file bind the draft `removed` is deleted at its place in the file,
+    // binds without a source line (added in the tab) are appended, and the rest of the file is
+    // left as it is. Regenerating the file turned hand-written non-exec binds into exec_cmd("")
+    // and dropped their flags and comments (review 3, F6).
     // `apply`: the write is the tab's Apply (its draft is dropped once the file is written); `sha`: the change the user
-    // saw and accepted for a file Sleepysettings did not create (the script refuses that file without it)
-    function writeCustom(edit, apply, sha) {
+    // saw and accepted for a file Sleepysettings did not create (hyprconf.py write-binds refuses that file without it)
+    function writeCustom(list, apply, sha) {
+        // the file can have changed since the draft was made
+        const refused = refusal(fileCustom.filter(b => removed.includes(b.id)), list.some(b => !b.src));
+        if (refused !== "") {
+            writeError = refused + " Your changes are still there to apply.";
+            return;
+        }
+        let text = customText;
+        // from the end, so the places before it stay right
+        for (const b of fileCustom.slice().reverse())
+            if (removed.includes(b.id))
+                text = text.slice(0, b.start) + text.slice(b.end);
+        const fresh = text.trim() === "";
+        if (fresh)
+            text = ["-- Keybinds added in Sleepysettings: managed by Sleepysettings (Keybinds tab), loaded by its require line",
+                "-- in hyprland.lua. The tab deletes the line of a removed bind and appends added ones; the rest is left alone.", ""].join("\n");
+        // an imported bind brings its canonical line (hyprconf.py parse-binds built it from the parsed values, with its options)
+        const added = list.filter(b => !b.src).map(b => b.lua ? b.lua : "hl.bind(" + luaString(b.combo) + ", hl.dsp.exec_cmd(" + luaString(b.run) + "))");
+        if (added.length > 0)
+            text = text.replace(/\s*$/, "\n") + (fresh ? "\n" : "") + added.join("\n");
+        text = text.replace(/\s*$/, "\n");
+        // hyprconf.py write-binds: in place, a backup first, the folder made when missing; a file Sleepysettings did not create
+        // is written only after the question (customAsk)
         writeError = "";
-        bindsProc.edit = edit;
-        bindsProc.apply = apply;
-        bindsProc.command = ["python3", "-I", HyprConfig.script, "edit-binds", customPath].concat(sha ? ["--confirmed", sha] : []);
+        bindsProc.list = list;
+        bindsProc.apply = apply === true;
+        bindsProc.text = text;
+        bindsProc.command = ["python3", "-I", HyprConfig.script, "write-binds", customPath].concat(sha ? ["--confirmed", sha] : []);
         bindsProc.stdinEnabled = true;
         bindsProc.running = true;
     }
@@ -420,12 +444,13 @@ Singleton {
         const a = customAsk;
         customAsk = null;
         if (a)
-            writeCustom(a.edit, a.apply, a.sha);
+            writeCustom(a.list, a.apply, a.sha);
     }
 
-    // a new custom keybinds file with nothing in it but its header (FileChecks "Create")
+    // a new custom keybinds file with nothing in it but its header (FileChecks "Create"; the file is missing, so the list is empty)
     function createCustomFile() {
-        writeCustom({ remove: [], add: [] }, false, "");
+        customText = "";
+        writeCustom([]);
     }
 
     // returns "" on success or the reason it was refused
@@ -668,16 +693,13 @@ Singleton {
     function apply() {
         if (staged === null)
             return;
-        // an imported bind brings its canonical line (hyprconf.py parse-binds built it from the parsed values, with its options)
-        const added = staged.filter(b => !b.src).map(b => b.lua ? b.lua : luaLine(b.combo, b.run, []));
-        writeCustom({ remove: removed.map(id => JSON.parse(id)), add: added }, true, "");
+        writeCustom(staged, true, "");
     }
 
     function discard() {
         staged = null;
         removed = [];
         importStaged = false;
-        writeError = "";
     }
 
 
@@ -705,7 +727,7 @@ Singleton {
     readonly property bool importBusy: parseProc.running
     // the keybinds file is being written (the tab reports it as busy)
     readonly property bool busy: bindsProc.running
-    // a write that needs the user's yes: {path, edit, apply, sha, removed, added} (null otherwise); the tab asks
+    // a write that needs the user's yes: {path, list, apply, sha, removed, added} (null otherwise); the tab asks
     property var customAsk: null
     // the last write that failed, in plain words ("" when fine)
     property string writeError: ""
@@ -1012,11 +1034,12 @@ Singleton {
 
     Process {
         id: bindsProc
-        property var edit: null
+        property var list: []
         property bool apply: false
-        // the edit goes in on stdin and stdin is closed at once, so the script reads all of it
+        property string text: ""
+        // the text goes in on stdin and stdin is closed at once, so the script reads all of it
         onStarted: {
-            write(JSON.stringify(edit));
+            write(text);
             stdinEnabled = false;
         }
         stdout: StdioCollector {
@@ -1028,7 +1051,7 @@ Singleton {
                 r = JSON.parse(bindsOut.text);
             } catch (e) {}
             if (code === 3 && r && r.foreign) {
-                root.customAsk = { path: r.path, edit: bindsProc.edit, apply: bindsProc.apply, sha: r.sha, removed: r.removed, added: r.added };
+                root.customAsk = { path: r.path, list: bindsProc.list, apply: bindsProc.apply, sha: r.sha, removed: r.removed, added: r.added };
                 return;
             }
             if (code === 0 && r && r.ok) {
@@ -1037,12 +1060,11 @@ Singleton {
                     root.removed = [];
                     root.importStaged = false;
                 }
-                root.customText = r.text;
+                root.customText = bindsProc.text;
                 customFile.reload();
                 return;
             }
-            // a stale draft never fits again, so its message says to start over
-            root.writeError = (r?.message || "The keybinds file could not be written.") + (r?.stale ? "" : " Your changes are still there to apply.");
+            root.writeError = (r && r.message ? r.message : "The keybinds file could not be written.") + " Your changes are still there to apply.";
         }
     }
     // ====================================================================================================================================

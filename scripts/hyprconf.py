@@ -140,6 +140,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -1464,7 +1465,6 @@ def add_require(target_arg, root_arg=None):
     out["line"] = line
     real = Path(os.path.realpath(main))
     try:
-        raw = real.read_bytes()
         text = real.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as e:
         return fail("Can't read " + str(main) + " (" + str(getattr(e, "strerror", None) or e) + ").")
@@ -1476,17 +1476,13 @@ def add_require(target_arg, root_arg=None):
     at = insertion_point(text, fmt)
     new = text[:at] + ("" if at == 0 or text[:at].endswith("\n") else "\n") + line + "\n" + text[at:]
     try:
-        out["backup"] = str(userfile.backup(real))
-        userfile.replace(real, new)
+        out["backup"] = str(backup_copy(real))
+        write_user_text(real, new, True, in_place=False)
     except OSError as e:
         return fail("Could not write " + str(main) + " (" + str(e.strerror) + "). It was left as it was.")
     d2 = discover(root_arg)
     if not any(f["path"] == str(target) for f in d2["files"]):
-        try:
-            userfile.replace(real, raw)
-        except OSError:
-            return fail("The line was added but Hyprland would still not load the file, and " + str(main)
-                        + " could not be put back: the backup is " + out["backup"] + ".")
+        real.write_text(text, encoding="utf-8")
         return fail("The line was added but Hyprland would still not load the file, so " + str(main) + " was put back.")
     out.update(ok=True, changed=True, message="Added " + line + " to " + str(main) + ".")
     return out
@@ -1570,7 +1566,6 @@ def add_keyreport(expect, root_arg=None):
         return out, 0
     main = Path(st["main"])
     real = Path(os.path.realpath(main))
-    raw = real.read_bytes()
     text = real.read_text(encoding="utf-8")
     if not os.access(real, os.W_OK) or not os.access(real.parent, os.W_OK | os.X_OK):
         out["message"] = "Can't change " + str(main) + ": it is read-only for you."
@@ -1581,19 +1576,14 @@ def add_keyreport(expect, root_arg=None):
     at = first_statement(text)
     new = text[:at] + ("" if at == 0 or text[:at].endswith("\n") else "\n") + st["line"] + "\n" + text[at:]
     try:
-        out["backup"] = str(userfile.backup(real))
-        userfile.replace(real, new)
+        out["backup"] = str(backup_copy(real))
+        write_user_text(real, new, True, in_place=False)
     except OSError as e:
         out["message"] = "Could not write " + str(main) + " (" + str(e.strerror) + "). It was left as it was."
         return out, 1
     after = real.read_text(encoding="utf-8")
     if not keyreport_named(after) or not lua_closed(after):
-        try:
-            userfile.replace(real, raw)
-        except OSError:
-            out["message"] = ("The line was added but could not be found again, and " + str(main)
-                              + " could not be put back: the backup is " + out["backup"] + ".")
-            return out, 1
+        real.write_text(text, encoding="utf-8")
         out["message"] = "The line was added but could not be found again, so " + str(main) + " was put back."
         return out, 1
     out.update(ok=True, changed=True, message="Added " + st["line"] + " to " + str(main) + ".")
@@ -1605,6 +1595,61 @@ def add_keyreport(expect, root_arg=None):
 BINDS_MARK = "-- Keybinds added in Sleepysettings"
 BINDS_HEADER = ('-- Keybinds added in Sleepysettings: managed by Sleepysettings (Keybinds tab), loaded by its require line\n'
                 "-- in hyprland.lua. The tab deletes the line of a removed bind and appends added ones; the rest is left alone.\n\n")
+
+
+def backup_copy(real):
+    """A dated copy beside real, never through a name that exists; returns its path."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup = Path(str(real) + ".bak-" + stamp)
+    n = 1
+    while os.path.lexists(backup):
+        backup = Path(str(real) + ".bak-" + stamp + "-" + str(n))
+        n += 1
+    shutil.copy2(real, backup)
+    return backup
+
+
+def write_user_text(real, text, exists, in_place):
+    """Writes text to real. Atomic (a temporary file beside it, then a rename) unless in_place: Hyprland's watch on a
+    file it loads needs a plain modification. The mode of an existing file is kept."""
+    if in_place:
+        if not exists:
+            fd = os.open(real, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(text)
+        else:
+            with open(real, "w", encoding="utf-8") as f:
+                f.write(text)
+        return
+    tmp = real.with_name(real.name + ".tmp-" + str(os.getpid()))
+    try:
+        # no wider than the file it replaces, also before its mode is copied
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600 if exists else 0o644)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        if exists:
+            shutil.copymode(real, tmp)
+        os.replace(tmp, real)
+    except OSError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def put_back(real, old, exists):
+    """After a failed write in place: whether real is (again) as it was before."""
+    for _ in range(2):
+        try:
+            if not exists:
+                return not os.path.lexists(real)
+            if real.read_text(encoding="utf-8") == old:
+                return True
+            write_user_text(real, old, True, in_place=True)
+        except (OSError, UnicodeDecodeError):
+            pass
+    return False
 
 
 def user_target(path_arg, out):
@@ -1671,10 +1716,15 @@ def save_binds(out, path, real, exists, old, text, expect):
         if not exists:
             real.parent.mkdir(parents=True, exist_ok=True)
         if old.strip():
-            out["backup"] = str(userfile.backup(real))
-        userfile.write_in_place(real, text)
+            out["backup"] = str(backup_copy(real))
+        write_user_text(real, text, exists, in_place=True)
     except OSError as e:
-        return dict(out, message=write_failed(str(path), e, out["backup"])), 1
+        message = "Could not write " + str(path) + " (" + str(e.strerror or e) + "). "
+        if put_back(real, old, exists):
+            message += "It was left as it was."
+        else:
+            message += "It may be incomplete now." + (" The old text is in " + out["backup"] + "." if out["backup"] else "")
+        return dict(out, message=message), 1
     out.update(ok=True, changed=True, text=text, message="Saved to " + str(path) + ".")
     return out, 0
 
@@ -1836,8 +1886,8 @@ def export_binds(path_arg, replace, text):
         return out, 1
     try:
         if exists:
-            out["backup"] = str(userfile.backup(real))
-        userfile.replace(real, text)
+            out["backup"] = str(backup_copy(real))
+        write_user_text(real, text, exists, in_place=False)
     except OSError as e:
         out["message"] = "Could not write " + str(path) + " (" + str(e.strerror or e) + "). It was left as it was."
         return out, 1
@@ -1951,7 +2001,6 @@ def set_programs(pairs, root_arg=None, dry=False):
     out["file"] = str(path)
     real = Path(os.path.realpath(path))
     try:
-        raw = real.read_bytes()
         text = real.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as e:
         return fail("Can't read " + str(path) + " (" + str(getattr(e, "strerror", None) or e) + ").")
@@ -1994,16 +2043,16 @@ def set_programs(pairs, root_arg=None, dry=False):
     if not os.access(real, os.W_OK) or not os.access(real.parent, os.W_OK | os.X_OK):
         return fail("Can't change " + str(path) + ": it is read-only for you.")
     try:
-        backup = userfile.backup(real)
+        backup = backup_copy(real)
         out["backup"] = str(backup)
-        userfile.replace(real, "".join(new_lines))
+        write_user_text(real, "".join(new_lines), True, in_place=False)
     except OSError as e:
         return fail("Could not write " + str(path) + " (" + str(e.strerror) + "). It was left as it was.")
     expect = dict(cur["values"])
     expect.update({c["key"]: c["new"] for c in out["changes"]})
     if programs(root_arg)["values"] != expect:
         try:
-            userfile.replace(real, raw)
+            write_user_text(real, text, True, in_place=False)
         except OSError:
             return fail("The new values did not read back and " + str(path) + " could not be put back: the backup is " + str(backup) + ".")
         return fail("The new values did not read back from " + str(path) + ", so it was put back.")

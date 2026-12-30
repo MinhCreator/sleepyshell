@@ -67,6 +67,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -75,7 +76,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import settingsfile  # noqa: E402
-import userfile  # noqa: E402
 import xdgdirs  # noqa: E402
 from settingsfile import SettingsBroken  # noqa: E402
 
@@ -454,6 +454,108 @@ def state(conf):
     return "own" if first == HEADER else "user"
 
 
+def roots():
+    """The folders a file may be written in, links resolved: the home folder and the config folder (an empty or
+    relative XDG_CONFIG_HOME counts as unset)."""
+    return [Path(os.path.realpath(Path.home())), Path(os.path.realpath(xdgdirs.config_home()))]
+
+
+def inside(real):
+    return any(real == r or r in real.parents for r in roots())
+
+
+def private_group(gid):
+    """True for the user's own group: named like the user, the user's primary group, no other members."""
+    try:
+        import grp
+        import pwd
+        g, me = grp.getgrgid(gid), pwd.getpwuid(os.getuid())
+    except (ImportError, KeyError):
+        return False
+    return gid == me.pw_gid and g.gr_name == me.pw_name and all(m == me.pw_name for m in g.gr_mem)
+
+
+def folder_problem(folder):
+    """Why nothing may be written in this existing, resolved folder, or ""."""
+    try:
+        st = folder.stat()
+    except OSError:
+        return f"its folder {folder} cannot be read"
+    if not inside(folder):
+        return f"{folder} is outside the home and config folders"
+    if st.st_uid != os.getuid():
+        return f"its folder {folder} belongs to someone else"
+    # group write is fine only for the user's own group (a umask of 002)
+    if st.st_mode & stat.S_IWOTH or (st.st_mode & stat.S_IWGRP and not private_group(st.st_gid)):
+        return f"others can write its folder {folder}"
+    return ""
+
+
+def resolve_target(conf):
+    """(target, why): the file really written (a symlink's target) and why it must not be, or ""."""
+    target = Path(os.path.realpath(conf))
+    # the folder that holds the name and the folder that holds the file: a link in a folder others can write could
+    # be swapped, and the backup and the temporary file are made beside the target
+    for folder in (Path(os.path.realpath(conf.parent)), target.parent):
+        why = folder_problem(folder)
+        if why:
+            return target, why
+    for f in (conf, target):
+        try:
+            if f.lstat().st_uid != os.getuid():
+                return target, f"{f} belongs to someone else"
+        except FileNotFoundError:
+            pass
+    return target, ""
+
+
+def create_problem(conf):
+    """Why --create must not make the file or its folder here, or "": checked before any folder is made."""
+    real = Path(os.path.realpath(conf.parent))  # the part that exists resolved, the rest as written
+    if not inside(real):
+        return f"{conf} is outside the home and config folders"
+    existing = real
+    while not existing.exists():
+        existing = existing.parent
+    return folder_problem(existing)
+
+
+def backup(target):
+    """Copy the file to <file>.bak-YYYYMMDD-HHMMSS beside it (as hyprconf.py does), never through a name that is
+    already there (a link included), and return that path."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    n = 0
+    while True:
+        dest = target.with_name(f"{target.name}.bak-{stamp}" + (f"-{n}" if n else ""))
+        try:
+            fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        except FileExistsError:
+            n += 1
+            continue
+        with os.fdopen(fd, "wb") as out, open(target, "rb") as src:
+            shutil.copyfileobj(src, out)
+        shutil.copymode(target, dest)
+        return dest
+
+
+def write_through(target, text):
+    """Replace the file whole and atomically: a temporary file beside it, then a rename over it. An existing file that is
+    stricter than 0644 stays so."""
+    try:
+        mode = target.stat().st_mode & 0o644
+    except FileNotFoundError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".hypridle-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, target)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
 def lock_path():
     run = os.environ.get("XDG_RUNTIME_DIR") or ""
     if os.path.isabs(run) and os.path.isdir(run):
@@ -514,7 +616,7 @@ def main(argv):
     create = "--create" in argv
     if create:
         # nothing is made outside the home and config folders or in a folder others can write, not even the folder
-        why = userfile.create_problem(conf)
+        why = create_problem(conf)
         if why:
             print(f"not written: {why}")
             return EXIT_UNSAFE
@@ -542,7 +644,7 @@ def main(argv):
         except SettingsBroken as exc:
             return refuse_broken(str(exc), tell=True)
         # everything from here on works on one resolved file, checked while the lock is held
-        target, why = userfile.strict_target(conf)
+        target, why = resolve_target(conf)
         if why:
             print(f"not written: {why}")
             return EXIT_UNSAFE
@@ -569,7 +671,7 @@ def main(argv):
             if "--replace" not in argv:
                 print(f"not written: {target} was not written by sleepyshell; run with --replace to replace it after a backup")
                 return EXIT_FOREIGN
-            saved = userfile.backup(target)
+            saved = backup(target)
         # the bar runs this at every start and power change: the same text again changes nothing
         same = "--background" in argv and target.read_bytes() == text.encode()
         restarts = shutil.which("systemctl") is not None
@@ -577,8 +679,7 @@ def main(argv):
         if not same:
             if due and read_note(lock) != FAILED:
                 write_note(lock, DUE)
-            # a file stricter than 0644 stays so, a wider one is narrowed
-            userfile.replace(target, text, widest=0o644)
+            write_through(target, text)
         if restarts:
             # limits, so a hung systemd does not keep the lock: longer than the unit's own stop timeout of 90 s
             try:
