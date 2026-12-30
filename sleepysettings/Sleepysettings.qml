@@ -146,9 +146,13 @@ FloatingWindow {
         function onSetupRequested(p) {
             confirm.askLine("Add this line to " + (HyprConfig.format === "conf" ? "hyprland.conf" : "hyprland.lua") + "?", "A backup is kept (" + (HyprConfig.format === "conf" ? "hyprland.conf" : "hyprland.lua") + ".bak-<date-time>).", p.requireLine, () => FileChecks.setUp(p.id), "Add line");
         }
-        // Create on a missing hypridle.conf: where and what, then idle.py --create (only while it is still missing)
-        function onIdleCreateAsked(path, content) {
-            confirm.askLine("Create " + Settings.tilde(path) + "?", "hypridle reads this file. It gets the idle timers set in the Idle tab, as below; nothing else is changed. Edit the timers in the Idle tab afterwards.", content, () => FileChecks.createIdle(), "Create");
+    }
+
+    // hypridle.conf is about to be created or replaced: where, and the lines it gets
+    Connections {
+        target: Hypridle
+        function onAsked(title, body, lines, button, confirmed) {
+            confirm.askLine(title, body, lines, confirmed, button);
         }
     }
 
@@ -773,6 +777,15 @@ FloatingWindow {
             // no close button here: Escape closes the window (when no field or dialog has it), the
             // control centre's Settings entry toggles it, and the compositor can close it; each asks first when a tab
             // has unapplied changes (leave())
+        }
+
+        // why Create made no hypridle.conf: here, as it is pressed on several tabs and its notice goes when the file is there
+        SmallText {
+            objectName: "createError"
+            Layout.minimumHeight: implicitHeight
+            visible: Hypridle.createError !== "" // qmllint disable unqualified
+            text: Hypridle.createError // qmllint disable unqualified
+            color: Theme.urgentFg // qmllint disable unqualified
         }
 
         // a damaged or read-only settings file: the banner says so; the window works from the defaults and never

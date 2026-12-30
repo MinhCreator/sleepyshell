@@ -44,8 +44,6 @@ Singleton {
     signal themeRunRequested()
     // "Set up" on a file Hyprland does not load: the window asks first (a dialog with the line), then calls setUp(id)
     signal setupRequested(var problem)
-    // Create of hypridle.conf: the window shows `path` and `content` and asks, then calls createIdle()
-    signal idleCreateAsked(string path, string content)
 
     // what idle.py --find says: { active, how, launches, conflict, auto, path, exists, owned }, null until it answered
     property var idleFound: null
@@ -501,9 +499,8 @@ Singleton {
         if (p === "" || root.creating !== "")
             return;
         if (id === "hypridle") {
-            // show the content first: the window asks, then createIdle() writes
-            root.idleSource = Battery.onBattery ? "--battery" : "--ac";
-            idlePrinter.running = true;
+            // shows the content and asks first
+            Hypridle.create();
             return;
         }
         root.creating = id;
@@ -525,9 +522,11 @@ Singleton {
 
     function finishCreate() {
         root.creating = "";
-        // a confirmation counts once
-        root.idleConfirmed = "";
-        root.idleConfirmedTarget = "";
+        root.written();
+    }
+
+    // a file was written, or a write was refused: look again
+    function written() {
         HyprConfig.refresh();
         Qt.callLater(root.refresh);
         // the file was written a moment ago: ask again after it is on disk
@@ -547,49 +546,6 @@ Singleton {
                 root.made(root.creating);
             else
                 root.creating = "";
-        }
-    }
-
-    // the power source read once, so the file made is the one the question showed
-    property string idleSource: "--ac"
-
-    Process {
-        id: idlePrinter
-        command: ["python3", "-I", Quickshell.shellPath("scripts/idle.py"), "--print", root.idleSource]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                const content = text.trim();
-                if (content === "") {
-                    console.warn("filechecks: idle.py --print gave nothing, so Create asks nothing");
-                    return;
-                }
-                root.idleConfirmed = root.idlePath;
-                // the file the path leads to, when idle.py --find looked at this same path
-                root.idleConfirmedTarget = root.idleFound && root.idleFound.path === Settings.expand(root.idlePath) ? root.idleFound.target : "";
-                root.idleCreateAsked(root.idlePath, content);
-            }
-        }
-    }
-
-    // the path the Create question showed (and the file it leads to): idle.py writes nothing if it is another by then
-    property string idleConfirmed: ""
-    property string idleConfirmedTarget: ""
-
-    // after the window's yes: idle.py --create writes the file only while it is still missing (its folder too)
-    function createIdle() {
-        if (root.creating !== "" || root.idleConfirmed === "")
-            return;
-        root.creating = "hypridle";
-        idleCreator.running = true;
-    }
-
-    Process {
-        id: idleCreator
-        command: ["python3", "-I", Quickshell.shellPath("scripts/idle.py"), "--create", root.idleSource, "--expect", root.idleConfirmed].concat(root.idleConfirmedTarget !== "" ? ["--expect-target", root.idleConfirmedTarget] : [])
-        onExited: code => {
-            if (code !== 0)
-                console.warn("filechecks: idle.py --create exited with", code);
-            root.finishCreate();
         }
     }
 
