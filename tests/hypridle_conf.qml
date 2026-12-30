@@ -97,7 +97,7 @@ ShellRoot {
     }
 
     readonly property string createBody: "hypridle reads this file. It gets the idle timers set in the Idle tab, as below; nothing else is changed. Edit the timers in the Idle tab afterwards."
-    readonly property string replaceBody: "Sleepy Shell did not write ~/config/hypr/hypridle.conf, so it may hold your own idle setup. Apply replaces all of it with the lines below; a backup is kept beside it (hypridle.conf.bak-<date-time>). Cancel keeps your settings saved and leaves the file as it is."
+    readonly property string replaceBody: "Sleepy Shell did not write ~/.config/hypr/hypridle.conf, so it may hold your own idle setup. Apply replaces all of it with the lines below; a backup is kept beside it (hypridle.conf.bak-<date-time>). Cancel keeps your settings saved and leaves the file as it is."
 
     function question(title, body, button) {
         t.same(t.dialog.title, title, "title");
@@ -131,7 +131,7 @@ ShellRoot {
 
     function start() {
         t.dialog = win.current.confirm; // qmllint disable missing-property
-        const create = "Create ~/config/hypr/hypridle.conf?";
+        const create = "Create ~/.config/hypr/hypridle.conf?";
         const unsafe = "Nothing was written: the file is in a place Sleepy Shell doesn't write to (outside your home folder, or in a folder others can write).";
         const noLock = "Nothing was written: the lock that keeps two writes apart couldn't be used.";
 

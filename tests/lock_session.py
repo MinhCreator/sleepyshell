@@ -8,13 +8,14 @@ and for PAM: nothing is locked and no password is checked. gdbus and awww are fa
 """
 import os
 import re
-import shutil
+import signal
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _headless import ROOT, Shell
 
 FAKE_QML = {
     "WlSessionLock": """import QtQuick
@@ -144,50 +145,38 @@ esac""",
 
 
 def run(case):
-    with tempfile.TemporaryDirectory(prefix="locksession-") as tmp:
-        tmp = Path(tmp)
-        shell = tmp / "shell"
-        shell.mkdir()
-        for name in ("sleepylock", "services", "components", "themes", "scripts"):
-            shutil.copytree(ROOT / name, shell / name)
-        shutil.copy(ROOT / "Theme.qml", shell / "Theme.qml")
-        text = (ROOT / "sleepylock.qml").read_text()
-        assert len(LIMIT.findall(text)) == 1, "sleepylock.qml: the time limit is not found"
-        (shell / "shell.qml").write_text(LIMIT.sub(lambda _: GUARD, text) if case in ("late", "never") else text)
+    # the harness is the lock's own entry file, sleepylock.qml
+    with Shell("../sleepylock.qml", "sleepylock") as shell:
+        entry = shell.root / "shell.qml"
+        if case in ("late", "never"):
+            entry.write_text(LIMIT.sub(lambda _: GUARD, entry.read_text()))
         # a layer-shell window, which offscreen has none of
-        (shell / "components" / "ReloadToast.qml").write_text("import QtQuick\nItem {}\n")
-        (shell / "fakes").mkdir()
+        (shell.root / "components" / "ReloadToast.qml").write_text("import QtQuick\nItem {}\n")
+        (shell.root / "fakes").mkdir()
         for name, body in FAKE_QML.items():
-            (shell / "fakes" / f"{name}.qml").write_text(body)
-        lock = shell / "sleepylock" / "Sleepylock.qml"
+            (shell.root / "fakes" / f"{name}.qml").write_text(body)
+        lock = shell.root / "sleepylock" / "Sleepylock.qml"
         text = lock.read_text()
         for real in ("import Quickshell.Wayland\n", "import Quickshell.Services.Pam\n"):
             assert real in text, real
         lock.write_text(text.replace("import Quickshell.Wayland\n", "import qs.fakes\n")
                         .replace("import Quickshell.Services.Pam\n", ""))
-
-        (tmp / "bin").mkdir()
         for name, body in FAKE_BIN.items():
-            (tmp / "bin" / name).write_text("#!/bin/sh\n" + body + "\n")
-            (tmp / "bin" / name).chmod(0o755)
-        # nothing of the running session: no display, no bus, its own home and runtime folder
-        env = {"PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "LANG": "C.UTF-8", "QT_QPA_PLATFORM": "offscreen",
-               "LOCKTEST": case, "DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/nonexistent",
-               "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent"}
-        for var, name in (("HOME", "home"), ("XDG_RUNTIME_DIR", "run"), ("XDG_CONFIG_HOME", "home/config"),
-                          ("XDG_CACHE_HOME", "home/cache"), ("XDG_STATE_HOME", "home/state"),
-                          ("XDG_DATA_HOME", "home/data")):
-            (tmp / name).mkdir(parents=True, exist_ok=True, mode=0o700)
-            env[var] = str(tmp / name)
+            shell.stand_in(name, "#!/bin/sh\n" + body + "\n")
+
+        # no session bus either, and none that could be started. started here, not with run(): the exit code counts
+        qs = shell.start(env={"LOCKTEST": case, "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent"})
         try:
-            done = subprocess.run(["qs", "-p", str(shell)], env=env, timeout=60, stdout=subprocess.PIPE,
-                                  stderr=subprocess.STDOUT, text=True)
-        except subprocess.TimeoutExpired as e:
-            return None, (e.stdout or b"").decode(errors="replace") + "\ntimed out\n"
-        return done.returncode, done.stdout
+            out = qs.communicate(timeout=60)[0]
+            return_code = qs.returncode
+        except subprocess.TimeoutExpired:
+            os.killpg(qs.pid, signal.SIGKILL)
+            return_code, out = None, qs.communicate()[0] + b"\ntimed out\n"
+        return return_code, out.decode(errors="replace")
 
 
 def main():
+    assert len(LIMIT.findall((ROOT / "sleepylock.qml").read_text())) == 1, "sleepylock.qml: the time limit is not found"
     bad = 0
 
     def check(what, ok, out):

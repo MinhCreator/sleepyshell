@@ -8,13 +8,12 @@ breaks it in the way the file "mode" says. Needs qs.
     python3 tests/monitor_apply.py
 """
 import os
-import shutil
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _headless import Shell, tagged
 
 # $4 is the monitors file; the other scripts of the services get no answer
 PYTHON = """#!/usr/bin/env bash
@@ -31,46 +30,23 @@ OLD = 'hl.monitor({\n    output = "A",\n    vrr    = 1,\n})\n'
 
 
 def main():
-    tmp = Path(tempfile.mkdtemp(prefix="applytest-"))
-    shell = tmp / "shell"
-    try:
-        shell.mkdir()
-        for name in ("services", "components", "themes", "scripts"):
-            shutil.copytree(ROOT / name, shell / name)
-        shutil.copy(ROOT / "Theme.qml", shell / "Theme.qml")
-        shutil.copy(ROOT / "tests" / "monitor_apply.qml", shell / "shell.qml")
-
-        # nothing of the running session: no display, no bus, its own home and runtime folder
-        env = {"PATH": f"{tmp}/bin:{os.environ['PATH']}", "LANG": "C.UTF-8", "QT_QPA_PLATFORM": "offscreen",
-               "REAL_PYTHON": sys.executable, "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={tmp}/no-bus"}
-        for var, name in (("HOME", "home"), ("XDG_RUNTIME_DIR", "run"), ("XDG_CONFIG_HOME", "home/.config"),
-                          ("XDG_CACHE_HOME", "home/cache"), ("XDG_STATE_HOME", "home/state"),
-                          ("XDG_DATA_HOME", "home/data")):
-            (tmp / name).mkdir(mode=0o700, parents=True, exist_ok=True)
-            env[var] = str(tmp / name)
-        (tmp / "bin").mkdir()
-        (tmp / "bin" / "python3").write_text(PYTHON)
-        (tmp / "bin" / "python3").chmod(0o755)
-        os.mkfifo(tmp / "home" / "go")
-        modules = tmp / "home" / ".config" / "hypr" / "modules"
+    with Shell("monitor_apply.qml") as shell:
+        shell.stand_in("python3", PYTHON)
+        env = {"REAL_PYTHON": sys.executable}
+        shell.env()  # makes the home
+        os.mkfifo(shell.home / "go")
+        modules = shell.home / ".config" / "hypr" / "modules"
         modules.mkdir(parents=True)
         (modules / "monitors.lua").write_text(OLD)
+        # the timeout only fails the test
+        out = shell.run(env=env, timeout=60, late="APPLYTEST FAIL timed out")
 
-        try:
-            # the timeout only fails the test
-            out = subprocess.run(["qs", "--no-color", "-p", str(shell / "shell.qml")], env=env, timeout=60,
-                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
-        except subprocess.TimeoutExpired as e:
-            out = (e.stdout or b"").decode(errors="replace") + "\nAPPLYTEST FAIL timed out\n"
-
-        lines = [line[line.index("APPLYTEST"):] for line in out.splitlines() if "APPLYTEST" in line]
-        passed = "APPLYTEST PASS" in lines
-        print("\n".join(lines))
-        if not passed:
-            print("--- full output ---\n" + out)
-        return 0 if passed else 1
-    finally:
-        shutil.rmtree(tmp)
+    lines = tagged(out, "APPLYTEST")
+    passed = "APPLYTEST PASS" in lines
+    print("\n".join(lines))
+    if not passed:
+        print("--- full output ---\n" + out)
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":

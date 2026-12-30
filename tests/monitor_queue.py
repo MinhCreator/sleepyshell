@@ -8,14 +8,12 @@ touched. Needs qs.
 
     python3 tests/monitor_queue.py
 """
-import os
-import shutil
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _headless import Shell
 
 # Writes each command to a log when it starts and when it ends. Bus 8 tells its features only after the last write to bus 7,
 # and then gives no answer. The first contrast is held until the harness has dragged the sliders.
@@ -67,31 +65,11 @@ B = ["caps 8", "get 8 0x10", "get 8 0x12", "set 8 0x12 40", "get 8 0x10"]
 
 
 def main():
-    tmp = Path(tempfile.mkdtemp(prefix="queuetest-"))
-    shell = tmp / "shell"
-    try:
-        shell.mkdir()
-        for name in ("services", "components", "themes", "scripts"):
-            shutil.copytree(ROOT / name, shell / name)
-        shutil.copy(ROOT / "Theme.qml", shell / "Theme.qml")
-        shutil.copy(ROOT / "tests" / "monitor_queue.qml", shell / "shell.qml")
-        (shell / "scripts" / "ddc.py").write_text(STANDIN)
-        log = tmp / "log"
-
-        # nothing of the running session: no display, no bus, its own home and runtime folder
-        env = {"PATH": os.environ["PATH"], "LANG": "C.UTF-8", "QT_QPA_PLATFORM": "offscreen", "QUEUETEST_LOG": str(log),
-               "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={tmp}/no-bus"}
-        for var, name in (("HOME", "home"), ("XDG_RUNTIME_DIR", "run"), ("XDG_CONFIG_HOME", "home/config"),
-                          ("XDG_CACHE_HOME", "home/cache"), ("XDG_STATE_HOME", "home/state"),
-                          ("XDG_DATA_HOME", "home/data")):
-            (tmp / name).mkdir(mode=0o700, parents=True, exist_ok=True)
-            env[var] = str(tmp / name)
-        try:
-            # the timeout only fails the test
-            out = subprocess.run(["qs", "--no-color", "-p", str(shell / "shell.qml")], env=env, timeout=45,
-                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
-        except subprocess.TimeoutExpired as e:
-            out = (e.stdout or b"").decode(errors="replace") + "\nQUEUETEST FAIL timed out\n"
+    with Shell("monitor_queue.qml") as shell:
+        (shell.root / "scripts" / "ddc.py").write_text(STANDIN)
+        log = shell.dir / "log"
+        # the timeout only fails the test
+        out = shell.run(env={"QUEUETEST_LOG": str(log)}, timeout=45, late="QUEUETEST FAIL timed out")
         failures = [line.split("QUEUETEST ", 1)[1] for line in out.splitlines() if "QUEUETEST FAIL" in line]
         if "QUEUETEST END" not in out:
             failures.append("the harness did not reach its end")
@@ -108,8 +86,6 @@ def main():
             print("--- full output ---\n" + out)
         print(f"monitor_queue: {len(failures)} failures")
         return 1 if failures else 0
-    finally:
-        shutil.rmtree(tmp)
 
 
 if __name__ == "__main__":

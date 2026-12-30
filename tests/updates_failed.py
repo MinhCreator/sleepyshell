@@ -15,7 +15,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _headless import ROOT, Shell, tagged
 SCRIPT = ROOT / "scripts" / "checkupdates.sh"
 
 # $MODE_PACMAN / $MODE_PARU: ok, none (exit 1 and no message) or error (exit 1 and "error:", as both programs do).
@@ -41,33 +43,21 @@ esac""",
 }
 
 
-def service(tmp):
+def service():
     """What services/Updates.qml shows after a good check and one with the AUR down."""
-    shell = tmp / "shell"
-    for name in ("services", "components", "themes", "scripts"):
-        shutil.copytree(ROOT / name, shell / name)
-    shutil.copy(ROOT / "Theme.qml", shell / "Theme.qml")
-    shutil.copy(ROOT / "tests" / "updates_failed.qml", shell / "shell.qml")
-    # the AUR answers once, then it is down
-    (tmp / "bin" / "paru").write_text("""#!/bin/sh
+    with Shell("updates_failed.qml") as shell:
+        for name, body in FAKES.items():
+            shell.stand_in(name, "#!/bin/sh\n" + body + "\n")
+        # the AUR answers once, then it is down
+        shell.stand_in("paru", """#!/bin/sh
 [ -e "$LOG.paru" ] && { echo 'error: error sending request' >&2; exit 1; }
 : >"$LOG.paru"
 echo 'two 1-1 -> 2-1'
 """)
-    env = {"PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "LOG": str(tmp / "log"), "MODE_PACMAN": "ok",
-           "LANG": "C.UTF-8", "QT_QPA_PLATFORM": "offscreen"}
-    for var, name in (("HOME", "home"), ("XDG_RUNTIME_DIR", "qsrun"), ("XDG_CONFIG_HOME", "home/config"),
-                      ("XDG_CACHE_HOME", "home/cache"), ("XDG_STATE_HOME", "home/state"),
-                      ("XDG_DATA_HOME", "home/data")):
-        (tmp / name).mkdir(parents=True, exist_ok=True, mode=0o700)
-        env[var] = str(tmp / name)
-    try:
         # the timeout only fails the test
-        out = subprocess.run(["qs", "--no-color", "-p", str(shell / "shell.qml")], env=env, timeout=15,
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
-    except subprocess.TimeoutExpired as e:
-        out = (e.stdout or b"").decode(errors="replace") + "\nUPDATESTEST timed out: no result\n"
-    return [line[line.index("UPDATESTEST"):] for line in out.splitlines() if "UPDATESTEST" in line]
+        out = shell.run(env={"LOG": str(shell.dir / "log"), "MODE_PACMAN": "ok"}, timeout=15,
+                        late="UPDATESTEST timed out: no result")
+    return tagged(out, "UPDATESTEST")
 
 
 def main():
@@ -119,7 +109,7 @@ def main():
         if list((tmp / "relative").iterdir()):
             failures.append("a relative XDG_RUNTIME_DIR was used")
 
-        shown = service(tmp)
+        shown = service()
         if shown != ["UPDATESTEST result 1 1 one,two"]:
             failures.append(f"with the AUR down the service shows {shown!r}, wanted repo 1, the last AUR 1")
     finally:

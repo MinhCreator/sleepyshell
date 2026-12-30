@@ -6,15 +6,13 @@ stand-in (no polkit, no PAM, no system bus) and its overlay a plain window. Need
 
     python3 tests/polkit_prompt.py
 """
-import os
 import re
-import shutil
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _headless import PRIVATE_BUS, Shell
 PROMPT = "sleepybar/popups/polkit/PolkitPrompt.qml"
 AGENT = """import QtQuick
 
@@ -36,37 +34,19 @@ def stand_in(text):
 
 
 def main():
-    tmp = Path(tempfile.mkdtemp(prefix="polkittest-"))
-    try:
-        shell = tmp / "shell"
-        shell.mkdir()
-        for name in ("services", "components", "themes", "scripts", "sleepybar"):
-            shutil.copytree(ROOT / name, shell / name)
-        shutil.copy(ROOT / "Theme.qml", shell / "Theme.qml")
-        shutil.copy(ROOT / "tests" / "polkit_prompt.qml", shell / "shell.qml")
-        prompt = shell / PROMPT
+    with Shell("polkit_prompt.qml", "sleepybar") as shell:
+        prompt = shell.root / PROMPT
         text = stand_in(prompt.read_text())
         if "PanelWindow {" in text or "Services.Polkit" in text:
             print("polkit_prompt: FAIL the stand-in no longer fits PolkitPrompt.qml")
             return 1
         prompt.write_text(text)
         (prompt.parent / "PolkitAgent.qml").write_text(AGENT)
-        # nothing of the running session: no display, no bus of either kind, its own home and runtime folder
-        env = {"PATH": os.environ["PATH"], "LANG": "C.UTF-8", "QT_QPA_PLATFORM": "offscreen",
-               "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={tmp}/no-system-bus"}
-        for var, name in (("HOME", "home"), ("XDG_RUNTIME_DIR", "run"), ("XDG_CONFIG_HOME", "home/config"),
-                          ("XDG_CACHE_HOME", "home/cache"), ("XDG_STATE_HOME", "home/state"),
-                          ("XDG_DATA_HOME", "home/data")):
-            (tmp / name).mkdir(mode=0o700, parents=True, exist_ok=True)
-            env[var] = str(tmp / name)
         # the timeout only fails the test
-        out = subprocess.run(["dbus-run-session", "--", "timeout", "20", "qs", "--no-color", "-p", str(shell / "shell.qml")],
-                             env=env, timeout=30, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
-        passed = "POLKITTEST PASS" in out
-        print("polkit_prompt: PASS" if passed else "polkit_prompt: FAIL\n" + out)
-        return 0 if passed else 1
-    finally:
-        shutil.rmtree(tmp)
+        out = shell.run(wrap=PRIVATE_BUS, timeout=20)
+    passed = "POLKITTEST PASS" in out
+    print("polkit_prompt: PASS" if passed else "polkit_prompt: FAIL\n" + out)
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":
