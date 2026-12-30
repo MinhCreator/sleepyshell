@@ -28,7 +28,6 @@ TabPage {
     group: "theme"
     // "Match folder colours to the theme" and "Change wallpaper automatically" are the names chosen for two switches
     labelMax: 300
-    busy: tab.running
     // Apply writes sleepysettings.toml and then runs theme.py, which has matugen rewrite the themed apps (or renders a community theme), and
     // appearance.py for the icons, the font and GNOME's light or dark preference
     afterNote: {
@@ -73,7 +72,6 @@ TabPage {
     readonly property bool appearanceDirty: Settings.changed(tab.appearanceKeys) || Settings.changed(tab.schemeKeys)
     // Apply would run theme.py: a community theme needs only Python
     readonly property bool runsTheme: tab.paletteDirty && (tab.community ? tab.canRunPreset : tab.canRun)
-    property bool running: false
     property string current: ""     // wallpaper awww shows, "" when unknown
     property bool applyAfterQuery: false
     property bool themeAfterApp: false
@@ -97,9 +95,9 @@ TabPage {
     }
 
     function launch(args) {
-        tab.error = Settings.brokenNote("The theme wasn't changed");
-        if (tab.error !== "") {
-            tab.running = false;
+        tab.runError = Settings.brokenNote("The theme wasn't changed"); // qmllint disable missing-property
+        if (tab.runError !== "") {
+            tab.running = false; // qmllint disable missing-property
             return;
         }
         running = true;
@@ -107,16 +105,13 @@ TabPage {
         runner.running = true;
     }
 
-    // Before the group is committed (TabPage.apply): wait for Settings.committed, which says the
-    // palette keys are in sleepysettings.toml (the bar writes it; `theme` reads the file), then ask awww
+    // Before the group is committed (TabPage.apply): wait until the palette keys are in sleepysettings.toml
+    // (TabPage.afterSave; the bar writes the file, `theme` reads it), then ask awww
     // for the wallpaper again before running, since the picker, Shuffle and the SUPER+SHIFT+W bind
     // change the wallpaper without this tab noticing, so a path read earlier put the old wallpaper
     // back (review 3, F4). The query's stream handler runs `theme` with the fresh answer ("" when
-    // awww shows none: theme then picks a random one). No word from the bar within three seconds
-    // (it went away mid-apply): run anyway. The icons, font and colour scheme go first (appearance.py reads the
+    // awww shows none: theme then picks a random one). The icons, font and colour scheme go first (appearance.py reads the
     // saved file too), a community theme runs `theme.py --preset` and leaves the wallpaper alone.
-    property bool awaitingCommit: false
-
     onApplying: {
         const app = tab.appearanceKeys.filter(k => Settings.pending.hasOwnProperty(k));
         if (Settings.changed(tab.schemeKeys)) {
@@ -124,22 +119,16 @@ TabPage {
             tab.appMode = tab.effMode;
         }
         tab.autoIcon = "";
-        tab.error = "";
         if (!tab.runsTheme && app.length === 0)
             return;
         tab.appKeys = app;
         tab.themeAfterApp = tab.runsTheme;
-        tab.running = true;
-        tab.awaitingCommit = true;
-        ackWait.restart();
+        tab.afterSave(tab.paletteKeys.concat(tab.appearanceKeys, tab.schemeKeys).filter(k => Settings.pending.hasOwnProperty(k)), "Still waiting for Sleepy Shell's bar to save your theme settings. The theme is applied once it has; keep this window open until then.", tab.afterCommit);
     }
 
     onDiscarding: tab.autoIcon = ""
 
     function afterCommit() {
-        tab.awaitingCommit = false;
-        ackWait.stop();
-        tab.error = "";
         if (tab.appKeys.length > 0) {
             tab.appRunning = true;
             Appearance.apply(tab.appKeys, tab.appMode);
@@ -150,7 +139,7 @@ TabPage {
 
     function startTheme() {
         if (!tab.themeAfterApp) {
-            tab.running = false;
+            tab.running = false; // qmllint disable missing-property
             return;
         }
         tab.themeAfterApp = false;
@@ -173,50 +162,12 @@ TabPage {
         }
     }
 
-    // why the last run failed or never started, shown until the next one ("" for none)
-    property string error: ""
-
-    // the scripts read the saved file, so they run only once the bar said the keys are saved; if the bar went
-    // away first or refused them they are still unapplied, the tab says why (TabPage.unsaved) and nothing runs on the
-    // old file
-    Connections {
-        target: Settings
-        function onCommitted(keys) {
-            if (tab.awaitingCommit && keys.some(k => tab.paletteKeys.includes(k) || tab.appKeys.includes(k)))
-                tab.afterCommit();
-        }
-        function onUnsaved(keys) {
-            if (!tab.awaitingCommit || !keys.some(k => tab.paletteKeys.includes(k) || tab.appKeys.includes(k)))
-                return;
-            tab.awaitingCommit = false;
-            ackWait.stop();
-            tab.themeAfterApp = false;
-            tab.appKeys = [];
-            tab.running = false;
-            tab.error = "";
-        }
-    }
-
-    // no word from the bar in 15 s (it hangs): the tab stops being busy so the window can close, and still runs
-    // the theme if the answer comes later
-    Timer {
-        id: ackWait
-        interval: 15000
-        onTriggered: {
-            if (!tab.awaitingCommit)
-                return;
-            console.warn("theme: no word from the bar that the palette settings were saved yet");
-            tab.running = false;
-            tab.error = "Still waiting for Sleepy Shell's bar to save your theme settings. The theme is applied once it has; keep this window open until then.";
-        }
-    }
-
     Process {
         id: runner
         onExited: (code, status) => {
-            tab.running = false;
+            tab.running = false; // qmllint disable missing-property
             // a killed run has a signal number for a code, none of the script's own
-            tab.error = code === 0 && status === 0 ? "" : ThemeFailure.text(status === 0 ? code : 1);
+            tab.runError = code === 0 && status === 0 ? "" : ThemeFailure.text(status === 0 ? code : 1); // qmllint disable missing-property
             query.running = true;
             // the first run makes colors.json (FileChecks offers it while the file is missing)
             FileChecks.refresh();
@@ -433,13 +384,6 @@ TabPage {
     }
 
     // ---- sections --------------------------------------------------------------------------------------------------------
-
-    SmallText {
-        objectName: "runError"
-        visible: tab.error !== ""
-        text: tab.error
-        color: Theme.urgentFg
-    }
 
     Section {
         title: "Colours"
