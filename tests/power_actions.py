@@ -17,7 +17,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _headless import Shell, tagged
 # each writes one line: its parent (the shell that waits for it), its name and its arguments
 FAKE = '#!/bin/sh\necho "$PPID ${0##*/} $*" >"$SEEN"\n'
 STAND_IN = """pragma Singleton
@@ -65,38 +67,22 @@ def check(ok, what):
         failures.append(what)
 
 
-def start(tmp, name, what, stand_in=False, **more):
+def start(shell, what, stand_in=False, **more):
     """Run the harness to its end and return what it printed."""
-    shell = tmp / name / "shell"
-    shell.mkdir(parents=True)
-    for folder in ("services", "components", "themes", "scripts", "sleepybar"):
-        shutil.copytree(ROOT / folder, shell / folder)
-    shutil.copy(ROOT / "Theme.qml", shell / "Theme.qml")
-    shutil.copy(ROOT / "tests" / "power_actions.qml", shell / "shell.qml")
     # the menu without its window: a layer surface needs the real session
-    menu = shell / "sleepybar" / "popups" / "session" / "SessionMenu.qml"
+    menu = shell.root / "sleepybar" / "popups" / "session" / "SessionMenu.qml"
     head, window, _ = menu.read_text().partition("    PanelWindow {\n")
     assert window, "the stand-in no longer fits SessionMenu.qml"
     menu.write_text(head + "}\n")
     if stand_in:
-        (shell / "services" / "PowerActions.qml").write_text(STAND_IN)
-    # nothing of the running session: no display, no bus, its own home and runtime folder
-    env = {"PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "LANG": "C.UTF-8", "QT_QPA_PLATFORM": "offscreen",
-           "POWERTEST": what, **more}
-    for var, folder in (("HOME", "home"), ("XDG_RUNTIME_DIR", "run"), ("XDG_CONFIG_HOME", "home/config"),
-                        ("XDG_CACHE_HOME", "home/cache"), ("XDG_STATE_HOME", "home/state"), ("XDG_DATA_HOME", "home/data")):
-        (tmp / name / folder).mkdir(mode=0o700, parents=True, exist_ok=True)
-        env[var] = str(tmp / name / folder)
-    try:
-        # the timeout only fails the test
-        return subprocess.run(["qs", "--no-color", "-p", str(shell / "shell.qml")], env=env, timeout=40,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
-    except subprocess.TimeoutExpired as e:
-        return (e.stdout or b"").decode(errors="replace") + "\ntimed out\n"
+        (shell.root / "services" / "PowerActions.qml").write_text(STAND_IN)
+    # the timeout only fails the test
+    return shell.run(env={"POWERTEST": what, **more}, timeout=40)
 
 
-def battery(tmp):
-    out = start(tmp, "battery", "battery", stand_in=True)
+def battery():
+    with Shell("power_actions.qml", "sleepybar") as shell:
+        out = start(shell, "battery", stand_in=True)
     seen, case = {}, None
     for line in (x.split("POWERTEST ")[1] for x in out.splitlines() if "POWERTEST " in x):
         if line.startswith("case "):
@@ -109,49 +95,44 @@ def battery(tmp):
         print("--- full output ---\n" + out)
 
 
-def commands(tmp):
-    seen = tmp / "seen"
-    os.mkfifo(seen)
-    for name in ("systemctl", "loginctl", "notify-send"):
-        fails = f'case " $FAILS " in *" {name} "*) echo "no swap" >&2; exit 1 ;; esac\n'
-        (tmp / "bin" / name).write_text(FAKE + fails)
-        (tmp / "bin" / name).chmod(0o755)
-    # open for both, so the end of one writer is not the end of the file
-    pipe = os.open(seen, os.O_RDWR)
-    for i, (what, fails, wanted) in enumerate(COMMANDS):
-        out = start(tmp, f"command{i}", what, SEEN=str(seen), FAILS=fails)
-        got, waiter = b"", None
-        while got.count(b"\n") < len(wanted) and select.select([pipe], [], [], 5)[0]:
-            got += os.read(pipe, 65536)
-        lines = [line.split(" ", 1) for line in got.decode().splitlines()]
-        if lines:
-            # the shell that ran them ends after its last program: nothing more can come then
-            try:
-                waiter = os.pidfd_open(int(lines[0][0]))
-            except ProcessLookupError:
-                pass
-            if waiter is not None:
-                select.select([waiter], [], [], 5)
-                os.close(waiter)
-            while select.select([pipe], [], [], 0)[0]:
-                lines += [line.split(" ", 1) for line in os.read(pipe, 65536).decode().splitlines()]
-        ran = [line[1] for line in lines]
-        check(ran == wanted, f"{what}, failing: {fails or 'nothing'}: ran {ran}, wanted {wanted}")
-        if ran != wanted:
-            print("--- full output ---\n" + out)
-    os.close(pipe)
+def commands():
+    for what, fails, wanted in COMMANDS:
+        with Shell("power_actions.qml", "sleepybar") as shell:
+            seen = shell.dir / "seen"
+            os.mkfifo(seen)
+            for name in ("systemctl", "loginctl", "notify-send"):
+                failing = f'case " $FAILS " in *" {name} "*) echo "no swap" >&2; exit 1 ;; esac\n'
+                shell.stand_in(name, FAKE + failing)
+            # open for both, so the end of one writer is not the end of the file
+            pipe = os.open(seen, os.O_RDWR)
+            out = start(shell, what, SEEN=str(seen), FAILS=fails)
+            got, waiter = b"", None
+            while got.count(b"\n") < len(wanted) and select.select([pipe], [], [], 5)[0]:
+                got += os.read(pipe, 65536)
+            lines = [line.split(" ", 1) for line in got.decode().splitlines()]
+            if lines:
+                # the shell that ran them ends after its last program: nothing more can come then
+                try:
+                    waiter = os.pidfd_open(int(lines[0][0]))
+                except ProcessLookupError:
+                    pass
+                if waiter is not None:
+                    select.select([waiter], [], [], 5)
+                    os.close(waiter)
+                while select.select([pipe], [], [], 0)[0]:
+                    lines += [line.split(" ", 1) for line in os.read(pipe, 65536).decode().splitlines()]
+            ran = [line[1] for line in lines]
+            check(ran == wanted, f"{what}, failing: {fails or 'nothing'}: ran {ran}, wanted {wanted}")
+            if ran != wanted:
+                print("--- full output ---\n" + out)
+            os.close(pipe)
 
 
 def main():
-    tmp = Path(tempfile.mkdtemp(prefix="powertest-"))
-    try:
-        (tmp / "bin").mkdir()
-        battery(tmp)
-        commands(tmp)
-        print(f"power_actions: {len(failures)} failures")
-        return 1 if failures else 0
-    finally:
-        shutil.rmtree(tmp)
+    battery()
+    commands()
+    print(f"power_actions: {len(failures)} failures")
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":
