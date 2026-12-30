@@ -9,6 +9,7 @@ AUR count of the last good check stays when the AUR is down. Needs sh, flock and
 """
 import fcntl
 import os
+import resource
 import shutil
 import subprocess
 import sys
@@ -73,10 +74,14 @@ def main():
         db = run / "sleepyshell-checkupdates"
         log = tmp / "log"
 
-        def check(pacman="ok", paru="ok", runtime=str(run)):
+        def check(pacman="ok", paru="ok", runtime=str(run), full=False):
             env = {"PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "LOG": str(log), "LANG": "de_DE.UTF-8",
                    "TMPDIR": str(tmp), "XDG_RUNTIME_DIR": runtime, "MODE_PACMAN": pacman, "MODE_PARU": paru}
-            done = subprocess.run([str(SCRIPT)], env=env, cwd=tmp, capture_output=True, text=True, timeout=60)
+            # full: files can be made and nothing written to them, like in a full folder (Python ignores SIGXFSZ, and
+            # restore_signals=False hands that on, so a write fails instead of ending the program)
+            limit = (lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))) if full else None
+            done = subprocess.run([str(SCRIPT)], env=env, cwd=tmp, capture_output=True, text=True, timeout=60,
+                                  preexec_fn=limit, restore_signals=False)
             return done.returncode, done.stdout
 
         def expect(what, got, code, out):
@@ -87,6 +92,7 @@ def main():
         expect("updates", check(), 0, both)
         expect("nothing pending", check("none", "none"), 0, "REPO 0\nAUR 0\n")
         expect("pacman -Qu failed", check(pacman="error"), 1, "")
+        expect("pacman -Qu failed in a full folder", check(pacman="error", full=True), 1, "")
         expect("paru failed", check(paru="error"), 1, "REPO 1\nPKG - one 1-1 -> 2-1\n")
 
         if "--disable-sandbox-filesystem" not in log.read_text() or "--disable-sandbox " in log.read_text():
