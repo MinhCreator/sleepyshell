@@ -1,7 +1,7 @@
 # Review checklist
 
-Read by the automated reviewer of each pull request. The project's own notes are not in the repository, so
-the rules the reviewer needs live here.
+For whoever reviews a pull request; no workflow reads it. The project's own notes are not in the repository, so
+the rules a reviewer needs live here.
 
 sleepyshell is a desktop shell for Hyprland built on Quickshell: QML and JavaScript for the bar, the
 settings app, the lock screen and the Keybinds window, plus Python and shell helpers in `scripts/`. It runs
