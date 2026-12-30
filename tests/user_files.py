@@ -153,10 +153,50 @@ def folder_icons(home):
     check("folders-setup: the copy", copies(link) == [(old, 0o600)], copies(link))
 
 
+def install(home, path, text, **how):
+    """install.py write, after asking it for the sha the file has now."""
+    was = run(home, "tools/install.py", "sha", str(path)).stdout.decode().strip()
+    return run(home, "tools/install.py", "write", str(path), "--was", was, "--backup-dir", str(home / "record"), stdin=text, **how)
+
+
+def installer(home):
+    """install.py writes atomically; its copies lie in the run's record folder."""
+    real = made(home / "dotfiles" / "app.conf", "old\n", 0o600)
+    link = home / "app.conf"
+    link.symlink_to(real)
+    copy = home / "record" / str(real).lstrip("/")
+    victim = home / "record-victim"
+    copy.parent.mkdir(parents=True)
+    copy.symlink_to(victim)
+    taken = made(copy.with_name(copy.name + ".1"), "planted\n")
+    done = install(home, link, "new\n")
+    check("install through a link", done.returncode == 0 and link.is_symlink() and real.read_text() == "new\n", said(done))
+    check("install through a link: the mode", mode(real) == 0o600, oct(mode(real)))
+    check("install: a link at a copy's name", not victim.exists() and copy.is_symlink() and taken.read_text() == "planted\n")
+    second = copy.with_name(copy.name + ".2")
+    check("install: the copy", second.is_file() and second.read_text() == "old\n" and mode(second) == 0o600, said(done))
+
+    nowhere = home / "nowhere.conf"
+    nowhere.symlink_to(home / "gone" / "x.conf")
+    done = install(home, nowhere, "new\n")
+    check("install on a link that leads nowhere", done.returncode == 1 and nowhere.is_symlink()
+          and not (home / "gone").exists(), said(done))
+
+    fresh = home / "new" / "fresh.conf"
+    done = install(home, fresh, "new\n", umask=0o077)
+    check("install: a new file follows the umask", done.returncode == 0 and mode(fresh) == 0o600, said(done))
+
+    real = made(home / "full" / "app.conf", "old\n", 0o640)
+    done = install(home / "full", real, "x\n" * 400, limit=300)
+    check("install on a full disk", done.returncode == 1 and "could not write" in done.stdout.decode()
+          and real.read_text() == "old\n" and mode(real) == 0o640, said(done))
+    check("install on a full disk: a file left behind", [p.name for p in real.parent.iterdir() if p.name.startswith(".app")] == [])
+
+
 def main():
     tmp = Path(tempfile.mkdtemp(prefix="userfiles-"))
     try:
-        for case in (keybinds, theme, folder_icons):
+        for case in (keybinds, theme, folder_icons, installer):
             home = tmp / case.__name__
             home.mkdir(mode=0o700)
             case(home)
